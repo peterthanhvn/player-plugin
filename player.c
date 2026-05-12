@@ -14,6 +14,7 @@
  */
 
 #include "player.h"
+#include "client.h"
 
 #include <pthread.h>
 #include <stdio.h>
@@ -182,6 +183,8 @@ struct Player {
   int frame_size;      /* width * height * 3 (RGB24) */
   int has_new_frame;   /* flag: new frame available for reading */
   pthread_mutex_t frame_mutex;
+
+  Client client;
 };
 
 /*
@@ -280,44 +283,44 @@ static void *read_thread_func(void *arg) {
   while (p->running) {
     int ret = av_read_frame(p->fmt_ctx, pkt);
 
-    if (ret >= 0) {
-      /* Xóa data của vòng lặp trước (nếu có) */
-      av_packet_unref(new_pkt);
+    // if (ret >= 0) {
+    //   /* Xóa data của vòng lặp trước (nếu có) */
+    //   av_packet_unref(new_pkt);
 
-      /* Cấp phát vùng nhớ mới cho new_pkt với kích thước bằng pkt->size */
-      av_new_packet(new_pkt, pkt->size);
-      printf("[player] new_pkt size: %d\n", new_pkt->size);
-      /* Copy từng byte data sang */
-      memcpy(new_pkt->data, pkt->data, pkt->size);
+    //   /* Cấp phát vùng nhớ mới cho new_pkt với kích thước bằng pkt->size */
+    //   av_new_packet(new_pkt, pkt->size);
+    //   printf("[player] new_pkt size: %d\n", new_pkt->size);
+    //   /* Copy từng byte data sang */
+    //   memcpy(new_pkt->data, pkt->data, pkt->size);
 
-      /* Copy thêm các thông tin quan trọng để decoder chạy được */
-      new_pkt->stream_index = pkt->stream_index;
-      new_pkt->pts = pkt->pts;
-      new_pkt->dts = pkt->dts;
-      new_pkt->flags = pkt->flags;
-    }
+    //   /* Copy thêm các thông tin quan trọng để decoder chạy được */
+    //   new_pkt->stream_index = pkt->stream_index;
+    //   new_pkt->pts = pkt->pts;
+    //   new_pkt->dts = pkt->dts;
+    //   new_pkt->flags = pkt->flags;
+    // }
 
-    if (ret < 0) {
-      if (ret == AVERROR_EOF) {
-        printf("[player] end of stream\n");
-        break;
-      }
-      /* Network error/timeout — retry */
-      av_usleep(10000);
-      continue;
-    }
+    // if (ret < 0) {
+    //   if (ret == AVERROR_EOF) {
+    //     printf("[player] end of stream\n");
+    //     break;
+    //   }
+    //   /* Network error/timeout — retry */
+    //   av_usleep(10000);
+    //   continue;
+    // }
 
-    /* Only keep video packets, discard audio/subtitle */
-    if (new_pkt->stream_index == p->video_stream_idx) {
-      if (pq_push(&p->pkt_queue, new_pkt) < 0) {
-        // av_packet_unref(pkt);
-        av_packet_unref(new_pkt);
-        break; /* aborted */
-      }
-    } else {
-      // av_packet_unref(pkt);
-      av_packet_unref(new_pkt);
-    }
+    // /* Only keep video packets, discard audio/subtitle */
+    // if (new_pkt->stream_index == p->video_stream_idx) {
+    //   if (pq_push(&p->pkt_queue, new_pkt) < 0) {
+    //     // av_packet_unref(pkt);
+    //     av_packet_unref(new_pkt);
+    //     break; /* aborted */
+    //   }
+    // } else {
+    //   // av_packet_unref(pkt);
+    //   av_packet_unref(new_pkt);
+    // }
   }
 
   av_packet_free(&pkt);
@@ -420,6 +423,33 @@ PLAYER_API void player_destroy(Player *p) {
   free(p);
 }
 
+static void player_client_data_cb(void *user_data, int32_t stream_index,
+                                  int64_t pts, uint8_t *data, size_t size) {
+  Player *p = (Player *)user_data;
+  if (!p->running)
+    return;
+
+  AVPacket *pkt = av_packet_alloc();
+  if (!pkt)
+    return;
+
+  if (av_new_packet(pkt, (int)size) < 0) {
+    av_packet_free(&pkt);
+    return;
+  }
+
+  memcpy(pkt->data, data, size);
+  pkt->pts = pts;
+  pkt->dts = pts;
+  pkt->stream_index = stream_index;
+
+  if (pq_push(&p->pkt_queue, pkt) < 0) {
+    av_packet_free(&pkt);
+  }
+  // printf("[player] client data received: size=%zu pts=%lld\n", size, (long
+  // long)pts);
+}
+
 PLAYER_API int player_open(Player *p, const char *url) {
   if (!p || !url)
     return -1;
@@ -429,6 +459,15 @@ PLAYER_API int player_open(Player *p, const char *url) {
     player_close(p);
 
   printf("[player] opening: %s\n", url);
+
+  /* Initialize client */
+  memset(&p->client, 0, sizeof(p->client));
+  p->client.user_data = p;
+  p->client.data_cb = player_client_data_cb;
+
+  // Extract IP/Port from URL if needed, but for now use fixed as in client.c
+  client_connect(&p->client, "192.168.1.212", 9002);
+  client_play(&p->client);
 
   /* ---- 1) Open input (demuxer) ---- */
   AVDictionary *opts = NULL;
@@ -468,7 +507,8 @@ PLAYER_API int player_open(Player *p, const char *url) {
   /* Copy dữ liệu sang một con trỏ mới để lưu trữ */
   AVCodecParameters *saved_par = avcodec_parameters_alloc();
   if (saved_par) {
-    saved_par->codec_id = par->codec_id;
+    printf("[player] video stream codec_id: %d\n", par->codec_id);
+    saved_par->codec_id = 27;
     // saved_par->codec_type = par->codec_type;
     // saved_par->width = par->width;
     // saved_par->height = par->height;
@@ -575,6 +615,7 @@ PLAYER_API void player_close(Player *p) {
   }
 
   p->has_new_frame = 0;
+  client_disconnect(&p->client);
   printf("[player] closed\n");
 }
 

@@ -1,20 +1,23 @@
 cmake_minimum_required(VERSION 3.16)
-project(libplayer VERSION 1.0.0 LANGUAGES C)
+project(libplayer VERSION 1.0.0 LANGUAGES C CXX)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+# ============================================================================
+# Boost Setup
+# ============================================================================
+set(BOOST_ROOT "C:/Users/Remote PC BE Team/Downloads/boost_1_82_0/boost_1_82_0")
+set(Boost_USE_STATIC_LIBS ON)
+set(Boost_USE_MULTITHREADED ON)
+set(Boost_USE_STATIC_RUNTIME OFF)
+
+find_package(Boost REQUIRED)
 
 # ============================================================================
 # FFmpeg — system installation (pkg-config / vcpkg / manual)
-#
-# Auto-detect order:
-#   1) pkg-config (Linux, MSYS2, MinGW)
-#   2) find_path / find_library on system / CMAKE_PREFIX_PATH / FFMPEG_ROOT
-#
-# If auto-detect fails, configure with one of:
-#   -DCMAKE_TOOLCHAIN_FILE=<vcpkg>/scripts/buildsystems/vcpkg.cmake     (vcpkg)
-#   -DFFMPEG_ROOT=<path>            (manual install; expects include/ and lib/)
-#   -DCMAKE_PREFIX_PATH=<path>      (any prefix containing FFmpeg)
 # ============================================================================
 
 set(FFMPEG_ROOT "" CACHE PATH "Optional FFmpeg install prefix (with include/ and lib/)")
@@ -64,22 +67,19 @@ else()
 endif()
 
 # ============================================================================
-# BUILD SHARED LIBRARY
+# BUILD SHARED LIBRARY (player)
 # ============================================================================
 
 find_package(Threads REQUIRED)
-find_package(Boost REQUIRED COMPONENTS system)
 
-add_library(player SHARED player.c player.h client.c json.hpp)
+add_library(player SHARED player.c player.h client.c client.h)
 
 target_compile_definitions(player PRIVATE PLAYER_EXPORTS)
-
 target_include_directories(player PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 
 target_link_libraries(player PRIVATE
     ${FFMPEG_TARGET}
     Threads::Threads
-    Boost::system
 )
 
 if(WIN32)
@@ -91,3 +91,22 @@ set_target_properties(player PROPERTIES
     SOVERSION 1
     OUTPUT_NAME "player"
 )
+
+# ============================================================================
+# BUILD SAMPLE CLIENT
+# ============================================================================
+
+add_executable(client client.cpp)
+target_include_directories(client PRIVATE 
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${Boost_INCLUDE_DIRS}
+)
+target_link_libraries(client PRIVATE
+    Boost::boost
+    Threads::Threads
+)
+
+if(WIN32)
+    target_link_libraries(client PRIVATE ws2_32 bcrypt)
+endif()
+

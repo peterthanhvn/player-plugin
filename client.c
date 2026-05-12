@@ -1,328 +1,272 @@
-#include "nlohmann/json.hpp"
-#include <boost/asio.hpp>
+#include "client.h"
+#include <process.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <ws2tcpip.h>
 
-#include "util/av_util.h"
-#include <atomic>
-#include <future>
-#include <iostream>
-#include <mutex>
-#include <thread>
-#include <unordered_map>
-#include <vector>
-using boost::asio::ip::tcp;
+#pragma comment(lib, "ws2_32.lib")
 
-static constexpr uint32_t MAGIC = 0xA1B2C3D4;
-static constexpr uint16_t VERSION = 1;
+#define MAGIC 0xA1B2C3D4
+#define VERSION 1
 
-#pragma pack(push, 1)
+// Helper to read exactly N bytes
+int read_exact(SOCKET s, void *buf, int len) {
+  char *p = (char *)buf;
+  while (len > 0) {
+    int n = recv(s, p, len, 0);
+    if (n <= 0)
+      return -1;
+    p += n;
+    len -= n;
+  }
+  return 0;
+}
 
-struct PacketHeader {
-    uint32_t magic;
-    uint16_t version;
-    uint16_t type;
-    uint32_t request_id;
-    uint32_t length;
-};
+// Helper to write exactly N bytes
+int write_exact(SOCKET s, const void *buf, int len) {
+  const char *p = (const char *)buf;
+  while (len > 0) {
+    int n = send(s, p, len, 0);
+    if (n <= 0)
+      return -1;
+    p += n;
+    len -= n;
+  }
+  return 0;
+}
 
-struct DataHeader {
-    int32_t stream_index;
-    int64_t pts;
-};
+void hex_dump(const uint8_t *data, size_t size, char *out, size_t out_size) {
+  size_t pos = 0;
+  for (size_t i = 0; i < size && pos + 3 < out_size; ++i) {
+    pos += snprintf(out + pos, out_size - pos, "%02x ", data[i]);
+    if ((i + 1) % 32 == 0) {
+      pos += snprintf(out + pos, out_size - pos, "\n");
+    }
+  }
+}
 
-#pragma pack(pop)
-
-enum PacketType : uint16_t {
-
-    CONTROL = 1,
-    DATA = 2,
-};
-
-class Client {
-  public:
-    Client() : socket_(io_) {}
-
-    bool connect(const std::string &ip, uint16_t port) {
-
-        try {
-
-            socket_.connect(tcp::endpoint(boost::asio::ip::make_address(ip), port));
-
-            read_thread_ = std::thread([this] { read_loop(); });
-
-            nlohmann::json req;
-
-            req["cmd"] = "connect";
-
-            req["id"] = "2";
-            req["index"] = 0;
-
-            auto res = send_request(req);
-
-            std::cout << "CONNECT RESPONSE: " << res.dump() << "\n";
-            res = describe();
-            std::cout << "DESCRIBE RESPONSE: " << res.dump() << "\n";
-            m_pPacket = av_packet_alloc();
-            return true;
-        } catch (...) {
-            return false;
-        }
+void handle_packet(Client *c, PacketHeader *hdr, uint8_t *payload) {
+  if (hdr->type == PACKET_DATA) {
+    if (hdr->length < sizeof(DataHeader)) {
+      printf("[DATA] invalid payload size=%u\n", hdr->length);
+      return;
     }
 
-    nlohmann::json describe() {
+    DataHeader dataHdr;
+    memcpy(&dataHdr, payload, sizeof(dataHdr));
 
-        nlohmann::json req;
+    uint8_t *media = payload + sizeof(dataHdr);
+    size_t mediaSize = hdr->length - sizeof(dataHdr);
 
-        req["cmd"] = "describe";
+    // char hex[1024];
+    // hex_dump(media, mediaSize > 32 ? 32 : mediaSize, hex, sizeof(hex));
 
-        return send_request(req);
+    uint8_t *media_start = media;
+    size_t temp_size = mediaSize;
+    if (temp_size >= 4 && media_start[0] == 0 && media_start[1] == 0 &&
+        media_start[2] == 0 && media_start[3] == 1) {
+      media_start += 4;
+      temp_size -= 4;
+    }
+    uint8_t nalType = 0;
+    if (temp_size > 0) {
+      nalType = media_start[0] & 0x1F;
     }
 
-    nlohmann::json play() {
+    printf("[DATA] stream_index=%d pts=%lld size=%zu nal_type=%d\n",
+           dataHdr.stream_index, (long long)dataHdr.pts, mediaSize,
+           (int)nalType);
 
-        nlohmann::json req;
-
-        req["cmd"] = "play";
-
-        return send_request(req);
+    if (c->data_cb) {
+      c->data_cb(c->user_data, dataHdr.stream_index, dataHdr.pts, media,
+                 mediaSize);
     }
 
-    nlohmann::json stop() {
-        nlohmann::json req;
-        req["cmd"] = "stop";
-        return send_request(req);
+  } else if (hdr->type == PACKET_CONTROL) {
+    char *json = (char *)malloc(hdr->length + 1);
+    memcpy(json, payload, hdr->length);
+    json[hdr->length] = '\0';
+
+    EnterCriticalSection(&c->pending_mtx);
+    PendingRequest **curr = &c->pending_list;
+    int found_req = 0;
+    while (*curr) {
+      if ((*curr)->request_id == hdr->request_id) {
+        PendingRequest *found = *curr;
+        found->response_json = json;
+        SetEvent(found->event);
+        found_req = 1;
+        break;
+      }
+      curr = &((*curr)->next);
+    }
+    LeaveCriticalSection(&c->pending_mtx);
+
+    if (!found_req) {
+      free(json);
+    }
+  }
+}
+
+unsigned __stdcall read_loop(void *arg) {
+  Client *c = (Client *)arg;
+  while (c->running) {
+    PacketHeader hdr;
+    if (read_exact(c->sock, &hdr, sizeof(hdr)) != 0) {
+      printf("Disconnected\n");
+      break;
     }
 
-    nlohmann::json hello() {
-        nlohmann::json req;
-        req["cmd"] = "hello";
-        return send_request(req);
+    if (hdr.magic != MAGIC) {
+      printf("Bad magic\n");
+      break;
     }
 
-  private:
-    nlohmann::json send_request(const nlohmann::json &j) {
-
-        uint32_t req_id = next_request_id_++;
-
-        std::promise<nlohmann::json> promise;
-
-        auto future = promise.get_future();
-
-        {
-            std::lock_guard lock(pending_mtx_);
-
-            pending_[req_id] = std::move(promise);
-        }
-
-        std::string body = j.dump();
-
-        PacketHeader hdr{};
-
-        hdr.magic = MAGIC;
-        hdr.version = VERSION;
-        hdr.type = CONTROL;
-        hdr.request_id = req_id;
-        hdr.length = body.size();
-
-        std::vector<uint8_t> packet(sizeof(hdr) + body.size());
-
-        std::memcpy(packet.data(), &hdr, sizeof(hdr));
-
-        std::memcpy(packet.data() + sizeof(hdr), body.data(), body.size());
-
-        std::lock_guard lock(write_mtx_);
-
-        boost::asio::write(socket_, boost::asio::buffer(packet));
-
-        return future.get();
+    uint8_t *payload = (uint8_t *)malloc(hdr.length);
+    if (read_exact(c->sock, payload, hdr.length) != 0) {
+      free(payload);
+      printf("Disconnected during payload\n");
+      break;
     }
 
-    void read_loop() {
+    handle_packet(c, &hdr, payload);
+    free(payload);
+  }
+  c->running = 0;
+  return 0;
+}
 
-        try {
+char *client_send_request(Client *c, const char *json_body) {
+  uint32_t req_id;
+  EnterCriticalSection(&c->pending_mtx);
+  req_id = c->next_request_id++;
+  PendingRequest *req = (PendingRequest *)malloc(sizeof(PendingRequest));
+  req->request_id = req_id;
+  req->event = CreateEvent(NULL, FALSE, FALSE, NULL);
+  req->response_json = NULL;
+  req->next = c->pending_list;
+  c->pending_list = req;
+  LeaveCriticalSection(&c->pending_mtx);
 
-            while (running_) {
+  PacketHeader hdr;
+  hdr.magic = MAGIC;
+  hdr.version = VERSION;
+  hdr.type = PACKET_CONTROL;
+  hdr.request_id = req_id;
+  hdr.length = (uint32_t)strlen(json_body);
 
-                PacketHeader hdr{};
+  EnterCriticalSection(&c->write_mtx);
+  write_exact(c->sock, &hdr, sizeof(hdr));
+  write_exact(c->sock, json_body, hdr.length);
+  LeaveCriticalSection(&c->write_mtx);
 
-                read_exact(&hdr, sizeof(hdr));
+  WaitForSingleObject(req->event, INFINITE);
 
-                if (hdr.magic != MAGIC) {
+  char *res = req->response_json;
 
-                    std::cout << "Bad magic\n";
-
-                    return;
-                }
-
-                std::vector<uint8_t> payload(hdr.length);
-
-                read_exact(payload.data(), payload.size());
-
-                handle_packet(hdr, payload);
-            }
-        } catch (...) {
-
-            std::cout << "Disconnected\n";
-        }
+  // Remove from list
+  EnterCriticalSection(&c->pending_mtx);
+  PendingRequest **curr = &c->pending_list;
+  while (*curr) {
+    if (*curr == req) {
+      *curr = req->next;
+      break;
     }
+    curr = &((*curr)->next);
+  }
+  LeaveCriticalSection(&c->pending_mtx);
 
-    void handle_packet(const PacketHeader &hdr, const std::vector<uint8_t> &payload) {
+  CloseHandle(req->event);
+  free(req);
 
-        if (hdr.type == DATA) {
-            if (payload.size() < sizeof(DataHeader)) {
-                std::cout << "[DATA] invalid payload size=" << payload.size() << "\n";
-                return;
-            }
+  return res;
+}
 
-            DataHeader dataHdr{};
-            std::memcpy(&dataHdr, payload.data(), sizeof(dataHdr));
+int client_connect(Client *c, const char *ip, uint16_t port) {
+  WSADATA wsaData;
+  if (WSAStartup(MAKEWORD(2, 2), &wsaData) != 0)
+    return -1;
 
-            const uint8_t *media = payload.data() + sizeof(dataHdr);
-            size_t mediaSize = payload.size() - sizeof(dataHdr);
+  c->sock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  if (c->sock == INVALID_SOCKET)
+    return -1;
 
-            if (av_new_packet(m_pPacket, mediaSize) < 0) {
+  struct sockaddr_in addr;
+  addr.sin_family = AF_INET;
+  addr.sin_port = htons(port);
+  inet_pton(AF_INET, ip, &addr.sin_addr);
 
-                return;
-            }
+  if (connect(c->sock, (struct sockaddr *)&addr, sizeof(addr)) ==
+      SOCKET_ERROR) {
+    closesocket(c->sock);
+    return -1;
+  }
 
-            memcpy(m_pPacket->data, media, mediaSize);
-            m_pPacket->stream_index = dataHdr.stream_index;
-            m_pPacket->pts = dataHdr.pts;
-            m_pPacket->dts = dataHdr.pts;
+  c->running = 1;
+  c->next_request_id = 1;
+  c->pending_list = NULL;
+  InitializeCriticalSection(&c->write_mtx);
+  InitializeCriticalSection(&c->pending_mtx);
 
-            av_packet_unref(m_pPacket);
+  c->read_thread = (HANDLE)_beginthreadex(NULL, 0, read_loop, c, 0, NULL);
 
+  char req[256];
+  snprintf(req, sizeof(req), "{\"cmd\":\"connect\",\"id\":\"2\",\"index\":0}");
+  char *res = client_send_request(c, req);
+  if (res) {
+    printf("CONNECT RESPONSE: %s\n", res);
+    free(res);
+  }
 
-            std::string hex = AVUtil::hex_dump(media, mediaSize, 32);
-            // get nal type, remove 00 00 00 01 prefix if exist
-            const uint8_t *media_start = media;
-            if (media_start[0] == 0 && media_start[1] == 0 && media_start[2] == 0 && media_start[3] == 1) {
-                media_start += 4;
-                mediaSize -= 4;
-            }
-            uint8_t nalType = media_start[0] & 0x1F;
-            std::cout << "[DATA] stream_index=" << dataHdr.stream_index << " pts=" << dataHdr.pts
-                      << " size=" << mediaSize << " nal_type=" << (int)nalType << " " << hex.data() << "\n";
+  snprintf(req, sizeof(req), "{\"cmd\":\"describe\"}");
+  res = client_send_request(c, req);
+  if (res) {
+    printf("DESCRIBE RESPONSE: %s\n", res);
+    free(res);
+  }
 
-            size_t i = 0;
+  return 0;
+}
 
-            while (i + 4 < mediaSize) {
+void client_disconnect(Client *c) {
+  if (!c->running)
+    return;
+  c->running = 0;
+  closesocket(c->sock);
+  if (c->read_thread) {
+    WaitForSingleObject(c->read_thread, INFINITE);
+    CloseHandle(c->read_thread);
+    c->read_thread = NULL;
+  }
+  DeleteCriticalSection(&c->write_mtx);
+  DeleteCriticalSection(&c->pending_mtx);
 
-                size_t start = SIZE_MAX;
-                size_t startCodeSize = 0;
+  // Clear pending list
+  PendingRequest *req = c->pending_list;
+  while (req) {
+    PendingRequest *next = req->next;
+    if (req->response_json)
+      free(req->response_json);
+    CloseHandle(req->event);
+    free(req);
+    req = next;
+  }
+  c->pending_list = NULL;
+}
 
-                // find start code
-                while (i + 4 < mediaSize) {
+char *client_play(Client *c) {
+  return client_send_request(c, "{\"cmd\":\"play\"}");
+}
 
-                    if (media[i] == 0 && media[i + 1] == 0) {
+char *client_stop(Client *c) {
+  return client_send_request(c, "{\"cmd\":\"stop\"}");
+}
 
-                        if (media[i + 2] == 1) {
-                            start = i + 3;
-                            startCodeSize = 3;
-                            break;
-                        }
+char *client_describe(Client *c) {
+  return client_send_request(c, "{\"cmd\":\"describe\"}");
+}
 
-                        if (i + 3 < mediaSize && media[i + 2] == 0 && media[i + 3] == 1) {
-
-                            start = i + 4;
-                            startCodeSize = 4;
-                            break;
-                        }
-                    }
-
-                    ++i;
-                }
-
-                if (start == SIZE_MAX)
-                    break;
-
-                size_t next = start;
-
-                // find next start code
-                while (next + 4 < mediaSize) {
-
-                    if (media[next] == 0 && media[next + 1] == 0 &&
-                        (media[next + 2] == 1 || (media[next + 2] == 0 && media[next + 3] == 1))) {
-                        break;
-                    }
-
-                    ++next;
-                }
-
-                size_t nalSize = next - start;
-
-                if (nalSize == 0) {
-                    i = next;
-                    continue;
-                }
-
-                uint8_t nalHeader = media[start];
-                uint8_t nalType = nalHeader & 0x1F;
-
-                std::cout << "  NAL type=" << (int)nalType << " size=" << nalSize << "\n";
-
-                i = next;
-            }
-            return;
-        }
-
-        nlohmann::json j = nlohmann::json::parse(payload.begin(), payload.end());
-
-        std::lock_guard lock(pending_mtx_);
-
-        auto it = pending_.find(hdr.request_id);
-
-        if (it != pending_.end()) {
-
-            it->second.set_value(j);
-
-            pending_.erase(it);
-        }
-    }
-
-    void read_exact(void *data, size_t size) { boost::asio::read(socket_, boost::asio::buffer(data, size)); }
-
-  private:
-    boost::asio::io_context io_;
-
-    tcp::socket socket_;
-
-    std::thread read_thread_;
-
-    std::atomic<bool> running_{true};
-
-    std::atomic<uint32_t> next_request_id_{1};
-
-    std::mutex write_mtx_;
-
-    std::mutex pending_mtx_;
-
-    AVPacket *m_pPacket = NULL;
-
-    std::unordered_map<uint32_t, std::promise<nlohmann::json>> pending_;
-};
-
-int main() {
-
-    Client client;
-
-    if (!client.connect("192.168.1.212", 9002)) {
-
-        std::cout << "Connect failed\n";
-
-        return 1;
-    }
-
-    while (true) {
-
-        auto play_res = client.play();
-        std::cout << "PLAY RESPONSE: " << play_res.dump() << "\n";
-        std::this_thread::sleep_for(std::chrono::seconds(1));
-        // auto start = std::chrono::steady_clock::now();
-        // auto stop_res = client.stop();
-        // auto end = std::chrono::steady_clock::now();
-        // std::cout << "STOP RESPONSE: " << (end - start).count() / 1000000.0 << " ms " << stop_res.dump() << "\n";
-        std::this_thread::sleep_for(std::chrono::seconds(1));
-    }
-
-    return 0;
+char *client_hello(Client *c) {
+  return client_send_request(c, "{\"cmd\":\"hello\"}");
 }
