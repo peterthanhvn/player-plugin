@@ -451,7 +451,8 @@ static void player_client_data_cb(void *user_data, int32_t stream_index,
   // long)pts);
 }
 
-PLAYER_API int player_open(Player *p, const char *url, const char *id, int index) {
+PLAYER_API int player_open(Player *p, const char *url, const char *id,
+                           int index) {
   if (!p || !url)
     return -1;
 
@@ -509,23 +510,7 @@ PLAYER_API int player_open(Player *p, const char *url, const char *id, int index
   /* Copy dữ liệu sang một con trỏ mới để lưu trữ */
   AVCodecParameters *saved_par = avcodec_parameters_alloc();
   if (saved_par) {
-    // printf("[player] video stream codec_id: %d\n", par->codec_id);
-    saved_par->codec_id = 27;
-    // saved_par->codec_type = par->codec_type;
-    // saved_par->width = par->width;
-    // saved_par->height = par->height;
-    // saved_par->format = par->format;
-    // saved_par->bit_rate = par->bit_rate;
-    // saved_par->time_base = par->time_base;
-    // saved_par->codec_tag = par->codec_tag;
-    // saved_par->extradata = NULL;
-    // saved_par->extradata_size = 0;
-    // saved_par->priv_data = NULL;
-
-    // if (avcodec_parameters_copy(saved_par, par) < 0) {
-    //   printf("[player] failed to copy codec parameters\n");
-    //   avcodec_parameters_free(&saved_par);
-    // }
+    saved_par->codec_id = p->client.codec_id > 0 ? p->client.codec_id : 27;
   }
 
   const AVCodec *codec = avcodec_find_decoder(saved_par->codec_id);

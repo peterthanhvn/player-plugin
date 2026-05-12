@@ -183,6 +183,16 @@ char *client_send_request(Client *c, const char *json_body) {
   return res;
 }
 
+static int json_get_int(const char *json, const char *key) {
+  char pattern[128];
+  snprintf(pattern, sizeof(pattern), "\"%s\":", key);
+  const char *p = strstr(json, pattern);
+  if (!p)
+    return -1;
+  p += strlen(pattern);
+  return atoi(p);
+}
+
 int client_connect(Client *c, const char *ip, uint16_t port, const char *id,
                    int index) {
   WSADATA wsaData;
@@ -224,7 +234,9 @@ int client_connect(Client *c, const char *ip, uint16_t port, const char *id,
   snprintf(req, sizeof(req), "{\"cmd\":\"describe\"}");
   res = client_send_request(c, req);
   if (res) {
+    c->codec_id = json_get_int(res, "codecId");
     printf("DESCRIBE RESPONSE: %s\n", res);
+    printf("[client] detected codec_id: %d\n", c->codec_id);
     free(res);
   }
 
