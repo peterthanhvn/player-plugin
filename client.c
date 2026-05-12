@@ -61,6 +61,7 @@ class Client {
             std::cout << "CONNECT RESPONSE: " << res.dump() << "\n";
             res = describe();
             std::cout << "DESCRIBE RESPONSE: " << res.dump() << "\n";
+            m_pPacket = av_packet_alloc();
             return true;
         } catch (...) {
             return false;
@@ -177,6 +178,20 @@ class Client {
 
             const uint8_t *media = payload.data() + sizeof(dataHdr);
             size_t mediaSize = payload.size() - sizeof(dataHdr);
+
+            if (av_new_packet(m_pPacket, mediaSize) < 0) {
+
+                return;
+            }
+
+            memcpy(m_pPacket->data, media, mediaSize);
+            m_pPacket->stream_index = dataHdr.stream_index;
+            m_pPacket->pts = dataHdr.pts;
+            m_pPacket->dts = dataHdr.pts;
+
+            av_packet_unref(m_pPacket);
+
+
             std::string hex = AVUtil::hex_dump(media, mediaSize, 32);
             // get nal type, remove 00 00 00 01 prefix if exist
             const uint8_t *media_start = media;
@@ -280,6 +295,8 @@ class Client {
     std::mutex write_mtx_;
 
     std::mutex pending_mtx_;
+
+    AVPacket *m_pPacket = NULL;
 
     std::unordered_map<uint32_t, std::promise<nlohmann::json>> pending_;
 };
