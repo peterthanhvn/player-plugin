@@ -96,7 +96,7 @@ lib.player_destroy.restype = None
 lib.player_destroy.argtypes = [c_void_p]
 
 lib.player_open.restype = c_int
-lib.player_open.argtypes = [c_void_p, c_char_p]
+lib.player_open.argtypes = [c_void_p, c_char_p, c_char_p, c_int]
 
 lib.player_close.restype = None
 lib.player_close.argtypes = [c_void_p]
@@ -188,6 +188,18 @@ class MainWindow(QMainWindow):
             "rtsp://admin:abcd1234@14.241.58.106:554/cam/realmonitor?channel=1&subtype=1&unicast=true&proto=Onvif"
         )
         toolbar.addWidget(self.url_input, stretch=1)
+        
+        toolbar.addWidget(QLabel("ID:"))
+        self.id_input = QLineEdit()
+        self.id_input.setFixedWidth(50)
+        self.id_input.setText("2")
+        toolbar.addWidget(self.id_input)
+
+        toolbar.addWidget(QLabel("Index:"))
+        self.index_input = QLineEdit()
+        self.index_input.setFixedWidth(50)
+        self.index_input.setText("0")
+        toolbar.addWidget(self.index_input)
 
         self.btn_play = QPushButton("▶ Play")
         self.btn_play.clicked.connect(self.toggle_play)
@@ -217,11 +229,22 @@ class MainWindow(QMainWindow):
 
     def _start(self):
         url = self.url_input.text().strip()
+        client_id = self.id_input.text().strip()
+        try:
+            index = int(self.index_input.text().strip())
+        except ValueError:
+            index = 0
+
         if not url:
             return
 
         self.info_label.setText(f"Opening: {url}")
-        ret = lib.player_open(self._player, url.encode("utf-8"))
+        ret = lib.player_open(
+            self._player, 
+            url.encode("utf-8"), 
+            client_id.encode("utf-8"), 
+            index
+        )
         if ret < 0:
             self.info_label.setText(f"Failed to open (error {ret})")
             return

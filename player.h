@@ -45,7 +45,7 @@ PLAYER_API void player_destroy(Player *p);
  * Open a media file or stream URL and start decoding.
  * Returns 0 on success, negative on error.
  */
-PLAYER_API int player_open(Player *p, const char *url);
+PLAYER_API int player_open(Player *p, const char *url, const char *id, int index);
 
 /**
  * Stop decoding and close the stream.

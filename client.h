@@ -47,7 +47,7 @@ typedef struct {
     ClientDataCallback data_cb;
 } Client;
 
-int client_connect(Client *c, const char *ip, uint16_t port);
+int client_connect(Client *c, const char *ip, uint16_t port, const char *id, int index);
 void client_disconnect(Client *c);
 char *client_send_request(Client *c, const char *json_body);
 char *client_play(Client *c);

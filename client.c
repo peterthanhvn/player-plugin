@@ -183,7 +183,8 @@ char *client_send_request(Client *c, const char *json_body) {
   return res;
 }
 
-int client_connect(Client *c, const char *ip, uint16_t port) {
+int client_connect(Client *c, const char *ip, uint16_t port, const char *id,
+                   int index) {
   WSADATA wsaData;
   if (WSAStartup(MAKEWORD(2, 2), &wsaData) != 0)
     return -1;
@@ -212,7 +213,8 @@ int client_connect(Client *c, const char *ip, uint16_t port) {
   c->read_thread = (HANDLE)_beginthreadex(NULL, 0, read_loop, c, 0, NULL);
 
   char req[256];
-  snprintf(req, sizeof(req), "{\"cmd\":\"connect\",\"id\":\"2\",\"index\":0}");
+  snprintf(req, sizeof(req), "{\"cmd\":\"connect\",\"id\":\"%s\",\"index\":%d}",
+           id, index);
   char *res = client_send_request(c, req);
   if (res) {
     printf("CONNECT RESPONSE: %s\n", res);

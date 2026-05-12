@@ -281,7 +281,8 @@ static void *read_thread_func(void *arg) {
   printf("[player] read thread started\n");
 
   while (p->running) {
-    int ret = av_read_frame(p->fmt_ctx, pkt);
+    break;
+    // int ret = av_read_frame(p->fmt_ctx, pkt);
 
     // if (ret >= 0) {
     //   /* Xóa data của vòng lặp trước (nếu có) */
@@ -450,7 +451,7 @@ static void player_client_data_cb(void *user_data, int32_t stream_index,
   // long)pts);
 }
 
-PLAYER_API int player_open(Player *p, const char *url) {
+PLAYER_API int player_open(Player *p, const char *url, const char *id, int index) {
   if (!p || !url)
     return -1;
 
@@ -466,7 +467,7 @@ PLAYER_API int player_open(Player *p, const char *url) {
   p->client.data_cb = player_client_data_cb;
 
   // Extract IP/Port from URL if needed, but for now use fixed as in client.c
-  client_connect(&p->client, "192.168.1.212", 9002);
+  client_connect(&p->client, "192.168.1.212", 9002, id, index);
   client_play(&p->client);
 
   /* ---- 1) Open input (demuxer) ---- */
@@ -474,40 +475,41 @@ PLAYER_API int player_open(Player *p, const char *url) {
   av_dict_set(&opts, "rtsp_transport", "tcp", 0);
   av_dict_set(&opts, "stimeout", "5000000", 0); /* 5s timeout */
 
-  int ret = avformat_open_input(&p->fmt_ctx, url, NULL, &opts);
-  av_dict_free(&opts);
-  if (ret < 0) {
-    printf("[player] avformat_open_input failed: %d\n", ret);
-    return ret;
-  }
+  // int ret = avformat_open_input(&p->fmt_ctx, url, NULL, &opts);
+  // av_dict_free(&opts);
+  // if (ret < 0) {
+  //   printf("[player] avformat_open_input failed: %d\n", ret);
+  //   return ret;
+  // }
 
-  ret = avformat_find_stream_info(p->fmt_ctx, NULL);
-  if (ret < 0) {
-    avformat_close_input(&p->fmt_ctx);
-    return ret;
-  }
+  // ret = avformat_find_stream_info(p->fmt_ctx, NULL);
+  // if (ret < 0) {
+  //   avformat_close_input(&p->fmt_ctx);
+  //   return ret;
+  // }
 
-  /* ---- 2) Find video stream ---- */
-  p->video_stream_idx = -1;
-  for (unsigned i = 0; i < p->fmt_ctx->nb_streams; i++) {
-    if (p->fmt_ctx->streams[i]->codecpar->codec_type == AVMEDIA_TYPE_VIDEO) {
-      p->video_stream_idx = (int)i;
-      break;
-    }
-  }
-  if (p->video_stream_idx < 0) {
-    printf("[player] no video stream found\n");
-    avformat_close_input(&p->fmt_ctx);
-    return -1;
-  }
+  // /* ---- 2) Find video stream ---- */
+  // p->video_stream_idx = -1;
+  // for (unsigned i = 0; i < p->fmt_ctx->nb_streams; i++) {
+  //   if (p->fmt_ctx->streams[i]->codecpar->codec_type == AVMEDIA_TYPE_VIDEO) {
+  //     p->video_stream_idx = (int)i;
+  //     break;
+  //   }
+  // }
+  // if (p->video_stream_idx < 0) {
+  //   printf("[player] no video stream found\n");
+  //   avformat_close_input(&p->fmt_ctx);
+  //   return -1;
+  // }
 
-  /* ---- 3) Open decoder ---- */
-  AVCodecParameters *par = p->fmt_ctx->streams[p->video_stream_idx]->codecpar;
+  // /* ---- 3) Open decoder ---- */
+  // AVCodecParameters *par =
+  // p->fmt_ctx->streams[p->video_stream_idx]->codecpar;
 
   /* Copy dữ liệu sang một con trỏ mới để lưu trữ */
   AVCodecParameters *saved_par = avcodec_parameters_alloc();
   if (saved_par) {
-    printf("[player] video stream codec_id: %d\n", par->codec_id);
+    // printf("[player] video stream codec_id: %d\n", par->codec_id);
     saved_par->codec_id = 27;
     // saved_par->codec_type = par->codec_type;
     // saved_par->width = par->width;
@@ -537,7 +539,7 @@ PLAYER_API int player_open(Player *p, const char *url) {
   avcodec_parameters_to_context(p->codec_ctx, saved_par);
   p->codec_ctx->thread_count = 2;
 
-  ret = avcodec_open2(p->codec_ctx, codec, NULL);
+  int ret = avcodec_open2(p->codec_ctx, codec, NULL);
   if (ret < 0) {
     printf("[player] avcodec_open2 failed: %d\n", ret);
     avcodec_free_context(&p->codec_ctx);
@@ -549,8 +551,9 @@ PLAYER_API int player_open(Player *p, const char *url) {
   p->width = p->codec_ctx->width;
   p->height = p->codec_ctx->height;
 
-  AVRational fr = p->fmt_ctx->streams[p->video_stream_idx]->avg_frame_rate;
-  p->fps = (fr.den > 0) ? (double)fr.num / fr.den : 25.0;
+  // AVRational fr = p->fmt_ctx->streams[p->video_stream_idx]->avg_frame_rate;
+  // p->fps = (fr.den > 0) ? (double)fr.num / fr.den : 25.0;
+  p->fps = 13;
 
   printf("[player] video: %dx%d @ %.1f fps, codec: %s\n", p->width, p->height,
          p->fps, codec->name);
@@ -571,7 +574,7 @@ PLAYER_API int player_open(Player *p, const char *url) {
   pq_init(&p->pkt_queue, 64);
   p->running = 1;
 
-  pthread_create(&p->read_tid, NULL, read_thread_func, p);
+  // pthread_create(&p->read_tid, NULL, read_thread_func, p);
   pthread_create(&p->decode_tid, NULL, decode_thread_func, p);
 
   printf("[player] started\n");
