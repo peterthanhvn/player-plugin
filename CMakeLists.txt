@@ -68,8 +68,9 @@ endif()
 # ============================================================================
 
 find_package(Threads REQUIRED)
+find_package(Boost REQUIRED COMPONENTS system)
 
-add_library(player SHARED player.c player.h)
+add_library(player SHARED player.c player.h client.c json.hpp)
 
 target_compile_definitions(player PRIVATE PLAYER_EXPORTS)
 
@@ -78,6 +79,7 @@ target_include_directories(player PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(player PRIVATE
     ${FFMPEG_TARGET}
     Threads::Threads
+    Boost::system
 )
 
 if(WIN32)
