@@ -14,6 +14,7 @@ Features:
 import ctypes
 import os
 import sys
+import threading
 from ctypes import (
     POINTER,
     c_char_p,
@@ -359,11 +360,15 @@ class MainWindow(QMainWindow):
         url_template = self.url_input.text().strip()
         if not url_template:
             return
+        threads = []
         for i, p in enumerate(self.players):
             url = url_template
             if "channel=1" in url:
                 url = url.replace("channel=1", f"channel={i + 1}")
-            p.play(url, client_id=f"{i + 1}", stream_index=0)
+            t = threading.Thread(target=p.play, args=(url, f"{i + 1}", 0), daemon=True)
+            threads.append(t)
+        for t in threads:
+            t.start()
 
     def stop_all(self):
         for p in self.players:
