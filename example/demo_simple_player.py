@@ -5,12 +5,12 @@ Usage:
     python demo_simple_player.py
 
 Pipeline:
-    player.dll (C)          Python (PySide6)
-    ┌──────────────┐       ┌─────────────────────┐
-    │ Read Thread   │       │ QTimer (30fps)       │
-    │ Decode Thread │  ───► │ player_get_frame()   │
-    │ Double Buffer │       │ → QImage → QWidget   │
-    └──────────────┘       └─────────────────────┘
+    player.dll (C)               Python (PySide6)
+    ┌──────────────────┐        ┌──────────────────────────┐
+    │ Decode Thread     │  ───► │ frame_ready signal        │
+    │ sws_scale → RGB  │        │ → store _latest_frame     │
+    │ (widget-scaled)  │        │ → QTimer render() → paint │
+    └──────────────────┘        └──────────────────────────┘
 """
 
 import ctypes
@@ -18,14 +18,13 @@ import os
 import sys
 from ctypes import (
     POINTER,
-    byref,
     c_char_p,
     c_double,
     c_int,
     c_void_p,
 )
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, Signal, QTimer
 from PySide6.QtGui import QImage, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
@@ -42,21 +41,15 @@ from PySide6.QtWidgets import (
 # LOAD player.dll via ctypes
 # ============================================================================
 
-# Resolve DLL search directories
-#   - libplayer.dll lives in ../build/
-#   - FFmpeg DLLs come from system install (override with FFMPEG_BIN env var)
-#   - libwinpthread-1.dll comes from MinGW runtime (override with MINGW_BIN env var)
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 DLL_DIR = os.path.normpath(os.path.join(SCRIPT_DIR, "..", "build"))
 
 dll_dirs = [DLL_DIR]
 
-# FFmpeg
 ffmpeg_bin = os.environ.get("FFMPEG_BIN") or r"C:\ffmpeg\bin"
 if os.path.isdir(ffmpeg_bin):
     dll_dirs.append(ffmpeg_bin)
 
-# MinGW runtime (libwinpthread-1.dll) — auto-detect Qt's MinGW
 mingw_candidates = [
     os.environ.get("MINGW_BIN"),
     r"C:\Qt\Tools\mingw1310_64\bin",
@@ -72,7 +65,6 @@ for d in dll_dirs:
         os.add_dll_directory(d)
         print(f"DLL dir: {d}")
 
-# Find player DLL
 dll_path = None
 for name in ["libplayer.dll", "player.dll"]:
     candidate = os.path.join(DLL_DIR, name)
@@ -88,51 +80,50 @@ if not dll_path:
 print(f"Loading: {dll_path}")
 lib = ctypes.CDLL(dll_path, winmode=0)
 
-# ---- Define function signatures ----
 lib.player_create.restype = c_void_p
 lib.player_create.argtypes = []
-
 lib.player_destroy.restype = None
 lib.player_destroy.argtypes = [c_void_p]
-
 lib.player_open.restype = c_int
 lib.player_open.argtypes = [c_void_p, c_char_p, c_char_p, c_int]
-
 lib.player_close.restype = None
 lib.player_close.argtypes = [c_void_p]
-
 lib.player_get_frame.restype = c_int
 lib.player_get_frame.argtypes = [
     c_void_p,
-    ctypes.c_char_p,  # uint8_t* out_buf (caller-owned buffer)
-    c_int,            # int buf_size
-    POINTER(c_int),   # int* width
-    POINTER(c_int),   # int* height
+    ctypes.c_char_p,
+    c_int,
+    POINTER(c_int),
+    POINTER(c_int),
 ]
-
 lib.player_get_frame_size.restype = c_int
 lib.player_get_frame_size.argtypes = [c_void_p]
-
 lib.player_get_width.restype = c_int
 lib.player_get_width.argtypes = [c_void_p]
-
 lib.player_get_height.restype = c_int
 lib.player_get_height.argtypes = [c_void_p]
-
 lib.player_get_fps.restype = c_double
 lib.player_get_fps.argtypes = [c_void_p]
-
 lib.player_is_running.restype = c_int
 lib.player_is_running.argtypes = [c_void_p]
+lib.player_set_display_size.restype = None
+lib.player_set_display_size.argtypes = [c_void_p, c_int, c_int]
+lib.player_get_src_width.restype = c_int
+lib.player_get_src_width.argtypes = [c_void_p]
+lib.player_get_src_height.restype = c_int
+lib.player_get_src_height.argtypes = [c_void_p]
+
+FRAME_CALLBACK = ctypes.CFUNCTYPE(None, c_void_p, POINTER(ctypes.c_ubyte), c_int, c_int, c_int)
+
+lib.player_set_frame_callback.restype = None
+lib.player_set_frame_callback.argtypes = [c_void_p, FRAME_CALLBACK, c_void_p]
 
 
 # ============================================================================
-# VIDEO WIDGET — displays frames
+# VIDEO WIDGET — draws a pre-built pixmap, no per-paint work
 # ============================================================================
 
 class VideoWidget(QWidget):
-    """Simple widget that paints a QPixmap scaled to fit."""
-
     def __init__(self, parent=None):
         super().__init__(parent)
         self._pixmap = QPixmap()
@@ -147,17 +138,9 @@ class VideoWidget(QWidget):
         if self._pixmap.isNull():
             return
         painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-
-        # Scale to fit, keep aspect ratio
-        scaled = self._pixmap.scaled(
-            self.size(),
-            Qt.AspectRatioMode.KeepAspectRatio,
-            Qt.TransformationMode.SmoothTransformation,
-        )
-        x = (self.width() - scaled.width()) // 2
-        y = (self.height() - scaled.height()) // 2
-        painter.drawPixmap(x, y, scaled)
+        x = (self.width() - self._pixmap.width()) // 2
+        y = (self.height() - self._pixmap.height()) // 2
+        painter.drawPixmap(x, y, self._pixmap)
 
 
 # ============================================================================
@@ -165,30 +148,29 @@ class VideoWidget(QWidget):
 # ============================================================================
 
 class MainWindow(QMainWindow):
+    frame_ready = Signal(bytes, int, int)
+
     def __init__(self):
         super().__init__()
         self.setWindowTitle("Simple Player Demo")
         self.resize(900, 600)
 
-        # ---- Player handle ----
         self._player = lib.player_create()
         self._playing = False
+        self._frame_pending = False
+        self._frame_count = 0
+        self._latest_frame = None   # (raw_bytes, w, h) — set by signal, read by render()
 
-        # ---- UI ----
         central = QWidget()
         self.setCentralWidget(central)
         layout = QVBoxLayout(central)
         layout.setContentsMargins(8, 8, 8, 8)
 
-        # Toolbar
         toolbar = QHBoxLayout()
         self.url_input = QLineEdit()
         self.url_input.setPlaceholderText("Enter RTSP/RTMP/file URL...")
-        self.url_input.setText(
-            "rtsp://admin:abcd1234@14.241.58.106:554/cam/realmonitor?channel=1&subtype=1&unicast=true&proto=Onvif"
-        )
         toolbar.addWidget(self.url_input, stretch=1)
-        
+
         toolbar.addWidget(QLabel("ID:"))
         self.id_input = QLineEdit()
         self.id_input.setFixedWidth(50)
@@ -207,19 +189,89 @@ class MainWindow(QMainWindow):
 
         layout.addLayout(toolbar)
 
-        # Video display
         self.video_widget = VideoWidget()
         layout.addWidget(self.video_widget, stretch=1)
 
-        # Info label
         self.info_label = QLabel("Ready")
         self.info_label.setStyleSheet("color: #888; font-size: 12px;")
         layout.addWidget(self.info_label)
 
-        # ---- Frame timer ----
-        self._timer = QTimer()
-        self._timer.timeout.connect(self._poll_frame)
-        self._frame_count = 0
+        self.frame_ready.connect(self._store_frame)
+
+        self._callback = FRAME_CALLBACK(self._c_callback)
+        lib.player_set_frame_callback(self._player, self._callback, None)
+
+        # 30 fps render timer
+        self._render_timer = QTimer(self)
+        self._render_timer.setInterval(33)
+        self._render_timer.timeout.connect(self._render)
+        self._render_timer.start()
+
+    # ------------------------------------------------------------------
+    # C callback → signal → store
+    # ------------------------------------------------------------------
+
+    def _c_callback(self, user_data, data, size, w, h):
+        """Called from C decode thread. Drop if GUI hasn't consumed last."""
+        if self._frame_pending:
+            return
+        self._frame_pending = True
+        try:
+            self.frame_ready.emit(ctypes.string_at(data, size), w, h)
+        except Exception as e:
+            self._frame_pending = False
+            print(f"Callback error: {e}")
+
+    def _store_frame(self, raw: bytes, w: int, h: int):
+        """Queued signal handler — runs in GUI thread. Just cache the frame."""
+        self._frame_pending = False
+        self._latest_frame = (raw, w, h)
+
+        self._frame_count += 1
+        if self._frame_count % 30 == 0:
+            fps = lib.player_get_fps(self._player)
+            src_w = lib.player_get_src_width(self._player)
+            src_h = lib.player_get_src_height(self._player)
+            self.info_label.setText(
+                f"Playing: {src_w}x{src_h} @ {fps:.1f} fps | frames: {self._frame_count}"
+            )
+
+        if not lib.player_is_running(self._player) and self._playing:
+            self._stop()
+            self.info_label.setText("Stream ended")
+
+    # ------------------------------------------------------------------
+    # Timer-driven render
+    # ------------------------------------------------------------------
+
+    def _render(self):
+        """Convert cached frame → QPixmap and push to VideoWidget."""
+        frame = self._latest_frame
+        if frame is None:
+            return
+        self._latest_frame = None
+
+        raw, w, h = frame
+        if w <= 0 or h <= 0:
+            return
+
+        # C already scaled to video_widget size — wrap bytes directly.
+        img = QImage(raw, w, h, w * 3, QImage.Format.Format_RGB888)
+        self.video_widget.set_frame(QPixmap.fromImage(img))
+
+    # ------------------------------------------------------------------
+    # Resize — keep C output in sync with widget size
+    # ------------------------------------------------------------------
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        vw = self.video_widget
+        if self._playing and vw.width() > 0 and vw.height() > 0:
+            lib.player_set_display_size(self._player, vw.width(), vw.height())
+
+    # ------------------------------------------------------------------
+    # Playback control
+    # ------------------------------------------------------------------
 
     def toggle_play(self):
         if self._playing:
@@ -238,12 +290,17 @@ class MainWindow(QMainWindow):
         if not url:
             return
 
+        # Pre-apply display size before open so C scales from the first frame.
+        vw = self.video_widget
+        if vw.width() > 0 and vw.height() > 0:
+            lib.player_set_display_size(self._player, vw.width(), vw.height())
+
         self.info_label.setText(f"Opening: {url}")
         ret = lib.player_open(
-            self._player, 
-            url.encode("utf-8"), 
-            client_id.encode("utf-8"), 
-            index
+            self._player,
+            url.encode("utf-8"),
+            client_id.encode("utf-8"),
+            index,
         )
         if ret < 0:
             self.info_label.setText(f"Failed to open (error {ret})")
@@ -255,70 +312,21 @@ class MainWindow(QMainWindow):
 
         self.info_label.setText(f"Playing: {w}x{h} @ {fps:.1f} fps")
         self._playing = True
-        self.btn_play.setText("⏹ Stop")
         self._frame_count = 0
-
-        # Allocate Python-owned frame buffer (will be resized if needed)
-        self._frame_buf = None
-        self._frame_buf_size = 0
-
-        # Poll at ~30fps (or match stream fps)
-        interval = max(16, int(1000 / min(fps, 30)))
-        self._timer.start(interval)
+        self._latest_frame = None
+        self.btn_play.setText("⏹ Stop")
 
     def _stop(self):
-        self._timer.stop()
         lib.player_close(self._player)
         self._playing = False
+        self._frame_pending = False
+        self._latest_frame = None
         self.btn_play.setText("▶ Play")
         self.video_widget.set_frame(QPixmap())
         self.info_label.setText("Stopped")
-        self._frame_buf = None
-
-    def _poll_frame(self):
-        """Called by QTimer — fetch latest frame from C library."""
-        # Ensure we have a buffer large enough
-        needed = lib.player_get_frame_size(self._player)
-        if needed <= 0:
-            return
-        if self._frame_buf is None or self._frame_buf_size < needed:
-            self._frame_buf = ctypes.create_string_buffer(needed)
-            self._frame_buf_size = needed
-
-        width = c_int()
-        height = c_int()
-
-        ret = lib.player_get_frame(
-            self._player, self._frame_buf, needed,
-            byref(width), byref(height),
-        )
-
-        if ret == 1:
-            # Create QImage from our Python-owned buffer (safe, no race)
-            w, h = width.value, height.value
-            bytes_per_line = w * 3
-
-            img = QImage(
-                self._frame_buf, w, h,
-                bytes_per_line,
-                QImage.Format.Format_RGB888,
-            )
-
-            self.video_widget.set_frame(QPixmap.fromImage(img))
-
-            self._frame_count += 1
-            if self._frame_count % 30 == 0:
-                fps = lib.player_get_fps(self._player)
-                self.info_label.setText(
-                    f"Playing: {w}x{h} @ {fps:.1f} fps | frames: {self._frame_count}"
-                )
-
-        # Check if player stopped unexpectedly
-        if not lib.player_is_running(self._player) and self._playing:
-            self._stop()
-            self.info_label.setText("Stream ended")
 
     def closeEvent(self, event):
+        self._render_timer.stop()
         self._stop()
         lib.player_destroy(self._player)
         self._player = None

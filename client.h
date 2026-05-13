@@ -2,9 +2,9 @@
 #define CLIENT_H
 
 #include <stdint.h>
-#include <windows.h>
 #include <winsock2.h>
 
+#include <windows.h>
 
 typedef enum { PACKET_CONTROL = 1, PACKET_DATA = 2 } PacketType;
 

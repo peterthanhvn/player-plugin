@@ -36,16 +36,6 @@ int write_exact(SOCKET s, const void *buf, int len) {
   return 0;
 }
 
-void hex_dump(const uint8_t *data, size_t size, char *out, size_t out_size) {
-  size_t pos = 0;
-  for (size_t i = 0; i < size && pos + 3 < out_size; ++i) {
-    pos += snprintf(out + pos, out_size - pos, "%02x ", data[i]);
-    if ((i + 1) % 32 == 0) {
-      pos += snprintf(out + pos, out_size - pos, "\n");
-    }
-  }
-}
-
 void handle_packet(Client *c, PacketHeader *hdr, uint8_t *payload) {
   if (hdr->type == PACKET_DATA) {
     if (hdr->length < sizeof(DataHeader)) {
@@ -58,25 +48,6 @@ void handle_packet(Client *c, PacketHeader *hdr, uint8_t *payload) {
 
     uint8_t *media = payload + sizeof(dataHdr);
     size_t mediaSize = hdr->length - sizeof(dataHdr);
-
-    // char hex[1024];
-    // hex_dump(media, mediaSize > 32 ? 32 : mediaSize, hex, sizeof(hex));
-
-    uint8_t *media_start = media;
-    size_t temp_size = mediaSize;
-    if (temp_size >= 4 && media_start[0] == 0 && media_start[1] == 0 &&
-        media_start[2] == 0 && media_start[3] == 1) {
-      media_start += 4;
-      temp_size -= 4;
-    }
-    uint8_t nalType = 0;
-    if (temp_size > 0) {
-      nalType = media_start[0] & 0x1F;
-    }
-
-    printf("[DATA] stream_index=%d pts=%lld size=%zu nal_type=%d\n",
-           dataHdr.stream_index, (long long)dataHdr.pts, mediaSize,
-           (int)nalType);
 
     if (c->data_cb) {
       c->data_cb(c->user_data, dataHdr.stream_index, dataHdr.pts, media,

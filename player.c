@@ -152,19 +152,18 @@ static int pq_pop(PacketQueue *q, AVPacket *pkt) {
 
 struct Player {
   /* FFmpeg contexts */
-  AVFormatContext *fmt_ctx;
   AVCodecContext *codec_ctx;
   struct SwsContext *sws_ctx;
   int sws_src_w, sws_src_h; /* dimensions sws_ctx was created for */
   int sws_src_fmt;          /* pixel format sws_ctx was created for */
-  int video_stream_idx;
 
   /* Video info */
-  int width, height;
+  int width, height;           /* current output dimensions (after display scaling) */
+  int src_w, src_h;            /* original source frame dimensions */
+  volatile int display_w, display_h; /* requested output size (0 = use source) */
   double fps;
 
   /* Threads */
-  pthread_t read_tid;
   pthread_t decode_tid;
   volatile int running;
 
@@ -185,6 +184,10 @@ struct Player {
   pthread_mutex_t frame_mutex;
 
   Client client;
+
+  /* Callback */
+  player_frame_callback frame_cb;
+  void *cb_user_data;
 };
 
 /*
@@ -216,18 +219,26 @@ static int ensure_sws_and_buffers(Player *p, AVFrame *frame) {
   int w = frame->width;
   int h = frame->height;
 
+  /* Output dimensions: use display size if set, otherwise source */
+  int out_w = (p->display_w > 0) ? p->display_w : w;
+  int out_h = (p->display_h > 0) ? p->display_h : h;
+
   /* Already matching? */
   if (p->sws_ctx && p->sws_src_w == w && p->sws_src_h == h &&
-      p->sws_src_fmt == (int)src_fmt)
+      p->sws_src_fmt == (int)src_fmt &&
+      p->width == out_w && p->height == out_h)
     return 0;
 
-  printf("[player] sws init: %dx%d fmt=%d\n", w, h, src_fmt);
+  p->src_w = w;
+  p->src_h = h;
+
+  printf("[player] sws init: %dx%d -> %dx%d fmt=%d\n", w, h, out_w, out_h, src_fmt);
 
   /* Free old */
   if (p->sws_ctx)
     sws_freeContext(p->sws_ctx);
 
-  p->sws_ctx = sws_getContext(w, h, src_fmt, w, h, AV_PIX_FMT_RGB24,
+  p->sws_ctx = sws_getContext(w, h, src_fmt, out_w, out_h, AV_PIX_FMT_RGB24,
                               SWS_BILINEAR, NULL, NULL, NULL);
   if (!p->sws_ctx) {
     printf("[player] sws_getContext failed!\n");
@@ -239,7 +250,7 @@ static int ensure_sws_and_buffers(Player *p, AVFrame *frame) {
   p->sws_src_fmt = (int)src_fmt;
 
   /* Reallocate output buffers */
-  int new_size = w * h * 3;
+  int new_size = out_w * out_h * 3;
 
   if (new_size != p->frame_size) {
     pthread_mutex_lock(&p->frame_mutex);
@@ -250,84 +261,39 @@ static int ensure_sws_and_buffers(Player *p, AVFrame *frame) {
       av_free(p->read_buf);
 
     p->decode_buf = (uint8_t *)av_malloc(new_size);
-    p->read_buf = (uint8_t *)av_malloc(new_size);
+    /* read_buf is only needed for polling mode (player_get_frame).
+     * Skip the allocation when a callback is registered. */
+    p->read_buf = p->frame_cb ? NULL : (uint8_t *)av_malloc(new_size);
 
-    memset(p->decode_buf, 0, new_size);
-    memset(p->read_buf, 0, new_size);
+    int alloc_ok = p->decode_buf && (p->frame_cb || p->read_buf);
+    if (alloc_ok) {
+      memset(p->decode_buf, 0, new_size);
+      if (p->read_buf)
+        memset(p->read_buf, 0, new_size);
+      printf("[player] allocated buffers: %d bytes\n", new_size);
+    } else {
+      printf("[player] FAILED to allocate buffers: %d bytes\n", new_size);
+      if (p->decode_buf) {
+        av_free(p->decode_buf);
+        p->decode_buf = NULL;
+      }
+      if (p->read_buf) {
+        av_free(p->read_buf);
+        p->read_buf = NULL;
+      }
+    }
+
     p->frame_size = new_size;
     p->has_new_frame = 0;
-    p->width = w;
-    p->height = h;
 
     pthread_mutex_unlock(&p->frame_mutex);
   }
 
+  /* Update output dimensions */
+  p->width = out_w;
+  p->height = out_h;
+
   return 0;
-}
-
-/* ============================================================================
- * READ THREAD — reads packets from network/file
- *
- *   Loop: av_read_frame() → filter video packets → push to PacketQueue
- *
- * ============================================================================
- */
-
-static void *read_thread_func(void *arg) {
-  Player *p = (Player *)arg;
-  AVPacket *pkt = av_packet_alloc();
-  AVPacket *new_pkt = av_packet_alloc();
-
-  printf("[player] read thread started\n");
-
-  while (p->running) {
-    break;
-    // int ret = av_read_frame(p->fmt_ctx, pkt);
-
-    // if (ret >= 0) {
-    //   /* Xóa data của vòng lặp trước (nếu có) */
-    //   av_packet_unref(new_pkt);
-
-    //   /* Cấp phát vùng nhớ mới cho new_pkt với kích thước bằng pkt->size */
-    //   av_new_packet(new_pkt, pkt->size);
-    //   printf("[player] new_pkt size: %d\n", new_pkt->size);
-    //   /* Copy từng byte data sang */
-    //   memcpy(new_pkt->data, pkt->data, pkt->size);
-
-    //   /* Copy thêm các thông tin quan trọng để decoder chạy được */
-    //   new_pkt->stream_index = pkt->stream_index;
-    //   new_pkt->pts = pkt->pts;
-    //   new_pkt->dts = pkt->dts;
-    //   new_pkt->flags = pkt->flags;
-    // }
-
-    // if (ret < 0) {
-    //   if (ret == AVERROR_EOF) {
-    //     printf("[player] end of stream\n");
-    //     break;
-    //   }
-    //   /* Network error/timeout — retry */
-    //   av_usleep(10000);
-    //   continue;
-    // }
-
-    // /* Only keep video packets, discard audio/subtitle */
-    // if (new_pkt->stream_index == p->video_stream_idx) {
-    //   if (pq_push(&p->pkt_queue, new_pkt) < 0) {
-    //     // av_packet_unref(pkt);
-    //     av_packet_unref(new_pkt);
-    //     break; /* aborted */
-    //   }
-    // } else {
-    //   // av_packet_unref(pkt);
-    //   av_packet_unref(new_pkt);
-    // }
-  }
-
-  av_packet_free(&pkt);
-  av_packet_free(&new_pkt);
-  printf("[player] read thread exited\n");
-  return NULL;
 }
 
 /* ============================================================================
@@ -380,17 +346,30 @@ static void *decode_thread_func(void *arg) {
       uint8_t *dst_data[1] = {p->decode_buf};
       int dst_linesize[1] = {p->width * 3};
 
-      sws_scale(p->sws_ctx, (const uint8_t *const *)frame->data,
-                frame->linesize, 0, frame->height, dst_data, dst_linesize);
+      if (p->sws_ctx && p->decode_buf) {
+        sws_scale(p->sws_ctx, (const uint8_t *const *)frame->data,
+                  frame->linesize, 0, frame->height, dst_data, dst_linesize);
+      }
 
       /*
-       * Copy completed frame to read_buf under mutex.
-       * Python reads from read_buf, so they never access the same memory.
+       * Deliver frame:
+       *  - Callback mode: call directly on decode_buf — no copy needed.
+       *    decode_buf is private to this thread; callback must not hold the
+       * ptr.
+       *  - Polling mode: copy to read_buf under mutex so player_get_frame
+       *    can safely read from a different thread.
        */
-      pthread_mutex_lock(&p->frame_mutex);
-      memcpy(p->read_buf, p->decode_buf, p->frame_size);
-      p->has_new_frame = 1;
-      pthread_mutex_unlock(&p->frame_mutex);
+      if (p->frame_cb) {
+        p->frame_cb(p->cb_user_data, p->decode_buf, p->frame_size, p->width,
+                    p->height);
+      } else {
+        pthread_mutex_lock(&p->frame_mutex);
+        if (p->read_buf && p->decode_buf) {
+          memcpy(p->read_buf, p->decode_buf, p->frame_size);
+          p->has_new_frame = 1;
+        }
+        pthread_mutex_unlock(&p->frame_mutex);
+      }
 
       av_frame_unref(frame);
     }
@@ -411,7 +390,6 @@ PLAYER_API Player *player_create(void) {
   Player *p = calloc(1, sizeof(Player));
   if (!p)
     return NULL;
-  p->video_stream_idx = -1;
   pthread_mutex_init(&p->frame_mutex, NULL);
   return p;
 }
@@ -447,14 +425,18 @@ static void player_client_data_cb(void *user_data, int32_t stream_index,
   if (pq_push(&p->pkt_queue, pkt) < 0) {
     av_packet_free(&pkt);
   }
-  // printf("[player] client data received: size=%zu pts=%lld\n", size, (long
-  // long)pts);
 }
 
 PLAYER_API int player_open(Player *p, const char *url, const char *id,
                            int index) {
-  if (!p || !url)
+  if (!p) {
+    fprintf(stderr, "[player] player_open: handle p is NULL!\n");
     return -1;
+  }
+  if (!url) {
+    fprintf(stderr, "[player] player_open: url is NULL!\n");
+    return -1;
+  }
 
   /* If already open, close first */
   if (p->running)
@@ -468,80 +450,50 @@ PLAYER_API int player_open(Player *p, const char *url, const char *id,
   p->client.data_cb = player_client_data_cb;
 
   // Extract IP/Port from URL if needed, but for now use fixed as in client.c
-  client_connect(&p->client, "192.168.1.212", 9002, id, index);
-  client_play(&p->client);
-
-  /* ---- 1) Open input (demuxer) ---- */
-  AVDictionary *opts = NULL;
-  av_dict_set(&opts, "rtsp_transport", "tcp", 0);
-  av_dict_set(&opts, "stimeout", "5000000", 0); /* 5s timeout */
-
-  // int ret = avformat_open_input(&p->fmt_ctx, url, NULL, &opts);
-  // av_dict_free(&opts);
-  // if (ret < 0) {
-  //   printf("[player] avformat_open_input failed: %d\n", ret);
-  //   return ret;
-  // }
-
-  // ret = avformat_find_stream_info(p->fmt_ctx, NULL);
-  // if (ret < 0) {
-  //   avformat_close_input(&p->fmt_ctx);
-  //   return ret;
-  // }
-
-  // /* ---- 2) Find video stream ---- */
-  // p->video_stream_idx = -1;
-  // for (unsigned i = 0; i < p->fmt_ctx->nb_streams; i++) {
-  //   if (p->fmt_ctx->streams[i]->codecpar->codec_type == AVMEDIA_TYPE_VIDEO) {
-  //     p->video_stream_idx = (int)i;
-  //     break;
-  //   }
-  // }
-  // if (p->video_stream_idx < 0) {
-  //   printf("[player] no video stream found\n");
-  //   avformat_close_input(&p->fmt_ctx);
-  //   return -1;
-  // }
-
-  // /* ---- 3) Open decoder ---- */
-  // AVCodecParameters *par =
-  // p->fmt_ctx->streams[p->video_stream_idx]->codecpar;
+  int conn_ret = client_connect(&p->client, "192.168.1.212", 9002, id, index);
+  if (conn_ret < 0) {
+    fprintf(stderr, "[player] client_connect failed (ret=%d)\n", conn_ret);
+    return -1;
+  }
+  char *play_res = client_play(&p->client);
+  if (play_res)
+    free(play_res);
 
   /* Copy dữ liệu sang một con trỏ mới để lưu trữ */
   AVCodecParameters *saved_par = avcodec_parameters_alloc();
-  if (saved_par) {
-    saved_par->codec_id = p->client.codec_id > 0 ? p->client.codec_id : 27;
+  if (!saved_par) {
+    fprintf(stderr, "[player] avcodec_parameters_alloc failed\n");
+    client_disconnect(&p->client);
+    return -1;
   }
+  saved_par->codec_id = p->client.codec_id > 0 ? p->client.codec_id : 27;
 
   const AVCodec *codec = avcodec_find_decoder(saved_par->codec_id);
   if (!codec) {
     printf("[player] decoder not found for codec_id %d\n", saved_par->codec_id);
-    avformat_close_input(&p->fmt_ctx);
+    avcodec_parameters_free(&saved_par);
+    client_disconnect(&p->client);
     return -1;
   }
 
   p->codec_ctx = avcodec_alloc_context3(codec);
   avcodec_parameters_to_context(p->codec_ctx, saved_par);
+  avcodec_parameters_free(&saved_par);
   p->codec_ctx->thread_count = 2;
 
   int ret = avcodec_open2(p->codec_ctx, codec, NULL);
   if (ret < 0) {
     printf("[player] avcodec_open2 failed: %d\n", ret);
     avcodec_free_context(&p->codec_ctx);
-    avformat_close_input(&p->fmt_ctx);
+    client_disconnect(&p->client);
     return ret;
   }
 
-  /* ---- 4) Store video info ---- */
   p->width = p->codec_ctx->width;
   p->height = p->codec_ctx->height;
+  // p->fps = 13;
 
-  // AVRational fr = p->fmt_ctx->streams[p->video_stream_idx]->avg_frame_rate;
-  // p->fps = (fr.den > 0) ? (double)fr.num / fr.den : 25.0;
-  p->fps = 13;
-
-  printf("[player] video: %dx%d @ %.1f fps, codec: %s\n", p->width, p->height,
-         p->fps, codec->name);
+  printf("[player] codec opened, width=%d, height=%d\n", p->width, p->height);
 
   /*
    * NOTE: sws_ctx and output buffers are NOT created here.
@@ -554,12 +506,13 @@ PLAYER_API int player_open(Player *p, const char *url, const char *id,
   p->read_buf = NULL;
   p->frame_size = 0;
   p->has_new_frame = 0;
+  p->src_w = 0;
+  p->src_h = 0;
+  /* display_w/display_h are preserved across open/close so the caller
+   * does not need to re-apply them after each player_open call. */
 
-  /* ---- 7) Init packet queue & start threads ---- */
   pq_init(&p->pkt_queue, 64);
   p->running = 1;
-
-  // pthread_create(&p->read_tid, NULL, read_thread_func, p);
   pthread_create(&p->decode_tid, NULL, decode_thread_func, p);
 
   printf("[player] started\n");
@@ -577,7 +530,6 @@ PLAYER_API void player_close(Player *p) {
   pq_abort(&p->pkt_queue);
 
   /* Wait for threads */
-  pthread_join(p->read_tid, NULL);
   pthread_join(p->decode_tid, NULL);
 
   /* Free resources */
@@ -589,9 +541,6 @@ PLAYER_API void player_close(Player *p) {
   }
   if (p->codec_ctx) {
     avcodec_free_context(&p->codec_ctx);
-  }
-  if (p->fmt_ctx) {
-    avformat_close_input(&p->fmt_ctx);
   }
   if (p->decode_buf) {
     av_free(p->decode_buf);
@@ -650,3 +599,25 @@ PLAYER_API int player_get_height(Player *p) { return p ? p->height : 0; }
 PLAYER_API double player_get_fps(Player *p) { return p ? p->fps : 0.0; }
 
 PLAYER_API int player_is_running(Player *p) { return p ? p->running : 0; }
+
+PLAYER_API void player_set_frame_callback(Player *p, player_frame_callback cb,
+                                          void *user_data) {
+  if (!p)
+    return;
+  p->frame_cb = cb;
+  p->cb_user_data = user_data;
+}
+
+PLAYER_API void player_set_display_size(Player *p, int w, int h) {
+  if (!p)
+    return;
+  p->display_w = w;
+  p->display_h = h;
+  /* Force sws_ctx recreation on next frame by invalidating the cached src dims */
+  p->sws_src_w = 0;
+  p->sws_src_h = 0;
+}
+
+PLAYER_API int player_get_src_width(Player *p) { return p ? p->src_w : 0; }
+
+PLAYER_API int player_get_src_height(Player *p) { return p ? p->src_h : 0; }
