@@ -283,8 +283,8 @@ class MainWindow(QMainWindow):
         self.setStyleSheet("QMainWindow { background-color: #222; }")
 
         self.players = []
-        self.grid_rows = 2
-        self.grid_cols = 2
+        self.grid_rows = 6
+        self.grid_cols = 6
 
         central = QWidget()
         self.setCentralWidget(central)
@@ -295,8 +295,8 @@ class MainWindow(QMainWindow):
 
         toolbar.addWidget(QLabel("Grid:"))
         self.grid_combo = QComboBox()
-        self.grid_combo.addItems(["1x1", "2x2", "3x3", "4x4"])
-        self.grid_combo.setCurrentText("2x2")
+        self.grid_combo.addItems(["1x1", "2x2", "3x3", "4x4", "5x5","6x6","7x7","8x8","9x9","10x10"])
+        self.grid_combo.setCurrentText("6x6")
         self.grid_combo.currentTextChanged.connect(self.update_grid_size)
         toolbar.addWidget(self.grid_combo)
 
@@ -330,13 +330,14 @@ class MainWindow(QMainWindow):
         self._render_timer.timeout.connect(self._render_all)
         self._render_timer.start()
 
-        self.update_grid_size("2x2")
+        self.update_grid_size("6x6")
 
     def _render_all(self):
         for p in self.players:
             p.render()
 
     def update_grid_size(self, text):
+        print("text", text)
         rows, cols = map(int, text.split("x"))
         self.grid_rows = rows
         self.grid_cols = cols

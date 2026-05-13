@@ -42,8 +42,14 @@ typedef struct {
   CRITICAL_SECTION pending_mtx;
   PendingRequest *pending_list;
   int codec_id;
+  char *id;
   void *user_data;
   ClientDataCallback data_cb;
+
+  /* packet-per-second stats */
+  uint32_t pkt_count;
+  uint64_t pkt_bytes;
+  uint64_t pkt_last_tick;  /* GetTickCount64 of last report */
 } Client;
 
 int client_connect(Client *c, const char *ip, uint16_t port, const char *id,

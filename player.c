@@ -158,9 +158,10 @@ struct Player {
   int sws_src_fmt;          /* pixel format sws_ctx was created for */
 
   /* Video info */
-  int width, height;           /* current output dimensions (after display scaling) */
-  int src_w, src_h;            /* original source frame dimensions */
-  volatile int display_w, display_h; /* requested output size (0 = use source) */
+  int width, height; /* current output dimensions (after display scaling) */
+  int src_w, src_h;  /* original source frame dimensions */
+  volatile int display_w,
+      display_h; /* requested output size (0 = use source) */
   double fps;
 
   /* Threads */
@@ -225,14 +226,14 @@ static int ensure_sws_and_buffers(Player *p, AVFrame *frame) {
 
   /* Already matching? */
   if (p->sws_ctx && p->sws_src_w == w && p->sws_src_h == h &&
-      p->sws_src_fmt == (int)src_fmt &&
-      p->width == out_w && p->height == out_h)
+      p->sws_src_fmt == (int)src_fmt && p->width == out_w && p->height == out_h)
     return 0;
 
   p->src_w = w;
   p->src_h = h;
 
-  printf("[player] sws init: %dx%d -> %dx%d fmt=%d\n", w, h, out_w, out_h, src_fmt);
+  printf("[player] sws init: %dx%d -> %dx%d fmt=%d\n", w, h, out_w, out_h,
+         src_fmt);
 
   /* Free old */
   if (p->sws_ctx)
@@ -446,6 +447,7 @@ PLAYER_API int player_open(Player *p, const char *url, const char *id,
 
   /* Initialize client */
   memset(&p->client, 0, sizeof(p->client));
+  p->client.id = strdup(id);
   p->client.user_data = p;
   p->client.data_cb = player_client_data_cb;
 
@@ -613,7 +615,8 @@ PLAYER_API void player_set_display_size(Player *p, int w, int h) {
     return;
   p->display_w = w;
   p->display_h = h;
-  /* Force sws_ctx recreation on next frame by invalidating the cached src dims */
+  /* Force sws_ctx recreation on next frame by invalidating the cached src dims
+   */
   p->sws_src_w = 0;
   p->sws_src_h = 0;
 }

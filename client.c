@@ -42,6 +42,10 @@ void handle_packet(Client *c, PacketHeader *hdr, uint8_t *payload) {
       printf("[DATA] invalid payload size=%u\n", hdr->length);
       return;
     }
+    /* ---- packet-per-second stats ---- */
+    uint64_t now = GetTickCount64();
+    if (c->pkt_last_tick == 0)
+      c->pkt_last_tick = now;
 
     DataHeader dataHdr;
     memcpy(&dataHdr, payload, sizeof(dataHdr));
@@ -49,9 +53,26 @@ void handle_packet(Client *c, PacketHeader *hdr, uint8_t *payload) {
     uint8_t *media = payload + sizeof(dataHdr);
     size_t mediaSize = hdr->length - sizeof(dataHdr);
 
-    if (c->data_cb) {
-      c->data_cb(c->user_data, dataHdr.stream_index, dataHdr.pts, media,
-                 mediaSize);
+    if (dataHdr.stream_index == 0) {
+      c->pkt_count++;
+      c->pkt_bytes += mediaSize;
+
+      if (now - c->pkt_last_tick >= 1000) {
+        if (c->id && strcmp(c->id, "4") == 0) {
+          printf("[STATS] id=%s  packets=%u  bytes=%llu  (%.1f KB/s)\n",
+                 c->id ? c->id : "?", c->pkt_count,
+                 (unsigned long long)c->pkt_bytes,
+                 (double)c->pkt_bytes / 1024.0);
+        }
+        c->pkt_count = 0;
+        c->pkt_bytes = 0;
+        c->pkt_last_tick = now;
+      }
+
+      if (c->data_cb) {
+        c->data_cb(c->user_data, dataHdr.stream_index, dataHdr.pts, media,
+                   mediaSize);
+      }
     }
 
   } else if (hdr->type == PACKET_CONTROL) {
