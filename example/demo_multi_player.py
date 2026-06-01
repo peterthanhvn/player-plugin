@@ -5,13 +5,15 @@ Usage:
     python demo_multi_player.py
 
 Features:
-    - Multi-grid display (1x1, 2x2, 3x3, 4x4)
+    - Multi-grid display (1x1 … 10x10)
+    - Direct RTSP/media open via FFmpeg (avformat_open_input)
     - C-side frame scaling: sws_scale outputs widget-sized RGB directly
     - Timer-based rendering at 30 fps (decoupled from decode rate)
     - Frame-drop flag prevents signal queue buildup under load
 """
 
 import ctypes
+import math
 import os
 import sys
 import threading
@@ -29,15 +31,42 @@ from PySide6.QtWidgets import (
     QApplication,
     QHBoxLayout,
     QLabel,
-    QLineEdit,
     QMainWindow,
     QPushButton,
     QVBoxLayout,
     QWidget,
     QGridLayout,
-    QComboBox,
     QFrame,
 )
+
+# ============================================================================
+# STREAM LIST — edit this list to control which streams are shown.
+# The grid size is derived automatically from the number of URLs
+# (e.g. 9 URLs -> 3x3, 5 URLs -> 3x3 with 4 empty cells).
+# ============================================================================
+
+URLS = [
+    "rtsp://admin:abcd1234@14.241.65.40:554/cam/realmonitor?channel=1&subtype=1&unicast=true&proto=Onvif",
+    "rtsp://admin:abcd1234@14.241.65.91:554/cam/realmonitor?channel=1&subtype=1",
+    "rtsp://admin:abcd1234@14.241.58.106:554/cam/realmonitor?channel=1&subtype=1&unicast=true&proto=Onvif",
+    "rtsp://admin:abcd1234@14.241.65.47:554/cam/realmonitor?channel=1&subtype=1",
+    "rtsp://admin:abcd1234@14.241.33.151:554/cam/realmonitor?channel=1&subtype=1&unicast=true&proto=Onvif",
+    "rtsp://admin:abcd1234@14.241.65.179:554/cam/realmonitor?channel=1&subtype=1",
+    "rtsp://admin:abcd1234@14.241.1.68:554/cam/realmonitor?channel=1&subtype=1&unicast=true&proto=Onvif", 
+    "rtsp://admin:abcd1234@14.241.65.33:554/cam/realmonitor?channel=1&subtype=1", 
+    "rtsp://admin:abcd1234@14.241.86.25:554/cam/realmonitor?channel=1&subtype=1&unicast=true&proto=Onvif", 
+    "rtsp://admin:abcd1234@14.241.58.210:554/cam/realmonitor?channel=1&subtype=1&unicast=true&proto=Onvif", 
+    "rtsp://admin:abcd1234@14.241.37.178:554/cam/realmonitor?channel=1&subtype=1&unicast=true&proto=Onvif", 
+    "rtsp://admin:abcd1234@14.241.58.211:554/cam/realmonitor?channel=1&subtype=1&unicast=true&proto=Onvif", 
+    "rtsp://admin:abcd1234@14.241.58.97:554/cam/realmonitor?channel=1&subtype=1&unicast=true&proto=Onvif", 
+    "rtsp://admin:abcd1234@14.241.1.61:554/cam/realmonitor?channel=1&subtype=1", 
+    "rtsp://admin:abcd1234@14.241.58.22:554/cam/realmonitor?channel=1&subtype=1", 
+    "rtsp://admin:abcd1234@14.241.37.117:554/cam/realmonitor?channel=1&subtype=1&unicast=true&proto=Onvif", 
+    "rtsp://admin:abcd1234@14.241.58.220:554/cam/realmonitor?channel=1&subtype=1&unicast=true&proto=Onvif", 
+    "rtsp://admin:abcd1234@14.241.119.111:554/cam/realmonitor?channel=1&subtype=1", 
+    "rtsp://admin:abcd1234@14.241.33.78:554/cam/realmonitor?channel=1&subtype=1&unicast=true&proto=Onvif", 
+    "rtsp://admin:abcd1234@14.241.1.149:554/cam/realmonitor?channel=1&subtype=1&unicast=true&proto=Onvif", 
+]
 
 # ============================================================================
 # LOAD player.dll via ctypes
@@ -120,10 +149,11 @@ class PlayerWidget(QFrame):
     # Carries pre-scaled frame bytes (C already scaled to widget size).
     frame_ready = Signal(bytes, int, int)
 
-    def __init__(self, player_lib, index, parent=None):
+    def __init__(self, player_lib, index, url="", parent=None):
         super().__init__(parent)
         self.lib = player_lib
         self.index = index
+        self.url = url
         self._player = self.lib.player_create()
         self._playing = False
         self._pixmap = QPixmap()
@@ -211,7 +241,7 @@ class PlayerWidget(QFrame):
     # Playback control
     # ------------------------------------------------------------------
 
-    def play(self, url, client_id="1", stream_index=0):
+    def play(self, url):
         self.stop()
         if not url:
             return False
@@ -221,8 +251,8 @@ class PlayerWidget(QFrame):
         ret = self.lib.player_open(
             self._player,
             url.encode("utf-8"),
-            client_id.encode("utf-8"),
-            stream_index,
+            b"",  # id  — ignored by player
+            0,    # idx — ignored by player
         )
         if ret < 0:
             self.info_overlay.setText(f"#{self.index} Error: {ret}")
@@ -276,15 +306,17 @@ class PlayerWidget(QFrame):
 # ============================================================================
 
 class MainWindow(QMainWindow):
-    def __init__(self):
+    def __init__(self, urls):
         super().__init__()
         self.setWindowTitle("Multi-Grid Player Demo")
         self.resize(1280, 720)
         self.setStyleSheet("QMainWindow { background-color: #222; }")
 
+        self.urls = list(urls)
         self.players = []
-        self.grid_rows = 6
-        self.grid_cols = 6
+        # Grid derived from the number of URLs: a square that fits them all.
+        self.grid_cols = max(1, math.ceil(math.sqrt(len(self.urls))))
+        self.grid_rows = max(1, math.ceil(len(self.urls) / self.grid_cols))
 
         central = QWidget()
         self.setCentralWidget(central)
@@ -293,19 +325,10 @@ class MainWindow(QMainWindow):
 
         toolbar = QHBoxLayout()
 
-        toolbar.addWidget(QLabel("Grid:"))
-        self.grid_combo = QComboBox()
-        self.grid_combo.addItems(["1x1", "2x2", "3x3", "4x4", "5x5","6x6","7x7","8x8","9x9","10x10"])
-        self.grid_combo.setCurrentText("6x6")
-        self.grid_combo.currentTextChanged.connect(self.update_grid_size)
-        toolbar.addWidget(self.grid_combo)
-
-        toolbar.addSpacing(20)
-        toolbar.addWidget(QLabel("URL Template:"))
-        self.url_input = QLineEdit()
-        self.url_input.setText("rtsp://admin:abcd1234@14.241.58.106:554/cam/realmonitor?channel=1&subtype=1")
-        self.url_input.setPlaceholderText("Enter RTSP URL...")
-        toolbar.addWidget(self.url_input, stretch=1)
+        toolbar.addWidget(QLabel(
+            f"{len(self.urls)} streams — grid {self.grid_rows}x{self.grid_cols}"
+        ))
+        toolbar.addStretch(1)
 
         self.btn_play_all = QPushButton("▶ Play All")
         self.btn_play_all.clicked.connect(self.play_all)
@@ -330,56 +353,46 @@ class MainWindow(QMainWindow):
         self._render_timer.timeout.connect(self._render_all)
         self._render_timer.start()
 
-        self.update_grid_size("6x6")
+        self.build_grid()
 
     def _render_all(self):
         for p in self.players:
             p.render()
 
-    def update_grid_size(self, text):
-        print("text", text)
-        rows, cols = map(int, text.split("x"))
-        self.grid_rows = rows
-        self.grid_cols = cols
-        self.rebuild_grid()
-
-    def rebuild_grid(self):
-        self.stop_all()
-        for p in self.players:
-            self.grid_layout.removeWidget(p)
-            p.close()
-            p.deleteLater()
-        self.players.clear()
-
-        count = self.grid_rows * self.grid_cols
-        for i in range(count):
-            p = PlayerWidget(lib, i + 1)
+    def build_grid(self):
+        # One PlayerWidget per URL, laid out left-to-right, top-to-bottom.
+        for i, url in enumerate(self.urls):
+            p = PlayerWidget(lib, i + 1, url=url)
             self.players.append(p)
             self.grid_layout.addWidget(p, i // self.grid_cols, i % self.grid_cols)
 
     def play_all(self):
-        url_template = self.url_input.text().strip()
-        if not url_template:
-            return
         threads = []
-        for i, p in enumerate(self.players):
-            url = url_template
-            if "channel=1" in url:
-                url = url.replace("channel=1", f"channel={i + 1}")
-            t = threading.Thread(target=p.play, args=(url, f"{i + 1}", 0), daemon=True)
+        for p in self.players:
+            if not p.url:
+                continue
+            t = threading.Thread(target=p.play, args=(p.url,), daemon=True)
             threads.append(t)
         for t in threads:
             t.start()
 
     def stop_all(self):
-        for p in self.players:
-            p.stop()
+        # player_close() joins C threads — run stops in parallel so the GUI
+        # doesn't freeze waiting for each stream's network timeout.
+        threads = [threading.Thread(target=p.stop, daemon=True) for p in self.players]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=10)
 
     def closeEvent(self, event):
         self._render_timer.stop()
-        self.stop_all()
-        for p in self.players:
-            p.close()
+        # Close all players in parallel (each close() joins C threads internally).
+        threads = [threading.Thread(target=p.close, daemon=True) for p in self.players]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=10)
         event.accept()
 
 
@@ -392,6 +405,6 @@ if __name__ == "__main__":
     palette.setColor(app.palette().ColorGroup.All, app.palette().ColorRole.WindowText, Qt.GlobalColor.white)
     app.setPalette(palette)
 
-    window = MainWindow()
+    window = MainWindow(URLS)
     window.show()
     sys.exit(app.exec())
