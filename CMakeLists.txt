@@ -27,7 +27,12 @@ if(NOT FFMPEG_INCLUDE_DIR OR NOT AVCODEC_LIB OR NOT AVFORMAT_LIB
    OR NOT AVUTIL_LIB OR NOT SWSCALE_LIB)
     message(FATAL_ERROR
         "Không tìm thấy FFmpeg. Truyền -DFFMPEG_ROOT=<path> trỏ tới thư mục có "
-        "include/ và lib/ (cần các file .lib của MSVC, không phải .dll.a).")
+        "include/ và lib/ (cần các file .lib của MSVC, không phải .dll.a).\n"
+        "  include:  ${FFMPEG_INCLUDE_DIR}\n"
+        "  avcodec:  ${AVCODEC_LIB}\n"
+        "  avformat: ${AVFORMAT_LIB}\n"
+        "  avutil:   ${AVUTIL_LIB}\n"
+        "  swscale:  ${SWSCALE_LIB}")
 endif()
 
 message(STATUS "FFmpeg include: ${FFMPEG_INCLUDE_DIR}")
@@ -64,6 +69,7 @@ function(add_core_test name)
         ${CMAKE_CURRENT_SOURCE_DIR}/tests)
     target_link_libraries(${name} PRIVATE ffmpeg)
     add_test(NAME ${name} COMMAND ${name})
+    set_tests_properties(${name} PROPERTIES TIMEOUT 30)
 endfunction()
 
 add_core_test(test_thread_compat)
