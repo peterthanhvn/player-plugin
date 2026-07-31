@@ -83,4 +83,5 @@ add_core_test(test_frame_slot core/frame_slot.c core/pix_fmt_map.c)
 # tools
 # ============================================================================
 
-# (probe_frame được thêm ở Task 7)
+add_executable(probe_frame tools/probe_frame.c)
+target_link_libraries(probe_frame PRIVATE player ffmpeg)
