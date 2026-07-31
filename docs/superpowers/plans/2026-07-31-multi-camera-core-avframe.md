@@ -506,10 +506,16 @@ PLAYER_API uint64_t player_latest_seq(Player *p);
 PLAYER_API PlayerState player_get_state(Player *p);
 
 /**
- * Mô tả lỗi khi state == PLAYER_STATE_ERROR. Chuỗi thuộc về Player, hợp lệ tới
- * lần player_open kế tiếp hoặc player_destroy. Trả chuỗi rỗng nếu không có lỗi.
+ * Sao chép mô tả lỗi (khi state == PLAYER_STATE_ERROR) vào buf. Luôn kết thúc
+ * bằng '\0' nếu bufsize > 0; cắt bớt nếu không đủ chỗ. Trả về độ dài chuỗi đã
+ * chép, 0 nếu không có lỗi.
+ *
+ * An toàn gọi đồng thời từ nhiều luồng, kể cả song song với player_open hoặc
+ * với luồng decode đang ghi lỗi — bản cài đặt chép dưới khoá. Đây chính là lý
+ * do hàm chép ra buffer của người gọi thay vì trả con trỏ vào bộ đệm nội bộ:
+ * con trỏ đó không thể an toàn khi luồng khác ghi đè bộ đệm.
  */
-PLAYER_API const char *player_get_error(Player *p);
+PLAYER_API size_t player_get_error(Player *p, char *buf, size_t bufsize);
 
 /** Kích thước nguồn và fps. Hợp lệ sau khi player_open thành công. */
 PLAYER_API int    player_get_width(Player *p);
@@ -1399,7 +1405,12 @@ struct Player {
   thread_t         decode_tid;
   volatile int     running; /* 1 khi thread đã được tạo và chưa join */
   volatile int32_t state;   /* PlayerState, đọc/ghi nguyên tử */
+
+  /* Bộ đệm lỗi bị luồng decode/read ghi trong khi GUI thread đọc, nên mọi truy
+   * cập phải nằm dưới error_mutex. Đây là lý do player_get_error chép ra buffer
+   * của người gọi thay vì trả con trỏ vào đây. */
   char             error[ERROR_BUF_SIZE];
+  mutex_t          error_mutex;
 
   PacketQueue pkt_queue;
   FrameSlot   slot;
@@ -1409,12 +1420,27 @@ static void set_state(Player *p, PlayerState st) {
   atom_store32(&p->state, (int32_t)st);
 }
 
-static void set_error(Player *p, const char *prefix, int averr) {
-  char buf[128];
-  av_strerror(averr, buf, sizeof(buf));
-  snprintf(p->error, sizeof(p->error), "%s: %s", prefix, buf);
+/* Đặt chuỗi lỗi dưới khoá rồi chuyển state sang ERROR. */
+static void set_error_str(Player *p, const char *msg) {
+  MUTEX_LOCK(&p->error_mutex);
+  snprintf(p->error, sizeof(p->error), "%s", msg);
+  MUTEX_UNLOCK(&p->error_mutex);
   set_state(p, PLAYER_STATE_ERROR);
-  fprintf(stderr, "[player] %s\n", p->error);
+  fprintf(stderr, "[player] %s\n", msg);
+}
+
+static void set_error(Player *p, const char *prefix, int averr) {
+  char errbuf[128];
+  char msg[ERROR_BUF_SIZE];
+  av_strerror(averr, errbuf, sizeof(errbuf));
+  snprintf(msg, sizeof(msg), "%s: %s", prefix, errbuf);
+  set_error_str(p, msg);
+}
+
+static void clear_error(Player *p) {
+  MUTEX_LOCK(&p->error_mutex);
+  p->error[0] = '\0';
+  MUTEX_UNLOCK(&p->error_mutex);
 }
 
 /* Interrupt callback — unblocks av_read_frame when player is closing */
@@ -1441,9 +1467,9 @@ static int convert_to_i420(Player *p, AVFrame *frame) {
     p->sws_ctx = sws_getContext(w, h, frame->format, w, h, AV_PIX_FMT_YUV420P,
                                 SWS_BILINEAR, NULL, NULL, NULL);
     if (!p->sws_ctx) {
-      snprintf(p->error, sizeof(p->error), "sws_getContext failed for fmt %d",
-               frame->format);
-      set_state(p, PLAYER_STATE_ERROR);
+      char msg[ERROR_BUF_SIZE];
+      snprintf(msg, sizeof(msg), "sws_getContext failed for fmt %d", frame->format);
+      set_error_str(p, msg);
       return -1;
     }
     p->sws_src_w   = w;
@@ -1457,8 +1483,7 @@ static int convert_to_i420(Player *p, AVFrame *frame) {
     p->conv_frame->height = h;
     if (av_frame_get_buffer(p->conv_frame, 32) < 0) {
       av_frame_free(&p->conv_frame);
-      snprintf(p->error, sizeof(p->error), "conv frame alloc failed");
-      set_state(p, PLAYER_STATE_ERROR);
+      set_error_str(p, "conv frame alloc failed");
       return -1;
     }
     printf("[player] format conversion enabled: %d -> yuv420p (%dx%d)\n",
@@ -1590,6 +1615,7 @@ PLAYER_API Player *player_create(void) {
   if (!p)
     return NULL;
   frame_slot_init(&p->slot);
+  MUTEX_INIT(&p->error_mutex);
   set_state(p, PLAYER_STATE_IDLE);
   return p;
 }
@@ -1599,6 +1625,7 @@ PLAYER_API void player_destroy(Player *p) {
     return;
   player_close(p);
   frame_slot_destroy(&p->slot);
+  MUTEX_DESTROY(&p->error_mutex);
   free(p);
 }
 
@@ -1618,7 +1645,7 @@ PLAYER_API int player_open(Player *p, const char *url, const char *id, int index
   if (p->running)
     player_close(p);
 
-  p->error[0] = '\0';
+  clear_error(p);
   set_state(p, PLAYER_STATE_OPENING);
   printf("[player] opening: %s\n", url);
 
@@ -1651,9 +1678,7 @@ PLAYER_API int player_open(Player *p, const char *url, const char *id, int index
 
   int video_idx = av_find_best_stream(fmt_ctx, AVMEDIA_TYPE_VIDEO, -1, -1, NULL, 0);
   if (video_idx < 0) {
-    snprintf(p->error, sizeof(p->error), "no video stream found");
-    set_state(p, PLAYER_STATE_ERROR);
-    fprintf(stderr, "[player] %s\n", p->error);
+    set_error_str(p, "no video stream found");
     p->running = 0;
     avformat_close_input(&fmt_ctx);
     return -1;
@@ -1662,10 +1687,10 @@ PLAYER_API int player_open(Player *p, const char *url, const char *id, int index
   AVCodecParameters *codecpar = fmt_ctx->streams[video_idx]->codecpar;
   const AVCodec     *codec    = avcodec_find_decoder(codecpar->codec_id);
   if (!codec) {
-    snprintf(p->error, sizeof(p->error), "decoder not found for codec_id %d",
+    char msg[ERROR_BUF_SIZE];
+    snprintf(msg, sizeof(msg), "decoder not found for codec_id %d",
              codecpar->codec_id);
-    set_state(p, PLAYER_STATE_ERROR);
-    fprintf(stderr, "[player] %s\n", p->error);
+    set_error_str(p, msg);
     p->running = 0;
     avformat_close_input(&fmt_ctx);
     return -1;
@@ -1710,8 +1735,7 @@ PLAYER_API int player_open(Player *p, const char *url, const char *id, int index
   set_state(p, PLAYER_STATE_PLAYING);
 
   if (thread_create(&p->read_tid, read_thread_func, p) != 0) {
-    snprintf(p->error, sizeof(p->error), "read thread_create failed");
-    set_state(p, PLAYER_STATE_ERROR);
+    set_error_str(p, "read thread_create failed");
     p->running = 0;
     pq_destroy(&p->pkt_queue);
     avcodec_free_context(&p->codec_ctx);
@@ -1722,7 +1746,6 @@ PLAYER_API int player_open(Player *p, const char *url, const char *id, int index
   if (thread_create(&p->decode_tid, decode_thread_func, p) != 0) {
     /* read thread đã chạy — phải gỡ nó xuống trước khi giải phóng context,
      * nếu không nó sẽ đọc trên fmt_ctx đã bị free. */
-    snprintf(p->error, sizeof(p->error), "decode thread_create failed");
     p->running = 0;
     pq_abort(&p->pkt_queue);
     thread_join(p->read_tid);
@@ -1730,7 +1753,8 @@ PLAYER_API int player_open(Player *p, const char *url, const char *id, int index
     pq_destroy(&p->pkt_queue);
     avcodec_free_context(&p->codec_ctx);
     avformat_close_input(&p->fmt_ctx);
-    set_state(p, PLAYER_STATE_ERROR); /* đặt sau cùng: read thread có thể ghi ERROR khác */
+    /* Đặt sau cùng: read thread vừa join có thể đã ghi một lỗi khác vào đây. */
+    set_error_str(p, "decode thread_create failed");
     return -1;
   }
 
@@ -1794,8 +1818,22 @@ PLAYER_API PlayerState player_get_state(Player *p) {
   return p ? (PlayerState)atom_load32(&p->state) : PLAYER_STATE_IDLE;
 }
 
-PLAYER_API const char *player_get_error(Player *p) {
-  return p ? p->error : "";
+PLAYER_API size_t player_get_error(Player *p, char *buf, size_t bufsize) {
+  if (!buf || bufsize == 0)
+    return 0;
+  buf[0] = '\0';
+  if (!p)
+    return 0;
+
+  MUTEX_LOCK(&p->error_mutex);
+  size_t len = strlen(p->error);
+  if (len >= bufsize)
+    len = bufsize - 1;
+  memcpy(buf, p->error, len);
+  MUTEX_UNLOCK(&p->error_mutex);
+
+  buf[len] = '\0';
+  return len;
 }
 
 PLAYER_API int    player_get_width(Player *p)  { return p ? p->width  : 0;   }
@@ -1887,8 +1925,11 @@ int main(int argc, char **argv) {
     return 1;
   }
 
+  char errbuf[256];
+
   if (player_open(p, url, "", 0) < 0) {
-    fprintf(stderr, "open failed: %s\n", player_get_error(p));
+    player_get_error(p, errbuf, sizeof(errbuf));
+    fprintf(stderr, "open failed: %s\n", errbuf);
     player_destroy(p);
     return 1;
   }
@@ -1901,8 +1942,9 @@ int main(int argc, char **argv) {
       break;
     PlayerState st = player_get_state(p);
     if (st == PLAYER_STATE_ERROR || st == PLAYER_STATE_ENDED) {
+      player_get_error(p, errbuf, sizeof(errbuf));
       fprintf(stderr, "stream stopped before first frame: state=%d %s\n", st,
-              player_get_error(p));
+              errbuf);
       player_destroy(p);
       return 1;
     }

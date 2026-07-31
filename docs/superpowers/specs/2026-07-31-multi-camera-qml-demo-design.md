@@ -125,10 +125,15 @@ PLAYER_API uint64_t player_latest_seq(Player *p);
 /* Trạng thái hiện tại. Đọc atomic, an toàn từ mọi luồng. */
 PLAYER_API PlayerState  player_get_state(Player *p);
 
-/* Mô tả lỗi khi state == ERROR. Con trỏ thuộc về Player, hợp lệ tới lần
- * player_open kế tiếp hoặc player_destroy. Trả chuỗi rỗng nếu không có lỗi. */
-PLAYER_API const char  *player_get_error(Player *p);
+/* Chép mô tả lỗi (khi state == ERROR) vào buf, trả độ dài đã chép, 0 nếu không
+ * có lỗi. Chép dưới khoá nên an toàn gọi song song với luồng đang ghi lỗi. */
+PLAYER_API size_t       player_get_error(Player *p, char *buf, size_t bufsize);
 ```
+
+`player_get_error` **chép ra buffer của người gọi** thay vì trả `const char*` vào
+bộ đệm nội bộ. Lý do: luồng decode ghi bộ đệm lỗi bằng `snprintf` trong khi GUI
+thread đọc nó ở nhịp 20Hz — trả con trỏ thô là data race, và không có cách nào
+sửa bằng tài liệu. Kéo theo `player.h` include thêm `<stddef.h>` cho `size_t`.
 
 Read thread đặt `ENDED` khi `av_read_frame` trả `AVERROR_EOF`, đặt `ERROR` kèm
 `av_strerror` khi trả lỗi khác, trước khi thoát. Nhờ vậy tầng trên phân biệt được
