@@ -41,6 +41,7 @@ typedef struct {
   int count;
   int max_count;
   int abort;
+  int total_in, total_out; /* cumulative packets pushed / popped */
   pthread_mutex_t mutex;
   pthread_cond_t cond;
 } PacketQueue;
@@ -70,6 +71,17 @@ static void pq_destroy(PacketQueue *q) {
   pq_flush(q);
   pthread_mutex_destroy(&q->mutex);
   pthread_cond_destroy(&q->cond);
+}
+
+/* Snapshot the queue depth. Also fills the cumulative in/out counters when
+ * total_in / total_out are non-NULL. */
+static int pq_count(PacketQueue *q, int *total_in, int *total_out) {
+  pthread_mutex_lock(&q->mutex);
+  int count = q->count;
+  if (total_in)  *total_in  = q->total_in;
+  if (total_out) *total_out = q->total_out;
+  pthread_mutex_unlock(&q->mutex);
+  return count;
 }
 
 static void pq_abort(PacketQueue *q) {
@@ -105,6 +117,8 @@ static int pq_push(PacketQueue *q, AVPacket *pkt) {
     q->tail = node;
   }
   q->count++;
+  printf("[player] q->count++: %d\n",q->count);
+  q->total_in++;
 
   pthread_cond_signal(&q->cond);
   pthread_mutex_unlock(&q->mutex);
@@ -128,6 +142,7 @@ static int pq_pop(PacketQueue *q, AVPacket *pkt) {
   if (!q->head)
     q->tail = NULL;
   q->count--;
+  q->total_out++;
 
   av_packet_move_ref(pkt, node->pkt);
   av_packet_free(&node->pkt);
@@ -273,6 +288,10 @@ static void *read_thread_func(void *arg) {
   Player *p = (Player *)arg;
   AVPacket *pkt = av_packet_alloc();
 
+  /* Queue-depth stats, reported once per second */
+  int64_t last_log = av_gettime_relative();
+  int last_in = 0, last_out = 0;
+
   printf("[player] read thread started\n");
 
   while (p->running) {
@@ -286,6 +305,18 @@ static void *read_thread_func(void *arg) {
       if (pq_push(&p->pkt_queue, pkt) < 0) {
         av_packet_unref(pkt);
         break;
+      }
+
+      int64_t now = av_gettime_relative();
+      if (now - last_log >= 1000000) {
+        int total_in, total_out;
+        int count = pq_count(&p->pkt_queue, &total_in, &total_out);
+        // printf("[player] queue: %d/%d packets  (in=%d out=%d per sec)\n",
+        //        count, p->pkt_queue.max_count, total_in - last_in,
+        //        total_out - last_out);
+        last_in  = total_in;
+        last_out = total_out;
+        last_log = now;
       }
     } else {
       av_packet_unref(pkt);
@@ -510,6 +541,11 @@ PLAYER_API void player_close(Player *p) {
 
   pthread_join(p->read_tid,   NULL);
   pthread_join(p->decode_tid, NULL);
+
+  int total_in, total_out;
+  int left = pq_count(&p->pkt_queue, &total_in, &total_out);
+  printf("[player] queue: %d packets left at close (in=%d out=%d)\n",
+         left, total_in, total_out);
 
   pq_destroy(&p->pkt_queue);
 
