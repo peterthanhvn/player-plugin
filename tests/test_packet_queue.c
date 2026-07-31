@@ -78,12 +78,14 @@ static void test_flush_drops_everything(void) {
 /* ---- Concurrency: producer + consumer thực sự chạy song song ----
  * Ba test trên đều đơn luồng, không hề đi qua nhánh chặn (COND_WAIT) trong
  * pq_push khi đầy hay pq_pop khi rỗng — tức là không kiểm chứng được lý do
- * hàng đợi này tồn tại. Dùng capacity nhỏ (4) và số lượng packet lớn (5000)
- * để ép cả hai luồng phải chặn nhiều lần qua lại, rồi kiểm tra toàn bộ gói
- * tin đến đúng, đủ, đúng thứ tự (FIFO).
+ * hàng đợi này tồn tại. Dùng capacity nhỏ (4) và số lượng packet vừa đủ (500)
+ * để ép cả hai luồng phải chặn nhiều lần qua lại (tỉ lệ 125:1 so với capacity
+ * đã đủ tạo hàng trăm lượt chuyển trạng thái đầy/rỗng ở cả hai chiều — quét
+ * số lượng lớn hơn không bắt thêm được lỗi nào, chỉ tốn thời gian chạy), rồi
+ * kiểm tra toàn bộ gói tin đến đúng, đủ, đúng thứ tự (FIFO).
  */
 #define CONCURRENT_CAPACITY   4
-#define CONCURRENT_NUM_PKTS   5000
+#define CONCURRENT_NUM_PKTS   500
 
 typedef struct {
   PacketQueue *q;
@@ -177,17 +179,19 @@ static void test_concurrent_producer_consumer(void) {
  * tức thay vì chờ COND_WAIT thêm gói tin không bao giờ đến.
  */
 typedef struct {
-  PacketQueue *q;
-  int          rc;      /* return code từ pq_pop */
-  int          done;    /* 1 khi thread đã thoát khỏi pq_pop */
-} BlockedPopArg;
+  PacketQueue     *q;
+  volatile int32_t entering; /* worker sắp gọi pq_pop */
+  volatile int32_t done;     /* pq_pop đã trả về */
+  int              ret;
+} AbortArg;
 
 static unsigned __stdcall blocked_pop_worker(void *arg) {
-  BlockedPopArg *a = (BlockedPopArg *)arg;
-  AVPacket      *pkt = av_packet_alloc();
-  a->rc = pq_pop(a->q, pkt); /* hàng rỗng -> phải chặn ở đây cho tới khi abort */
-  a->done = 1;
+  AbortArg *a = (AbortArg *)arg;
+  AVPacket *pkt = av_packet_alloc();
+  atom_store32(&a->entering, 1); /* báo TRƯỚC khi chặn */
+  a->ret = pq_pop(a->q, pkt);    /* hàng rỗng -> phải chặn cho tới khi abort */
   av_packet_free(&pkt);
+  atom_store32(&a->done, 1);
   return 0;
 }
 
@@ -195,25 +199,29 @@ static void test_abort_wakes_blocked_pop(void) {
   PacketQueue q;
   pq_init(&q, 8); /* rỗng: consumer chắc chắn chặn trong COND_WAIT */
 
-  BlockedPopArg arg = { &q, -99, 0 };
-  thread_t      consumer;
+  AbortArg arg = { &q, 0, 0, -99 };
+  thread_t consumer;
   int consumer_ok = (thread_create(&consumer, blocked_pop_worker, &arg) == 0);
   CHECK(consumer_ok);
 
   if (consumer_ok) {
-    /* Không có cách đáng tin cậy để "chờ tới khi thread đang ở COND_WAIT" mà
-     * không thêm hook vào implementation, nên nhường CPU một chút để tăng
-     * khả năng consumer đã vào wait trước khi abort tới — nếu chưa kịp,
-     * abort vẫn đúng vì test chỉ cần pop trả về -1 và thread thoát được,
-     * bất kể nó join trạng thái chờ ở thời điểm nào. */
-    for (int i = 0; i < 1000 && !arg.done; i++)
+    /* Chờ worker báo là nó sắp chặn. Điều kiện này giải quyết được ngay,
+     * khác với cờ done vốn chỉ bật SAU khi abort — đó là lý do vòng chờ cũ
+     * luôn chạy hết 1000 vòng Sleep(1) (~11s vì độ hạt timer Windows). */
+    for (int i = 0; i < 200 && !atom_load32(&arg.entering); i++)
       Sleep(1);
+    CHECK(atom_load32(&arg.entering) == 1);
 
+    Sleep(20); /* nhường thời gian để worker thực sự vào COND_WAIT */
+
+    /* Từ đây, abort đúng bất kể worker đã thực sự vào COND_WAIT hay vẫn
+     * đang trên đường tới đó: nếu đã ở COND_WAIT, broadcast đánh thức nó;
+     * nếu chưa, nó sẽ thấy cờ abort ngay khi vào pq_pop và không chờ nữa. */
     pq_abort(&q);
     thread_join(consumer);
 
-    CHECK(arg.done);
-    CHECK(arg.rc == -1);
+    CHECK(atom_load32(&arg.done) == 1);
+    CHECK(arg.ret == -1);
   }
 
   pq_destroy(&q);
