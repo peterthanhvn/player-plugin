@@ -1,6 +1,52 @@
 # player-sample
 
+Thư viện player video tối giản trên nền FFmpeg. Core xuất AVFrame dạng YUV qua
+handle đếm tham chiếu; consumer tự upload lên GPU. Không còn đường RGB24.
 
+## Build
+
+Yêu cầu: MSVC 2022 x64, CMake ≥ 3.21, FFmpeg (shared, có file `.lib` của MSVC)
+tại `C:/ffmpeg`.
+
+```powershell
+.\build.ps1                        # Release
+.\build.ps1 -Clean -Config Debug
+.\build.ps1 -FfmpegRoot D:/ffmpeg
+```
+
+Kết quả: `build/Release/player.dll`.
+
+Nếu PowerShell báo *"running scripts is disabled on this system"*, chạy một lần:
+
+```powershell
+Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+```
+
+hoặc gọi thẳng cmake, đúng những gì `build.ps1` làm:
+
+```powershell
+cmake -G "Visual Studio 17 2022" -A x64 -S . -B build -DFFMPEG_ROOT=C:/ffmpeg
+cmake --build build --config Release --parallel
+```
+
+Chỉ build được bằng MSVC — plugin Qt sẽ dùng thư viện này phải khớp ABI với bản
+Qt nằm trong wheel PySide6, vốn build bằng MSVC.
+
+## Test
+
+```powershell
+ctest --test-dir build -C Release --output-on-failure
+```
+
+## Kiểm chứng nhanh, không cần Qt
+
+```powershell
+$env:PATH = "C:\ffmpeg\bin;$env:PATH"
+.\build\Release\probe_frame.exe <url-hoặc-file> out.ppm
+```
+
+Ghi frame đầu tiên ra file PPM. Ảnh đúng màu và đúng tỉ lệ nghĩa là core chạy
+đúng — lỗi hiển thị sau đó nằm ở tầng shader, không phải ở core.
 
 ## Getting started
 
