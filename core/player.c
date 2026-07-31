@@ -32,6 +32,7 @@
 
 #define PACKET_QUEUE_MAX 64
 #define ERROR_BUF_SIZE   192
+#define OPEN_TIMEOUT_US  5000000 /* 5 s cho toàn bộ giai đoạn mở */
 
 /* ============================================================================
  * PLAYER STRUCT
@@ -59,6 +60,11 @@ struct Player {
   thread_t         decode_tid;
   volatile int     running; /* 1 khi thread đã được tạo và chưa join */
   volatile int32_t state;   /* PlayerState, đọc/ghi nguyên tử */
+
+  /* Hạn chót (av_gettime_relative) cho giai đoạn mở; 0 = không giới hạn.
+   * Đặt trước avformat_open_input và xoá về 0 ngay khi mở xong, nếu không
+   * interrupt callback sẽ giết luôn av_read_frame của read thread. */
+  volatile int64_t open_deadline;
 
   /* Bộ đệm lỗi bị luồng decode/read ghi trong khi GUI thread đọc, nên mọi truy
    * cập phải nằm dưới error_mutex. Đây là lý do player_get_error chép ra buffer
@@ -97,10 +103,24 @@ static void clear_error(Player *p) {
   MUTEX_UNLOCK(&p->error_mutex);
 }
 
-/* Interrupt callback — unblocks av_read_frame when player is closing */
+/* Interrupt callback — gỡ kẹt av_read_frame khi đang đóng, và cắt giai đoạn mở
+ * khi quá hạn.
+ *
+ * Hạn chót là cần thiết chứ không thừa: option timeout của từng protocol không
+ * phủ hết mọi trường hợp (một host không định tuyến được có thể treo ở TCP
+ * connect tới khi OS bỏ cuộc, hàng chục giây), và mỗi protocol lại có tên option
+ * riêng. Đây là cơ chế duy nhất đảm bảo player_open luôn trả về đúng hẹn, bất kể
+ * URL thuộc loại nào. */
 static int decode_interrupt_cb(void *ctx) {
   Player *p = (Player *)ctx;
-  return p->running ? 0 : 1;
+  if (!p->running)
+    return 1;
+
+  int64_t deadline = p->open_deadline;
+  if (deadline != 0 && av_gettime_relative() > deadline)
+    return 1;
+
+  return 0;
 }
 
 /* ============================================================================
@@ -332,20 +352,31 @@ PLAYER_API int player_open(Player *p, const char *url, const char *id, int index
 
   AVDictionary *opts = NULL;
   av_dict_set(&opts, "rtsp_transport", "tcp", 0);
-  av_dict_set(&opts, "stimeout", "5000000", 0); /* 5 s */
+  /* FFmpeg 6 đổi tên option của RTSP demuxer từ `stimeout` thành `timeout`.
+   * Đặt cả hai để chạy được trên cả bản cũ lẫn mới; option lạ bị bỏ qua im lặng.
+   * Dù vậy vẫn không được tin vào chúng — xem open_deadline bên dưới. */
+  av_dict_set(&opts, "timeout", "5000000", 0);  /* FFmpeg >= 5 */
+  av_dict_set(&opts, "stimeout", "5000000", 0); /* FFmpeg cũ */
 
-  p->running = 1; /* phải là 1 trước khi mở để interrupt_cb trả 0 */
+  p->running       = 1; /* phải là 1 trước khi mở để interrupt_cb trả 0 */
+  p->open_deadline = av_gettime_relative() + OPEN_TIMEOUT_US;
 
   int ret = avformat_open_input(&fmt_ctx, url, NULL, &opts);
   av_dict_free(&opts);
   if (ret < 0) {
     set_error(p, "avformat_open_input failed", ret);
-    p->running = 0;
+    p->running       = 0;
+    p->open_deadline = 0;
     avformat_free_context(fmt_ctx);
     return ret;
   }
 
   ret = avformat_find_stream_info(fmt_ctx, NULL);
+
+  /* Xong giai đoạn mạng — bỏ hạn chót TRƯỚC khi read thread chạy, nếu không
+   * callback sẽ cắt av_read_frame ngay ở giây thứ 5 của luồng phát bình thường. */
+  p->open_deadline = 0;
+
   if (ret < 0) {
     set_error(p, "avformat_find_stream_info failed", ret);
     p->running = 0;
