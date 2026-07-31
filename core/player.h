@@ -8,6 +8,7 @@
 #ifndef PLAYER_H
 #define PLAYER_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 /* Export macros */
@@ -32,7 +33,8 @@ typedef struct Player      Player;
 typedef struct PlayerFrame PlayerFrame;
 
 typedef enum {
-  PLAYER_PIX_NONE = 0,
+  PLAYER_PIX_NONE = 0, /* không bao giờ xuất hiện qua player_frame_info; core tự
+                          convert các format lạ sang I420 trước khi publish */
   PLAYER_PIX_I420, /* 3 plane: Y, U, V — U/V nửa cỡ mỗi chiều */
   PLAYER_PIX_NV12  /* 2 plane: Y, UV xen kẽ — UV nửa cỡ mỗi chiều */
 } PlayerPixFmt;
@@ -61,6 +63,12 @@ typedef struct {
 
 /**
  * Tạo/hủy player. player_destroy tự gọi player_close.
+ *
+ * KHÔNG được gọi bất kỳ hàm player_*(p, ...) nào khác — kể cả các hàm chỉ đọc
+ * như player_get_state, player_get_error hay player_acquire_frame — đồng thời
+ * với hoặc sau player_destroy(p). Khác với PlayerFrame, Player KHÔNG tự đếm
+ * tham chiếu. Người gọi phải tự bảo đảm mọi lời gọi khác trên p đã kết thúc
+ * trước khi destroy (ví dụ: bọc p trong shared_ptr ở tầng gọi).
  */
 PLAYER_API Player *player_create(void);
 PLAYER_API void    player_destroy(Player *p);
@@ -69,6 +77,8 @@ PLAYER_API void    player_destroy(Player *p);
  * Mở một URL và bắt đầu decode. Trả 0 nếu thành công, âm nếu lỗi.
  * CHẶN: có thể mất tới 5 giây do timeout kết nối. Gọi từ thread nền.
  * Hai tham số id/index hiện chưa dùng, giữ để tương thích chữ ký cũ.
+ * Có thể gọi lại trên cùng một Player để mở URL khác; nếu đang chạy, hàm tự
+ * đóng stream cũ (tương đương player_close) trước khi mở URL mới.
  */
 PLAYER_API int  player_open(Player *p, const char *url, const char *id, int index);
 
@@ -87,7 +97,16 @@ PLAYER_API void player_close(Player *p);
  * hợp lệ, frame vẫn dùng được tới khi release.
  */
 PLAYER_API int      player_acquire_frame(Player *p, uint64_t last_seq, PlayerFrame **out);
+
+/**
+ * Điền info từ f. Số plane hợp lệ phụ thuộc format (I420: plane[0..2],
+ * NV12: plane[0..1]). Các phần tử plane[]/linesize[] còn lại LUÔN được đặt
+ * NULL/0, nên tầng gọi có thể lặp theo điều kiện plane[i] != NULL mà không cần
+ * bảng tra format → số plane riêng.
+ */
 PLAYER_API void     player_frame_info(const PlayerFrame *f, PlayerFrameInfo *info);
+
+/** Thả một tham chiếu. player_frame_release(NULL) là no-op hợp lệ. */
 PLAYER_API void     player_frame_release(PlayerFrame *f);
 
 /** Số thứ tự frame mới nhất. Đọc nguyên tử, rất rẻ. 0 nếu chưa có frame nào. */
@@ -97,12 +116,26 @@ PLAYER_API uint64_t player_latest_seq(Player *p);
 PLAYER_API PlayerState player_get_state(Player *p);
 
 /**
- * Mô tả lỗi khi state == PLAYER_STATE_ERROR. Chuỗi thuộc về Player, hợp lệ tới
- * lần player_open kế tiếp hoặc player_destroy. Trả chuỗi rỗng nếu không có lỗi.
+ * Sao chép mô tả lỗi (khi state == PLAYER_STATE_ERROR) vào buf. Luôn kết thúc
+ * bằng '\0' nếu bufsize > 0; cắt bớt nếu không đủ chỗ. Trả về độ dài chuỗi đã
+ * chép, 0 nếu không có lỗi.
+ *
+ * An toàn gọi đồng thời từ nhiều luồng, kể cả song song với player_open hoặc
+ * với luồng decode đang ghi lỗi — bản cài đặt chép dưới khoá. Đây chính là lý
+ * do hàm chép ra buffer của người gọi thay vì trả con trỏ vào bộ đệm nội bộ:
+ * con trỏ đó không thể an toàn khi luồng khác ghi đè bộ đệm.
  */
-PLAYER_API const char *player_get_error(Player *p);
+PLAYER_API size_t player_get_error(Player *p, char *buf, size_t bufsize);
 
-/** Kích thước nguồn và fps. Hợp lệ sau khi player_open thành công. */
+/**
+ * Kích thước nguồn và fps. Hợp lệ sau khi player_open thành công.
+ *
+ * Giá trị ban đầu lấy từ header codec và được ghi xong TRƯỚC khi state chuyển
+ * sang PLAYER_STATE_PLAYING, nên phép đọc state là điểm đồng bộ. Luồng decode
+ * có thể cập nhật lại theo kích thước frame thật nếu khác. Đọc từ luồng khác
+ * luôn nhận một giá trị hợp lệ, nhưng có thể là giá trị cũ trong khoảnh khắc
+ * ngay sau khi nguồn đổi độ phân giải.
+ */
 PLAYER_API int    player_get_width(Player *p);
 PLAYER_API int    player_get_height(Player *p);
 PLAYER_API double player_get_fps(Player *p);
