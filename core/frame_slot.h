@@ -41,11 +41,19 @@ typedef struct {
 
 void frame_slot_init(FrameSlot *s);
 
-/* Thả frame đang giữ. An toàn khi consumer vẫn còn ref của frame đó. */
+/* Thả frame đang giữ. An toàn khi consumer vẫn còn ref của frame đó.
+ * Sau lời gọi này slot KHÔNG được dùng lại — muốn dùng tiếp phải frame_slot_init
+ * lại từ đầu. */
 void frame_slot_destroy(FrameSlot *s);
 
 /* Tạo PlayerFrame mới tham chiếu tới src (av_frame_ref, không copy pixel) và
- * đặt làm frame mới nhất. Trả 0 nếu thành công, -1 nếu hết bộ nhớ. */
+ * đặt làm frame mới nhất. Trả 0 nếu thành công, -1 nếu hết bộ nhớ; khi lỗi thì
+ * slot giữ nguyên frame cũ và seq không đổi.
+ *
+ * fmt PHẢI được suy ra từ chính src->format (qua pix_fmt_map). Hàm không kiểm
+ * tra sự khớp: truyền lệch — ví dụ PLAYER_PIX_NV12 cho một frame I420 thật —
+ * sẽ khiến player_frame_info báo sai số plane, cho ra ảnh sai màu mà không hề
+ * crash, nên rất khó truy. */
 int frame_slot_publish(FrameSlot *s, AVFrame *src, PlayerPixFmt fmt,
                        PlayerColorRange range);
 

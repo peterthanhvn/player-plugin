@@ -54,7 +54,12 @@ int frame_slot_publish(FrameSlot *s, AVFrame *src, PlayerPixFmt fmt,
   pf->range    = range;
 
   MUTEX_LOCK(&s->mutex);
-  pf->seq = (uint64_t)s->seq + 1;
+  /* Dùng atom_load64 chứ không đọc thường, để mọi truy cập s->seq trong file này
+   * đều qua atomic. Dưới mutex thì đọc thường cũng đúng, nhưng nếu về sau ai đó
+   * bỏ mutex khỏi publish vì nghĩ "seq vốn atomic rồi" thì phép cộng ở đây trở
+   * thành read-modify-write có race. Giá phải trả chỉ là một lock cmpxchg mỗi
+   * frame. */
+  pf->seq = (uint64_t)atom_load64(&s->seq) + 1;
   struct PlayerFrame *old = s->latest;
   s->latest = pf;
   atom_store64(&s->seq, (int64_t)pf->seq);
