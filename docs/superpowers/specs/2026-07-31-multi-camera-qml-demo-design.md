@@ -106,7 +106,7 @@ typedef struct PlayerFrame PlayerFrame;   /* opaque, đếm tham chiếu */
 typedef struct {
   int width, height;
   PlayerPixFmt      format;
-  PlayerColorRange  range;      /* YUVJ* → FULL, còn lại LIMITED */
+  PlayerColorRange  range;      /* dải màu thật của nguồn (xem quy tắc 3) */
   const uint8_t    *plane[3];
   int               linesize[3];
   uint64_t          seq;        /* số thứ tự frame, tăng dần */
@@ -152,7 +152,20 @@ Read thread đặt `ENDED` khi `av_read_frame` trả `AVERROR_EOF`, đặt `ERRO
 3. **Chuẩn hoá format tại core, GPU chỉ thấy hai layout.** `YUV420P`/`YUVJ420P`
    → `PLAYER_PIX_I420` (không copy, chỉ trỏ planes). `NV12` → `PLAYER_PIX_NV12`.
    Mọi format khác (YUV422P/444P, 10-bit…) → `sws_scale` sang I420 một lần trong
-   decode thread. `YUVJ*` đặt `range = FULL`, còn lại `LIMITED`.
+   decode thread.
+
+   **Dải màu lấy từ `AVFrame.color_range`, không chỉ từ tên format.** Ban đầu
+   thiết kế này ghi "`YUVJ*` là FULL, còn lại LIMITED" — đo đạc thực tế trên
+   FFmpeg 6.1 cho thấy điều đó sai: H.264/HEVC 8-bit full-range đúng là ra
+   `yuvj420p`, nhưng **HEVC Main10 full-range ra `yuv420p10le` + `color_range=pc`**,
+   không có format YUVJ tương ứng để nhận ra. Vì vậy `pix_fmt_map` nhận thêm
+   `frame->color_range` và coi là FULL khi `AVCOL_RANGE_JPEG` **hoặc** format
+   thuộc họ YUVJ. `AVCOL_RANGE_UNSPECIFIED` → LIMITED.
+
+   Kèm theo đó, nhánh convert phải gọi `sws_setColorspaceDetails` với `srcRange`
+   đúng: swscale chỉ tự suy dải màu từ **tên** format, nên nguồn full-range mang
+   tên thường sẽ đi qua mà không đổi thang giá trị mẫu — frame ra vẫn 0-255 trong
+   khi bị gán nhãn LIMITED, làm bệt bóng tối và cháy vùng sáng.
 4. **Core không scale theo kích thước hiển thị.** GPU scale khi vẽ. Thêm
    `sws_scale` chỉ làm nặng CPU — đúng thứ đang là nút thắt.
 

@@ -937,8 +937,16 @@ Expected: FAIL — `Cannot open include file: 'pix_fmt_map.h'`
 #include "player.h"
 
 /* Trả PLAYER_PIX_NONE nếu format cần sws_scale sang I420 trước.
- * *range luôn được ghi (mặc định LIMITED). */
-PlayerPixFmt pix_fmt_map(enum AVPixelFormat fmt, PlayerColorRange *range);
+ *
+ * range_in là frame->color_range của AVFrame nguồn. Cần tham số này vì không
+ * phải nguồn full-range nào cũng có format YUVJ tương ứng: HEVC Main10 full
+ * range ra yuv420p10le + color_range = AVCOL_RANGE_JPEG, không có "YUVJ420P10".
+ *
+ * *range_out LUÔN phản ánh dải màu thật của NGUỒN, kể cả khi trả về
+ * PLAYER_PIX_NONE. Người gọi phải truyền giá trị đó vào sws_setColorspaceDetails
+ * khi convert, nếu không swscale sẽ không hề đổi thang giá trị mẫu. */
+PlayerPixFmt pix_fmt_map(enum AVPixelFormat fmt, enum AVColorRange range_in,
+                         PlayerColorRange *range_out);
 
 /* Số plane hợp lệ của một PlayerPixFmt: I420 = 3, NV12 = 2, NONE = 0. */
 int pix_fmt_plane_count(PlayerPixFmt fmt);
@@ -951,16 +959,31 @@ int pix_fmt_plane_count(PlayerPixFmt fmt);
 ```c
 #include "pix_fmt_map.h"
 
-PlayerPixFmt pix_fmt_map(enum AVPixelFormat fmt, PlayerColorRange *range) {
-  *range = PLAYER_RANGE_LIMITED;
+/* Họ YUVJ* luôn là full range theo định nghĩa. Vẫn kiểm tra riêng bên cạnh
+ * range_in vì đây là tín hiệu độc lập, không phụ thuộc decoder có set
+ * color_range hay không. */
+static int is_yuvj_format(enum AVPixelFormat fmt) {
+  switch (fmt) {
+  case AV_PIX_FMT_YUVJ420P:
+  case AV_PIX_FMT_YUVJ422P:
+  case AV_PIX_FMT_YUVJ444P:
+  case AV_PIX_FMT_YUVJ440P:
+  case AV_PIX_FMT_YUVJ411P:
+    return 1;
+  default:
+    return 0;
+  }
+}
+
+PlayerPixFmt pix_fmt_map(enum AVPixelFormat fmt, enum AVColorRange range_in,
+                         PlayerColorRange *range_out) {
+  *range_out = (range_in == AVCOL_RANGE_JPEG || is_yuvj_format(fmt))
+                   ? PLAYER_RANGE_FULL
+                   : PLAYER_RANGE_LIMITED;
 
   switch (fmt) {
   case AV_PIX_FMT_YUV420P:
-    return PLAYER_PIX_I420;
-
-  /* YUVJ* cùng layout với YUV* nhưng dải màu đầy đủ (0-255). */
-  case AV_PIX_FMT_YUVJ420P:
-    *range = PLAYER_RANGE_FULL;
+  case AV_PIX_FMT_YUVJ420P: /* cùng layout, chỉ khác dải màu (đã xử lý ở trên) */
     return PLAYER_PIX_I420;
 
   case AV_PIX_FMT_NV12:
@@ -972,11 +995,13 @@ PlayerPixFmt pix_fmt_map(enum AVPixelFormat fmt, PlayerColorRange *range) {
 }
 
 int pix_fmt_plane_count(PlayerPixFmt fmt) {
+  /* Không dùng `default:` để MSVC cảnh báo nếu PlayerPixFmt có thêm giá trị. */
   switch (fmt) {
   case PLAYER_PIX_I420: return 3;
   case PLAYER_PIX_NV12: return 2;
-  default:              return 0;
+  case PLAYER_PIX_NONE: break;
   }
+  return 0;
 }
 ```
 
@@ -1395,6 +1420,7 @@ struct Player {
   struct SwsContext *sws_ctx;
   AVFrame           *conv_frame;
   int                sws_src_w, sws_src_h, sws_src_fmt;
+  PlayerColorRange   sws_src_range; /* dải màu context hiện tại được tạo cho */
 
   /* Video info */
   int    width, height; /* kích thước nguồn */
@@ -1454,13 +1480,19 @@ static int decode_interrupt_cb(void *ctx) {
  * ============================================================================
  */
 
-/* sws_scale frame → p->conv_frame (I420). Trả 0 nếu thành công. */
-static int convert_to_i420(Player *p, AVFrame *frame) {
+/* sws_scale frame → p->conv_frame (I420). Trả 0 nếu thành công.
+ *
+ * src_range là dải màu THẬT của nguồn, lấy từ pix_fmt_map. Bắt buộc phải truyền
+ * vào sws_setColorspaceDetails: swscale chỉ tự suy ra dải màu từ TÊN format
+ * (YUVJ* → full), nên với nguồn full-range mang tên thường — ví dụ HEVC Main10
+ * cho yuv420p10le + color_range=JPEG — nó sẽ không đổi thang giá trị mẫu, và
+ * frame ra vẫn là 0-255 trong khi ta lại gán nhãn LIMITED. */
+static int convert_to_i420(Player *p, AVFrame *frame, PlayerColorRange src_range) {
   int w = frame->width;
   int h = frame->height;
 
   if (!p->sws_ctx || p->sws_src_w != w || p->sws_src_h != h ||
-      p->sws_src_fmt != frame->format) {
+      p->sws_src_fmt != frame->format || p->sws_src_range != src_range) {
     if (p->sws_ctx)
       sws_freeContext(p->sws_ctx);
 
@@ -1472,9 +1504,19 @@ static int convert_to_i420(Player *p, AVFrame *frame) {
       set_error_str(p, msg);
       return -1;
     }
-    p->sws_src_w   = w;
-    p->sws_src_h   = h;
-    p->sws_src_fmt = frame->format;
+    /* Ép srcRange theo dải màu thật, dstRange = 0 (limited). Nhờ vậy nhãn
+     * PLAYER_RANGE_LIMITED gán cho frame sau khi convert mới là sự thật. */
+    sws_setColorspaceDetails(p->sws_ctx,
+                             sws_getCoefficients(SWS_CS_DEFAULT),
+                             src_range == PLAYER_RANGE_FULL ? 1 : 0,
+                             sws_getCoefficients(SWS_CS_DEFAULT),
+                             0, /* dstRange: limited */
+                             0, 1 << 16, 1 << 16);
+
+    p->sws_src_w     = w;
+    p->sws_src_h     = h;
+    p->sws_src_fmt   = frame->format;
+    p->sws_src_range = src_range;
 
     av_frame_free(&p->conv_frame);
     p->conv_frame = av_frame_alloc();
@@ -1581,11 +1623,13 @@ static unsigned __stdcall decode_thread_func(void *arg) {
       p->height = frame->height;
 
       PlayerColorRange range;
-      PlayerPixFmt     fmt = pix_fmt_map(frame->format, &range);
+      PlayerPixFmt     fmt = pix_fmt_map(frame->format, frame->color_range, &range);
 
       AVFrame *out = frame;
       if (fmt == PLAYER_PIX_NONE) {
-        if (convert_to_i420(p, frame) < 0) {
+        /* convert_to_i420 đã ép srcRange theo `range` và dstRange = limited,
+         * nên frame ra thật sự là limited — nhãn dưới đây không phải giả định. */
+        if (convert_to_i420(p, frame, range) < 0) {
           av_frame_unref(frame);
           continue;
         }
