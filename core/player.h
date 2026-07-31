@@ -41,7 +41,7 @@ typedef enum {
 
 typedef enum {
   PLAYER_RANGE_LIMITED = 0, /* MPEG, 16-235 */
-  PLAYER_RANGE_FULL         /* JPEG, 0-255 (nguồn YUVJ*) */
+  PLAYER_RANGE_FULL         /* JPEG, 0-255 */
 } PlayerColorRange;
 
 typedef enum {
