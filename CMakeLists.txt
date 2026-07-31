@@ -46,10 +46,11 @@ target_link_libraries(ffmpeg INTERFACE
 # core — thư viện chia sẻ, C ABI thuần
 # ============================================================================
 
-# Các unit khác được thêm vào target này ở Task 4, 5.
+# Các unit khác được thêm vào target này ở Task 5.
 add_library(player SHARED
     core/player.c
     core/packet_queue.c
+    core/pix_fmt_map.c
 )
 target_compile_definitions(player PRIVATE PLAYER_EXPORTS)
 target_include_directories(player PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/core)
@@ -75,6 +76,7 @@ endfunction()
 
 add_core_test(test_thread_compat)
 add_core_test(test_packet_queue core/packet_queue.c)
+add_core_test(test_pix_fmt_map core/pix_fmt_map.c)
 
 # ============================================================================
 # tools
