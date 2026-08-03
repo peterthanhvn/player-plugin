@@ -48,6 +48,46 @@ $env:PATH = "C:\ffmpeg\bin;$env:PATH"
 Ghi frame đầu tiên ra file PPM. Ảnh đúng màu và đúng tỉ lệ nghĩa là core chạy
 đúng — lỗi hiển thị sau đó nằm ở tầng shader, không phải ở core.
 
+## Plugin QML và harness
+
+Cần thêm Qt 6.7.3 msvc2022_64 lúc cấu hình:
+
+```powershell
+cmake -G "Visual Studio 17 2022" -A x64 -S . -B build `
+      -DFFMPEG_ROOT=C:/ffmpeg `
+      -DCMAKE_PREFIX_PATH=C:/Qt/6.7.3/msvc2022_64
+cmake --build build --config Release --parallel
+```
+
+Chỉ cần core, không cần Qt: thêm `-DBUILD_QML_PLUGIN=OFF`.
+
+Chạy:
+
+```powershell
+python app/harness.py <file-hoac-rtsp-url>          # một camera
+python app/harness.py <url1> <url2> <url3> ...      # lưới
+python app/harness.py <url> --shot out.png          # chụp ảnh rồi thoát
+python app/harness.py <url1> ... --measure 10       # đo CPU/RAM trong 10 giây
+```
+
+### Hai điều bắt buộc khi chạy dưới Python
+
+**Không bao giờ thêm `C:\Qt\6.7.3\msvc2022_64\bin` vào `PATH`.** Tiến trình phải
+dùng đúng bộ Qt DLL mà PySide6 mang theo; hai bộ `Qt6Core.dll` trong cùng một
+tiến trình sẽ crash dù trùng version. Qt SDK chỉ cần lúc build.
+
+**Plugin phải được nạp sẵn bằng `ctypes` trước khi QML engine chạm tới** —
+`harness.py` đã làm sẵn trong `_preload_plugin()`. Từ Python 3.8, trình thông
+dịch gọi `SetDefaultDllDirectories` khiến `PATH` bị loại khỏi thứ tự tìm DLL của
+toàn tiến trình; còn Qt nạp plugin bằng `LOAD_WITH_ALTERED_SEARCH_PATH` vốn
+không tra danh sách của `os.add_dll_directory`. Không có lối nào khác cho Qt thấy
+phụ thuộc bắc cầu của plugin, và nó chỉ báo *"The specified module could not be
+found"* mà không cho biết thiếu gì.
+
+Khi gặp lỗi nạp plugin, dùng `ctypes.WinDLL(<đường dẫn>)` để lấy mã lỗi Windows
+thật: **126 là thiếu file, 127 là thiếu symbol** — hai nguyên nhân hoàn toàn khác
+nhau mà Qt gộp chung thành một câu.
+
 ## Getting started
 
 To make it easy for you to get started with GitLab, here's a list of recommended next steps.
