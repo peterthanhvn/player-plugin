@@ -364,7 +364,19 @@ PLAYER_API int player_open(Player *p, const char *url, const char *id, int index
   int ret = avformat_open_input(&fmt_ctx, url, NULL, &opts);
   av_dict_free(&opts);
   if (ret < 0) {
-    set_error(p, "avformat_open_input failed", ret);
+    /* Khi deadline cắt ngang, FFmpeg trả AVERROR_EXIT với chuỗi "Immediate exit
+     * requested" — đúng về kỹ thuật nhưng vô nghĩa với người dùng cuối, vốn chỉ
+     * thấy nó hiện trên ô camera. Nói thẳng nguyên nhân thật. */
+    const int timed_out = p->open_deadline != 0 &&
+                          av_gettime_relative() > p->open_deadline;
+    if (timed_out) {
+      char msg[ERROR_BUF_SIZE];
+      snprintf(msg, sizeof(msg), "connection timed out after %d s",
+               OPEN_TIMEOUT_US / 1000000);
+      set_error_str(p, msg);
+    } else {
+      set_error(p, "open failed", ret);
+    }
     p->running       = 0;
     p->open_deadline = 0;
     avformat_free_context(fmt_ctx);
