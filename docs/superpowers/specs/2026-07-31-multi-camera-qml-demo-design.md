@@ -455,3 +455,50 @@ chặng nào phải chờ chặng sau mới biết mình đúng hay sai:
 - Audio, ghi hình.
 - Kéo thả đổi chỗ camera giữa các ô.
 - Lưu và khôi phục layout.
+
+## Số đo thực tế (2026-08-03)
+
+Đo trên máy phát triển: 12 core, RTX 3050, Windows 11. Nguồn là **file mp4 cục
+bộ**, không phải camera RTSP.
+
+| Số luồng | CPU (core) | % toàn máy | RAM | RAM/luồng |
+|---|---|---|---|---|
+| 1 | 2.02 | 16.8% | 163 MB | 163 MB |
+| 4 | 7.52 | 62.7% | 320 MB | 80 MB |
+| 9 | 8.50 | 70.8% | 573 MB | 64 MB |
+| 16 | 9.14 | 76.2% | 904 MB | 57 MB |
+
+Thông lượng decode: **1 luồng đạt ~790 fps** ở 1080p (≈32× thời gian thực), 16
+luồng còn 38–166 fps mỗi luồng. Quy đổi sang camera 25fps thời gian thực:
+khoảng **0.06 core/luồng khi chạy một mình**, **0.16 core/luồng khi 16 luồng
+tranh nhau** — tranh chấp cache và bộ nhớ làm hiệu suất mỗi khung hình giảm hơn
+hai lần.
+
+### Ba giới hạn khiến các con số này là CẬN TRÊN, không phải dự báo
+
+1. **Nguồn là `testsrc2` tổng hợp** — ít chi tiết, bitrate 2 Mbps. Ảnh camera
+   thật ở 1080p nhiều chi tiết tốn hơn đáng kể. Đây là điểm làm sai lệch nhiều
+   nhất.
+2. **Đọc file không bị ghìm nhịp.** Read thread đọc nhanh hết mức đĩa cho phép
+   nên queue đầy 64/64 ngay từ 4 luồng, `in > out` ở mọi mật độ. Với camera thật,
+   mạng ghìm nhịp ở đúng 25 fps và queue phải gần 0. **Chính vì vậy phép đo này
+   cho biết thông lượng decode tối đa, không phải chi phí lúc chạy đều.**
+3. **Không có tầng mạng.** Không RTSP, không TCP, không mất gói, không
+   reconnect.
+
+### Điều rút ra được, bất chấp giới hạn trên
+
+- **RAM ~57 MB/luồng** ở mật độ cao, và giảm dần theo số luồng (chi phí cố định
+  của tiến trình được chia đều). Con số này ít phụ thuộc nội dung nên đáng tin
+  hơn con số CPU.
+- **CPU bão hoà quanh 9/12 core** rồi không tăng nữa — vượt mức đó thì thêm
+  luồng chỉ làm mỗi luồng chậm đi, không tăng tổng thông lượng.
+- **Dự đoán ban đầu của spec được xác nhận về chất:** nút thắt là CPU decode.
+  GPU và băng thông upload không hề xuất hiện trong bất kỳ phép đo nào.
+- Số packet tồn trong queue là chỉ báo tốt nhất khi chạy thật: `in ≈ out` và tồn
+  gần 0 nghĩa là decode theo kịp; chạm trần 64 nghĩa là đã quá tải.
+
+### Việc còn thiếu
+
+Đo lại với camera RTSP thật, ở cả substream (704x576) lẫn mainstream (1080p).
+Chỉ khi đó mới trả lời được câu hỏi thật sự: **mở được bao nhiêu camera**.

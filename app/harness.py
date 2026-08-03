@@ -16,6 +16,7 @@ import argparse
 import ctypes
 import os
 import sys
+import time
 from pathlib import Path
 
 from PySide6.QtCore import QtMsgType, QTimer, QUrl, qInstallMessageHandler
@@ -77,14 +78,56 @@ def _preload_plugin() -> None:
         print(f"preload {dll.name} failed: {exc}", file=sys.stderr)
 
 
+def _start_measuring(app, seconds: int, stream_count: int) -> None:
+    """Đo CPU/RAM của tiến trình trong một cửa sổ thời gian.
+
+    Dùng hiệu của cpu_times() trên cả cửa sổ chứ không lấy mẫu cpu_percent định
+    kỳ: khi máy bận, timer của Qt giật mạnh, hai lời gọi liên tiếp cách nhau gần
+    như bằng 0 và cpu_percent trả về 0 — cho ra trung vị 0% bên cạnh đỉnh 600%,
+    một kết quả vô nghĩa.
+
+    Bỏ 2 giây đầu vì lúc đó tiến trình còn đang mở stream và dựng pipeline.
+    """
+    import psutil
+
+    proc = psutil.Process()
+    ncpu = psutil.cpu_count()
+    state = {}
+
+    def begin():
+        t = proc.cpu_times()
+        state["cpu"] = t.user + t.system
+        state["wall"] = time.monotonic()
+
+    def finish():
+        t = proc.cpu_times()
+        cpu_s = (t.user + t.system) - state["cpu"]
+        wall_s = time.monotonic() - state["wall"]
+        rss = proc.memory_info().rss / 2**20
+
+        cores = cpu_s / wall_s if wall_s > 0 else 0.0
+        print(f"streams={stream_count}  do trong {wall_s:.1f}s  ({ncpu} core)")
+        print(f"  CPU  {cores:5.2f} core  ({cores / ncpu * 100:4.1f}% toan may)"
+              f"  = {cores / stream_count:5.2f} core/stream")
+        print(f"  RAM  {rss:6.1f} MB  = {rss / stream_count:5.1f} MB/stream")
+        app.exit(0)
+
+    QTimer.singleShot(2000, begin)
+    QTimer.singleShot(2000 + seconds * 1000, finish)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("url", nargs="?", default="",
-                        help="file hoặc rtsp url")
+    parser.add_argument("urls", nargs="*", default=[],
+                        help="một hoặc nhiều file / rtsp url")
     parser.add_argument("--shot", metavar="PNG",
                         help="chụp cửa sổ ra file PNG rồi thoát")
     parser.add_argument("--shot-delay", type=int, default=1500,
                         help="đợi bao nhiêu ms trước khi chụp")
+    parser.add_argument("--measure", type=int, metavar="GIAY",
+                        help="lấy mẫu CPU/RAM trong N giây rồi in tổng kết và thoát")
+    parser.add_argument("--max-fps", type=int, default=20,
+                        help="trần nhịp render mỗi cell")
     args = parser.parse_args()
 
     qInstallMessageHandler(_qt_message_handler)
@@ -99,15 +142,20 @@ def main() -> int:
     view = QQuickWidget()
     view.engine().addImportPath(str(QML_IMPORT_DIR))
     view.setResizeMode(QQuickWidget.ResizeMode.SizeRootObjectToView)
-    view.setSource(QUrl.fromLocalFile(str(QML_FILE)))
+    qml_file = QML_FILE.parent / ("Grid.qml" if len(args.urls) > 1 else "Harness.qml")
+    view.setSource(QUrl.fromLocalFile(str(qml_file)))
 
     if view.status() == QQuickWidget.Status.Error:
         for err in view.errors():
             print(f"QML error: {err.toString()}", file=sys.stderr)
         return 1
 
-    if args.url:
-        view.rootObject().setProperty("source", args.url)
+    root = view.rootObject()
+    if len(args.urls) > 1:
+        root.setProperty("maxRenderFps", args.max_fps)
+        root.setProperty("urls", args.urls)
+    elif args.urls:
+        root.setProperty("source", args.urls[0])
 
     win.setCentralWidget(view)
     win.show()
@@ -124,6 +172,9 @@ def main() -> int:
             app.exit(0 if ok else 1)
 
         QTimer.singleShot(args.shot_delay, shoot)
+
+    if args.measure:
+        _start_measuring(app, args.measure, len(args.urls))
 
     return app.exec()
 
