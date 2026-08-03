@@ -23,7 +23,7 @@ public:
   int                compare(const QSGMaterial *other) const override;
 
   /* Nạp dữ liệu frame mới. Gọi trên render thread. */
-  void setFrame(QRhi *rhi, const PlayerFrameInfo &info);
+  void setFrame(const PlayerFrameInfo &info);
 
   PlayerPixFmt      format() const { return m_format; }
   PlaneTexture     *plane(int i) const { return m_planes[i]; }

@@ -21,18 +21,13 @@ public:
   PlaneTexture();
   ~PlaneTexture() override;
 
-  /* Nhận dữ liệu plane cho frame kế tiếp: sao chép vào staging buffer và tạo
-   * QRhiTexture ngay nếu chưa có. Việc upload thật vẫn để commitTextureOperations
-   * làm, đúng thời điểm scene graph đưa batch vào.
+  /* Nhận dữ liệu plane cho frame kế tiếp. Chỉ sao chép vào staging buffer;
+   * texture được tạo và upload trong commitTextureOperations, nơi có QRhi thật.
    *
-   * Vì sao phải tạo texture ở ĐÂY chứ không trong commitTextureOperations:
-   * scene graph bỏ qua — không hề gọi commit — những texture mà rhiTexture()
-   * trả về nullptr, nên tạo trong commit là một vòng luẩn quẩn, và biểu hiện
-   * duy nhất là khung hình sample ra toàn 0 mà không có lấy một cảnh báo nào.
    *
    * stride là linesize của AVFrame, gần như luôn LỚN HƠN width do align 32/64
    * byte. Quên chỗ này là hình bị xé chéo. */
-  void setPlane(QRhi *rhi, const uchar *data, int stride, const QSize &size,
+  void setPlane(const uchar *data, int stride, const QSize &size,
                 QRhiTexture::Format format);
 
   /* QSGTexture */

@@ -12,7 +12,7 @@ public:
   /* Đặt vùng vẽ. keepAspect = true thì thu vào giữa theo tỉ lệ nguồn. */
   void setRect(const QRectF &bounds, const QSize &source, bool keepAspect);
 
-  void setFrame(QRhi *rhi, const PlayerFrameInfo &info);
+  void setFrame(const PlayerFrameInfo &info);
 
   PlayerPixFmt format() const { return m_material->format(); }
 

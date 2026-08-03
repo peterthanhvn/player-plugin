@@ -2,7 +2,6 @@
 
 #include "videonode.h"
 
-#include <QQuickWindow>
 
 VideoItem::VideoItem(QQuickItem *parent) : QQuickItem(parent) {
   setFlag(ItemHasContents, true);
@@ -80,7 +79,7 @@ QSGNode *VideoItem::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
   info.linesize[1] = m_w / 2;
   info.linesize[2] = m_w / 2;
 
-  node->setFrame(window() ? window()->rhi() : nullptr, info);
+  node->setFrame(info);
   node->setRect(boundingRect(), QSize(m_w, m_h), true);
   return node;
 }

@@ -91,13 +91,21 @@ public:
     return changed;
   }
 
-  void updateSampledImage(RenderState &, int binding, QSGTexture **texture,
+  void updateSampledImage(RenderState &state, int binding, QSGTexture **texture,
                           QSGMaterial *newMaterial, QSGMaterial *) override {
     auto *mat = static_cast<YuvMaterial *>(newMaterial);
     /* binding 0 là uniform buffer, sampler bắt đầu từ 1. */
     const int idx = binding - 1;
-    if (idx >= 0 && idx < mat->planeCount())
-      *texture = mat->plane(idx);
+    if (idx < 0 || idx >= mat->planeCount())
+      return;
+
+    PlaneTexture *t = mat->plane(idx);
+    /* Scene graph KHÔNG tự gọi commitTextureOperations cho texture tự quản —
+     * chính material shader phải gọi, ngay tại đây, đúng như các node dựng sẵn
+     * của Qt vẫn làm. Thiếu lời gọi này thì texture không bao giờ được upload
+     * và shader sample ra toàn 0, không kèm một cảnh báo nào. */
+    t->commitTextureOperations(state.rhi(), state.resourceUpdateBatch());
+    *texture = t;
   }
 };
 
@@ -134,18 +142,18 @@ int YuvMaterial::compare(const QSGMaterial *other) const {
   return this < other ? -1 : 1;
 }
 
-void YuvMaterial::setFrame(QRhi *rhi, const PlayerFrameInfo &info) {
+void YuvMaterial::setFrame(const PlayerFrameInfo &info) {
   m_colorMatrix = makeColorMatrix(info.range, info.height);
 
   const QSize luma(info.width, info.height);
   const QSize chroma((info.width + 1) / 2, (info.height + 1) / 2);
 
-  m_planes[0]->setPlane(rhi, info.plane[0], info.linesize[0], luma, QRhiTexture::R8);
+  m_planes[0]->setPlane(info.plane[0], info.linesize[0], luma, QRhiTexture::R8);
 
   if (m_format == PLAYER_PIX_NV12) {
-    m_planes[1]->setPlane(rhi, info.plane[1], info.linesize[1], chroma, QRhiTexture::RG8);
+    m_planes[1]->setPlane(info.plane[1], info.linesize[1], chroma, QRhiTexture::RG8);
   } else {
-    m_planes[1]->setPlane(rhi, info.plane[1], info.linesize[1], chroma, QRhiTexture::R8);
-    m_planes[2]->setPlane(rhi, info.plane[2], info.linesize[2], chroma, QRhiTexture::R8);
+    m_planes[1]->setPlane(info.plane[1], info.linesize[1], chroma, QRhiTexture::R8);
+    m_planes[2]->setPlane(info.plane[2], info.linesize[2], chroma, QRhiTexture::R8);
   }
 }

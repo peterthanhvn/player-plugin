@@ -711,13 +711,23 @@ public:
     return changed;
   }
 
-  void updateSampledImage(RenderState &, int binding, QSGTexture **texture,
+  void updateSampledImage(RenderState &state, int binding, QSGTexture **texture,
                           QSGMaterial *newMaterial, QSGMaterial *) override {
     auto *mat = static_cast<YuvMaterial *>(newMaterial);
     /* binding 0 là uniform buffer, sampler bắt đầu từ 1. */
     const int idx = binding - 1;
-    if (idx >= 0 && idx < mat->planeCount())
-      *texture = mat->plane(idx);
+    if (idx < 0 || idx >= mat->planeCount())
+      return;
+
+    PlaneTexture *t = mat->plane(idx);
+    /* Scene graph KHÔNG tự gọi commitTextureOperations cho texture tự quản —
+     * chính material shader phải gọi, ngay tại đây. Đây là mẫu mà mọi node dựng
+     * sẵn của Qt đều dùng (xem qsgdefaultspritenode.cpp, qsgrhishadereffectnode.cpp).
+     * Thiếu lời gọi này thì texture không bao giờ được upload, shader sample ra
+     * toàn 0, và KHÔNG có một cảnh báo nào — biểu hiện duy nhất là khung hình
+     * một màu, chính là màu mà ma trận chuyển đổi cho ra từ Y=U=V=0. */
+    t->commitTextureOperations(state.rhi(), state.resourceUpdateBatch());
+    *texture = t;
   }
 };
 
@@ -1908,4 +1918,15 @@ Sau đó chuyển sang **Plan 3 — app PySide6 với TreeView và kéo thả**.
 
 **`qt_add_shaders` và tài nguyên.** Shader `.qsb` được nhúng qua hệ tài nguyên Qt với prefix `/shaders`. Nếu `setShaderFileName` không tìm thấy file, scene graph báo lỗi lúc chạy chứ không phải lúc build. Task 3 build được không có nghĩa là shader nạp được — Task 4 mới là phép thử thật.
 
-**Chưa có test tự động cho tầng render.** Không như core, phần này kiểm chứng bằng mắt. Đó là lý do Task 4 dựng frame tổng hợp trước khi đụng tới `Player`: khi hình sai, cần biết ngay lỗi ở shader hay ở core.
+**Chưa có test tự động cho tầng render.** Không như core, phần này kiểm chứng bằng ảnh chụp. Đó là lý do Task 4 dựng frame tổng hợp trước khi đụng tới `Player`: khi hình sai, cần biết ngay lỗi ở shader hay ở core.
+
+## Bốn cái bẫy đã trả giá để biết
+
+Cả bốn đều có chung một tính chất: **build sạch, không cảnh báo, chỉ sai lúc chạy** — và ba trong số đó không hề in ra thông báo nào hữu ích.
+
+1. **Qt nuốt log của chính nó.** Trên Windows, khi không nhận ra console, Qt đẩy mọi thông điệp sang `OutputDebugString`; chạy từ terminal là mất sạch. Phải cài `qInstallMessageHandler` in qua stderr của Python — nếu không thì chẩn đoán trong bóng tối. Đây là điều kiện tiên quyết cho ba mục dưới.
+2. **`qt_add_shaders` ghép PREFIX vào đường dẫn *tương đối* của file**, nên `PREFIX "/shaders"` cho ra `:/shaders/shaders/…`. Shader không nạp được thì **segfault** ngay lần render đầu, không một dòng lỗi.
+3. **Thiếu `BATCHABLE`.** Scene graph cần biến thể vertex shader do `qsb` viết lại. Không có nó, Qt báo *"No HLSL code found"* trong khi `qsb -d` liệt kê rõ ràng là có — vì nó tra khoá theo `variant`, không phải theo `source`. Chỉ vertex stage hỏng.
+4. **Material shader phải tự gọi `commitTextureOperations`.** Renderer không làm hộ. Thiếu nó, texture không bao giờ được upload và shader sample ra toàn 0 — không cảnh báo, không crash, chỉ là một khung hình một màu. Muốn đoán ra thì phải nhận ra màu đó chính là kết quả của ma trận chuyển đổi áp lên Y=U=V=0.
+
+Bài học chung: khi tầng render im lặng cho ra sai, **hãy tính xem màu sai đó tương ứng với dữ liệu vào nào**. Nó chỉ thẳng vào mắt xích hỏng nhanh hơn mọi phỏng đoán.
