@@ -467,20 +467,22 @@ void PlaneTexture::commitTextureOperations(QRhi *rhi, QRhiResourceUpdateBatch *b
 
 - [ ] **Step 3: Cập nhật `plugin/CMakeLists.txt`**
 
-```cmake
-find_package(Qt6 6.7.3 EXACT REQUIRED COMPONENTS Quick Gui GuiPrivate ShaderTools)
+Chỉ hai thay đổi: thêm nguồn vào `SOURCES`, và thêm `Qt6::GuiPrivate` vào
+`target_link_libraries`.
 
-qt_add_qml_module(playerqml
-    URI Player
-    VERSION 1.0
-    OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/qml/Player
+```cmake
     SOURCES
-        videoitem.h      videoitem.cpp
-        planetexture.h   planetexture.cpp
+        videoitem.h     videoitem.cpp
+        planetexture.h  planetexture.cpp
 )
 
 target_link_libraries(playerqml PRIVATE Qt6::Quick Qt6::Gui Qt6::GuiPrivate)
 ```
+
+**Đừng thêm `GuiPrivate` vào `find_package(... COMPONENTS ...)`** — nó không phải
+component tìm được (không có `Qt6GuiPrivateConfig.cmake`), và CMake sẽ dừng với
+lỗi "could not find package". Target `Qt6::GuiPrivate` được định nghĩa sẵn bên
+trong `Qt6GuiConfig.cmake`, nên tìm `Gui` là đủ để link vào nó.
 
 - [ ] **Step 4: Build để xác nhận `<rhi/qrhi.h>` include được**
 
