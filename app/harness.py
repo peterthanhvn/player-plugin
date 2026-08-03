@@ -13,6 +13,7 @@ Usage:
 """
 
 import argparse
+import ctypes
 import os
 import sys
 from pathlib import Path
@@ -45,14 +46,41 @@ QML_IMPORT_DIR = ROOT / "build" / "qml"
 QML_FILE = Path(__file__).resolve().parent / "qml" / "Harness.qml"
 
 # player.dll và FFmpeg cần tìm được; Qt thì lấy từ PySide6 (đã nạp sẵn).
-for _d in (ROOT / "build" / "Release",
-           Path(os.environ.get("FFMPEG_BIN", r"C:\ffmpeg\bin"))):
+_FFMPEG_BIN = Path(os.environ.get("FFMPEG_BIN", r"C:\ffmpeg\bin"))
+
+for _d in (ROOT / "build" / "Release", ROOT / "build" / "qml" / "Player", _FFMPEG_BIN):
     if _d.is_dir():
         os.add_dll_directory(str(_d))
+
+def _preload_plugin() -> None:
+    """Nạp sẵn plugin QML bằng ctypes trước khi QML engine chạm tới.
+
+    Cần thiết vì hai cơ chế đá nhau, và không thể sửa từ phía nào khác:
+
+    - Từ Python 3.8, trình thông dịch gọi SetDefaultDllDirectories, loại PATH
+      khỏi thứ tự tìm DLL của toàn tiến trình. Đặt PATH không còn tác dụng.
+    - Qt nạp plugin QML bằng LOAD_WITH_ALTERED_SEARCH_PATH, cơ chế lại không tra
+      danh sách thư mục mà os.add_dll_directory đăng ký.
+
+    Nghĩa là dưới Python, Qt không có cách nào thấy được phụ thuộc bắc cầu của
+    plugin, và chỉ báo "The specified module could not be found" mà không cho
+    biết thiếu gì. ctypes thì dùng LOAD_LIBRARY_SEARCH_DEFAULT_DIRS nên tôn
+    trọng os.add_dll_directory. Nạp trước bằng ctypes xong, Qt chỉ việc dùng lại
+    module đã có sẵn trong tiến trình — Windows phân giải theo tên.
+    """
+    dll = ROOT / "build" / "qml" / "Player" / "playerqml.dll"
+    if not dll.exists():
+        return
+    try:
+        ctypes.WinDLL(str(dll))
+    except OSError as exc:
+        print(f"preload {dll.name} failed: {exc}", file=sys.stderr)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser()
+    parser.add_argument("url", nargs="?", default="",
+                        help="file hoặc rtsp url")
     parser.add_argument("--shot", metavar="PNG",
                         help="chụp cửa sổ ra file PNG rồi thoát")
     parser.add_argument("--shot-delay", type=int, default=1500,
@@ -60,6 +88,7 @@ def main() -> int:
     args = parser.parse_args()
 
     qInstallMessageHandler(_qt_message_handler)
+    _preload_plugin()
 
     app = QApplication(sys.argv[:1])
 
@@ -76,6 +105,9 @@ def main() -> int:
         for err in view.errors():
             print(f"QML error: {err.toString()}", file=sys.stderr)
         return 1
+
+    if args.url:
+        view.rootObject().setProperty("source", args.url)
 
     win.setCentralWidget(view)
     win.show()

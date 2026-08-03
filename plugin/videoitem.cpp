@@ -1,85 +1,139 @@
 #include "videoitem.h"
 
+#include "renderclock.h"
 #include "videonode.h"
-
 
 VideoItem::VideoItem(QQuickItem *parent) : QQuickItem(parent) {
   setFlag(ItemHasContents, true);
+
+  connect(&m_handle, &PlayerHandle::stateChanged, this, [this] {
+    emit stateChanged();
+    refreshSourceInfo();
+  });
+
+  RenderClock::instance()->registerItem(this, m_maxRenderFps);
 }
 
-void VideoItem::setTestPattern(bool on) {
-  if (m_testPattern == on)
+VideoItem::~VideoItem() {
+  RenderClock::instance()->unregisterItem(this);
+}
+
+VideoItem::State VideoItem::state() const {
+  switch (m_handle.state()) {
+  case PLAYER_STATE_OPENING: return Opening;
+  case PLAYER_STATE_PLAYING: return Playing;
+  case PLAYER_STATE_ENDED:   return Ended;
+  case PLAYER_STATE_ERROR:   return Error;
+  default:                   return Idle;
+  }
+}
+
+void VideoItem::refreshSourceInfo() {
+  auto p = m_handle.player();
+  if (!p)
     return;
-  m_testPattern = on;
-  if (on)
-    buildTestPattern();
-  emit testPatternChanged();
+
+  const int    w = player_get_width(p.get());
+  const int    h = player_get_height(p.get());
+  const double f = player_get_fps(p.get());
+
+  if (w == m_sourceWidth && h == m_sourceHeight &&
+      qFuzzyCompare(f + 1.0, m_fps + 1.0))
+    return;
+
+  m_sourceWidth  = w;
+  m_sourceHeight = h;
+  m_fps          = f;
+  emit frameGeometryChanged();
+}
+
+void VideoItem::setUrl(const QString &url) {
+  if (m_url == url)
+    return;
+  m_url = url;
+  m_shownSeq.store(0);
+  m_handle.setUrl(url);
+  emit urlChanged();
   update();
 }
 
+void VideoItem::setFillMode(FillMode m) {
+  if (m_fillMode == m)
+    return;
+  m_fillMode = m;
+  emit fillModeChanged();
+  update();
+}
+
+void VideoItem::setMaxRenderFps(int fps) {
+  fps = qBound(1, fps, 240);
+  if (m_maxRenderFps == fps)
+    return;
+  m_maxRenderFps = fps;
+  RenderClock::instance()->setMaxFps(this, fps);
+  emit maxRenderFpsChanged();
+}
+
 /*
- * Tám dải màu dọc theo thứ tự SMPTE, dựng thẳng trong không gian YUV.
- *
- * Dùng để kiểm chứng đường texture -> shader mà không cần decoder: nếu ảnh này
- * đúng thì lỗi màu về sau chắc chắn nằm ở phía core, không phải ở shader.
- * Chiều rộng cố ý KHÔNG chia hết cho 8 để phần dư lộ ra lỗi lấy chỉ số dải.
+ * Ba điều kiện, theo thứ tự từ rẻ tới đắt: item có đang hiển thị không, có
+ * player không, và đã có frame mới hơn cái đang hiện chưa. Item bị che hoặc
+ * ngoài viewport không tốn một byte upload nào.
  */
-void VideoItem::buildTestPattern() {
-  m_w = 640;
-  m_h = 360;
+bool VideoItem::maybeUpdate(qint64) {
+  m_handle.pollState();
 
-  /* Y, U, V (limited range) của 8 dải chuẩn. */
-  static const uint8_t bars[8][3] = {
-      {235, 128, 128}, /* trắng */
-      {210, 16,  146}, /* vàng  */
-      {170, 166, 16 }, /* cyan  */
-      {145, 54,  34 }, /* lục   */
-      {106, 202, 222}, /* tím   */
-      {81,  90,  240}, /* đỏ    */
-      {41,  240, 110}, /* lam   */
-      {16,  128, 128}, /* đen   */
-  };
+  if (!isVisible() || width() <= 0 || height() <= 0)
+    return false;
 
-  m_y.assign(size_t(m_w) * m_h, 0);
-  const int cw = m_w / 2, ch = m_h / 2;
-  m_u.assign(size_t(cw) * ch, 0);
-  m_v.assign(size_t(cw) * ch, 0);
+  auto p = m_handle.player();
+  if (!p)
+    return false;
 
-  for (int y = 0; y < m_h; ++y)
-    for (int x = 0; x < m_w; ++x)
-      m_y[size_t(y) * m_w + x] = bars[x * 8 / m_w][0];
+  if (player_latest_seq(p.get()) == m_shownSeq.load())
+    return false;
 
-  for (int y = 0; y < ch; ++y)
-    for (int x = 0; x < cw; ++x) {
-      const int bar = (x * 2) * 8 / m_w;
-      m_u[size_t(y) * cw + x] = bars[bar][1];
-      m_v[size_t(y) * cw + x] = bars[bar][2];
-    }
+  update();
+  return true;
+}
+
+void VideoItem::geometryChange(const QRectF &newGeom, const QRectF &oldGeom) {
+  QQuickItem::geometryChange(newGeom, oldGeom);
+  if (newGeom.size() != oldGeom.size())
+    update();
 }
 
 QSGNode *VideoItem::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
-  if (!m_testPattern || m_w == 0) {
+  auto p = m_handle.player();
+  if (!p) {
     delete old;
     return nullptr;
   }
 
-  auto *node = static_cast<VideoNode *>(old);
-  if (!node)
-    node = new VideoNode(PLAYER_PIX_I420);
+  PlayerFrame *frame = nullptr;
+  if (!player_acquire_frame(p.get(), m_shownSeq.load(), &frame)) {
+    /* Chưa có frame mới. Giữ nguyên node cũ để không nháy hình. */
+    return old;
+  }
 
-  PlayerFrameInfo info{};
-  info.width       = m_w;
-  info.height      = m_h;
-  info.format      = PLAYER_PIX_I420;
-  info.range       = PLAYER_RANGE_LIMITED;
-  info.plane[0]    = m_y.data();
-  info.plane[1]    = m_u.data();
-  info.plane[2]    = m_v.data();
-  info.linesize[0] = m_w;
-  info.linesize[1] = m_w / 2;
-  info.linesize[2] = m_w / 2;
+  PlayerFrameInfo info;
+  player_frame_info(frame, &info);
+
+  auto *node = static_cast<VideoNode *>(old);
+  if (node && node->format() != info.format) {
+    /* Nguồn đổi layout giữa chừng — pipeline khác hẳn, phải dựng lại node. */
+    delete node;
+    node = nullptr;
+  }
+  if (!node)
+    node = new VideoNode(info.format);
 
   node->setFrame(info);
-  node->setRect(boundingRect(), QSize(m_w, m_h), true);
+  node->setRect(boundingRect(), QSize(info.width, info.height),
+                m_fillMode == PreserveAspectFit);
+
+  m_shownSeq.store(info.seq);
+
+  /* Thả ngay trong cùng lời gọi — không giữ AVFrame qua nhiều frame render. */
+  player_frame_release(frame);
   return node;
 }

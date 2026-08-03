@@ -1,0 +1,55 @@
+#pragma once
+
+#include <QMutex>
+#include <QObject>
+#include <QString>
+
+#include <memory>
+
+#include "player.h"
+
+/*
+ * Bọc vòng đời một Player của core.
+ *
+ * player_open có thể mất tới 5 giây, player_close phải join thread — cả hai đều
+ * CHẶN, nên không bao giờ được gọi trên GUI thread. Lớp này đẩy chúng sang một
+ * QThreadPool dùng chung.
+ *
+ * Điểm mấu chốt: shared_ptr<Player> có deleter KHÔNG hủy tại chỗ mà đẩy việc
+ * hủy sang pool. Nhờ vậy tham chiếu cuối cùng rơi ở luồng nào cũng không chặn
+ * luồng đó — kể cả render thread.
+ */
+class PlayerHandle : public QObject {
+  Q_OBJECT
+
+public:
+  explicit PlayerHandle(QObject *parent = nullptr);
+  ~PlayerHandle() override;
+
+  /* Mở url mới (rỗng = đóng). Trả về ngay; kết quả báo qua stateChanged. */
+  void setUrl(const QString &url);
+
+  /* Lấy con trỏ dùng được trên render thread. Có thể là nullptr. */
+  std::shared_ptr<Player> player() const;
+
+  PlayerState state() const { return m_state; }
+  QString     errorString() const { return m_error; }
+
+  /* Đọc trạng thái hiện tại của core và phát signal nếu đổi.
+   * RenderClock gọi mỗi tick, trên GUI thread. */
+  void pollState();
+
+signals:
+  void stateChanged();
+
+private:
+  void publish(const std::shared_ptr<Player> &p);
+  void setState(PlayerState st, const QString &err);
+
+  mutable QMutex          m_mutex; /* chỉ bảo vệ chính con trỏ */
+  std::shared_ptr<Player> m_player;
+
+  quint64     m_generation = 0; /* bỏ qua kết quả của lần mở đã cũ */
+  PlayerState m_state      = PLAYER_STATE_IDLE;
+  QString     m_error;
+};

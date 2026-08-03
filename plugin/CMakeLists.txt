@@ -20,6 +20,8 @@ qt_add_qml_module(playerqml
         planetexture.h  planetexture.cpp
         yuvmaterial.h   yuvmaterial.cpp
         videonode.h     videonode.cpp
+        playerhandle.h  playerhandle.cpp
+        renderclock.h   renderclock.cpp
 )
 
 # PREFIX là "/" chứ không phải "/shaders": qt_add_shaders lấy đường dẫn tương
@@ -57,3 +59,23 @@ foreach(_target playerqml playerqmlplugin)
             LIBRARY_OUTPUT_DIRECTORY_RELEASE ${PLAYER_QML_DIR})
     endif()
 endforeach()
+
+# Module QML phải TỰ ĐỦ: player.dll và toàn bộ DLL của FFmpeg đều nằm cạnh
+# plugin.
+#
+# Lý do không thể trông vào PATH hay os.add_dll_directory, cả hai đều vô dụng ở
+# đây khi chạy dưới Python:
+#   - Từ Python 3.8, trình thông dịch gọi SetDefaultDllDirectories, loại PATH
+#     khỏi thứ tự tìm DLL của TOÀN TIẾN TRÌNH — kể cả các lời gọi LoadLibrary
+#     của Qt.
+#   - Qt nạp plugin bằng LOAD_WITH_ALTERED_SEARCH_PATH, cơ chế không dùng danh
+#     sách thư mục mà os.add_dll_directory đăng ký.
+# Kết quả: chỉ còn thư mục của chính plugin là chắc chắn được tra. Thiếu một DLL
+# nào đó thì Qt chỉ nói "The specified module could not be found", không cho biết
+# thiếu cái gì.
+file(GLOB FFMPEG_RUNTIME_DLLS "${FFMPEG_ROOT}/bin/*.dll")
+
+add_custom_command(TARGET playerqml POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            $<TARGET_FILE:player> ${FFMPEG_RUNTIME_DLLS} ${PLAYER_QML_DIR}
+    COMMENT "Copying player.dll and the FFmpeg runtime next to the QML plugin")

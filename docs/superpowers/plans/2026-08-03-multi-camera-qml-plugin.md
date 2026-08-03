@@ -1920,7 +1920,7 @@ Sau đó chuyển sang **Plan 3 — app PySide6 với TreeView và kéo thả**.
 
 **Chưa có test tự động cho tầng render.** Không như core, phần này kiểm chứng bằng ảnh chụp. Đó là lý do Task 4 dựng frame tổng hợp trước khi đụng tới `Player`: khi hình sai, cần biết ngay lỗi ở shader hay ở core.
 
-## Bốn cái bẫy đã trả giá để biết
+## Năm cái bẫy đã trả giá để biết
 
 Cả bốn đều có chung một tính chất: **build sạch, không cảnh báo, chỉ sai lúc chạy** — và ba trong số đó không hề in ra thông báo nào hữu ích.
 
@@ -1928,5 +1928,11 @@ Cả bốn đều có chung một tính chất: **build sạch, không cảnh b�
 2. **`qt_add_shaders` ghép PREFIX vào đường dẫn *tương đối* của file**, nên `PREFIX "/shaders"` cho ra `:/shaders/shaders/…`. Shader không nạp được thì **segfault** ngay lần render đầu, không một dòng lỗi.
 3. **Thiếu `BATCHABLE`.** Scene graph cần biến thể vertex shader do `qsb` viết lại. Không có nó, Qt báo *"No HLSL code found"* trong khi `qsb -d` liệt kê rõ ràng là có — vì nó tra khoá theo `variant`, không phải theo `source`. Chỉ vertex stage hỏng.
 4. **Material shader phải tự gọi `commitTextureOperations`.** Renderer không làm hộ. Thiếu nó, texture không bao giờ được upload và shader sample ra toàn 0 — không cảnh báo, không crash, chỉ là một khung hình một màu. Muốn đoán ra thì phải nhận ra màu đó chính là kết quả của ma trận chuyển đổi áp lên Y=U=V=0.
+
+5. **Dưới Python, Qt không thể tự tìm phụ thuộc bắc cầu của plugin.** Hai cơ chế đá nhau: từ Python 3.8 trình thông dịch gọi `SetDefaultDllDirectories`, loại `PATH` khỏi thứ tự tìm DLL của **toàn tiến trình**; còn Qt nạp plugin bằng `LOAD_WITH_ALTERED_SEARCH_PATH`, cơ chế lại không tra danh sách của `os.add_dll_directory`. Kết quả là **không đường nào dùng được**: đặt PATH vô ích, `add_dll_directory` vô ích, và đặt mọi DLL cạnh plugin cũng vẫn hỏng. Thông báo duy nhất là *"The specified module could not be found"*, không nói thiếu gì.
+
+   Cách gỡ: **nạp sẵn plugin bằng `ctypes.WinDLL` trước khi QML engine chạm tới** (`ctypes` dùng `LOAD_LIBRARY_SEARCH_DEFAULT_DIRS` nên tôn trọng `add_dll_directory`). Sau đó Qt chỉ việc dùng lại module đã có trong tiến trình, vì Windows phân giải theo tên. Ba dòng trong `harness.py`.
+
+   Cách chẩn đoán khi gặp lại: `ctypes.WinDLL(<dll>)` để lấy mã lỗi Windows thật (126 = thiếu file, **127 = thiếu symbol** — hai chuyện hoàn toàn khác nhau mà Qt gộp thành một câu), và `objdump -p` để đối chiếu import với export.
 
 Bài học chung: khi tầng render im lặng cho ra sai, **hãy tính xem màu sai đó tương ứng với dữ liệu vào nào**. Nó chỉ thẳng vào mắt xích hỏng nhanh hơn mọi phỏng đoán.

@@ -1,32 +1,76 @@
 #pragma once
 
 #include <QQuickItem>
+#include <QString>
 
-#include <cstdint>
-#include <vector>
+#include <atomic>
+
+#include "playerhandle.h"
 
 class VideoItem : public QQuickItem {
   Q_OBJECT
   QML_ELEMENT
 
-  Q_PROPERTY(bool testPattern READ testPattern WRITE setTestPattern NOTIFY testPatternChanged)
+  Q_PROPERTY(QString url READ url WRITE setUrl NOTIFY urlChanged)
+  Q_PROPERTY(State state READ state NOTIFY stateChanged)
+  Q_PROPERTY(QString errorString READ errorString NOTIFY stateChanged)
+  Q_PROPERTY(int sourceWidth READ sourceWidth NOTIFY frameGeometryChanged)
+  Q_PROPERTY(int sourceHeight READ sourceHeight NOTIFY frameGeometryChanged)
+  Q_PROPERTY(double fps READ fps NOTIFY frameGeometryChanged)
+  Q_PROPERTY(FillMode fillMode READ fillMode WRITE setFillMode NOTIFY fillModeChanged)
+  Q_PROPERTY(int maxRenderFps READ maxRenderFps WRITE setMaxRenderFps NOTIFY maxRenderFpsChanged)
 
 public:
-  explicit VideoItem(QQuickItem *parent = nullptr);
+  enum State { Idle, Opening, Playing, Ended, Error };
+  Q_ENUM(State)
 
-  bool testPattern() const { return m_testPattern; }
-  void setTestPattern(bool on);
+  enum FillMode { PreserveAspectFit, Stretch };
+  Q_ENUM(FillMode)
+
+  explicit VideoItem(QQuickItem *parent = nullptr);
+  ~VideoItem() override;
+
+  QString url() const { return m_url; }
+  void    setUrl(const QString &url);
+
+  State   state() const;
+  QString errorString() const { return m_handle.errorString(); }
+
+  int    sourceWidth() const { return m_sourceWidth; }
+  int    sourceHeight() const { return m_sourceHeight; }
+  double fps() const { return m_fps; }
+
+  FillMode fillMode() const { return m_fillMode; }
+  void     setFillMode(FillMode m);
+
+  int  maxRenderFps() const { return m_maxRenderFps; }
+  void setMaxRenderFps(int fps);
+
+  /* RenderClock gọi trên GUI thread. Trả true nếu đã yêu cầu vẽ lại. */
+  bool maybeUpdate(qint64 nowMs);
 
 signals:
-  void testPatternChanged();
+  void urlChanged();
+  void stateChanged();
+  void frameGeometryChanged();
+  void fillModeChanged();
+  void maxRenderFpsChanged();
 
 protected:
   QSGNode *updatePaintNode(QSGNode *old, UpdatePaintNodeData *) override;
+  void     geometryChange(const QRectF &newGeom, const QRectF &oldGeom) override;
 
 private:
-  void buildTestPattern();
+  void refreshSourceInfo();
 
-  bool                 m_testPattern = false;
-  std::vector<uint8_t> m_y, m_u, m_v; /* frame I420 tổng hợp */
-  int                  m_w = 0, m_h = 0;
+  PlayerHandle m_handle;
+  QString      m_url;
+  FillMode     m_fillMode     = PreserveAspectFit;
+  int          m_maxRenderFps = 20;
+
+  int    m_sourceWidth = 0, m_sourceHeight = 0;
+  double m_fps = 0.0;
+
+  /* Render thread ghi, GUI thread đọc → phải nguyên tử. */
+  std::atomic<quint64> m_shownSeq{0};
 };
