@@ -2,7 +2,13 @@
 
 #include <cstring>
 
-PlaneTexture::PlaneTexture() = default;
+PlaneTexture::PlaneTexture() {
+  /* Linear để chroma nửa cỡ được nội suy mượt khi phóng to. */
+  setFiltering(QSGTexture::Linear);
+  setMipmapFiltering(QSGTexture::None);
+  setHorizontalWrapMode(QSGTexture::ClampToEdge);
+  setVerticalWrapMode(QSGTexture::ClampToEdge);
+}
 
 PlaneTexture::~PlaneTexture() {
   delete m_texture;
@@ -13,9 +19,9 @@ qint64 PlaneTexture::comparisonKey() const {
   return qint64(reinterpret_cast<quintptr>(this));
 }
 
-void PlaneTexture::setPlane(const uchar *data, int stride, const QSize &size,
-                            QRhiTexture::Format format) {
-  if (!data || size.isEmpty() || stride <= 0)
+void PlaneTexture::setPlane(QRhi *rhi, const uchar *data, int stride,
+                            const QSize &size, QRhiTexture::Format format) {
+  if (!rhi || !data || size.isEmpty() || stride <= 0)
     return;
 
   if (size != m_size || format != m_format) {
@@ -45,23 +51,18 @@ void PlaneTexture::setPlane(const uchar *data, int stride, const QSize &size,
                 data + size_t(y) * stride, size_t(packedStride));
 
   m_dirty = true;
-}
-
-void PlaneTexture::commitTextureOperations(QRhi *rhi, QRhiResourceUpdateBatch *batch) {
-  if (m_size.isEmpty() || m_staging.empty())
-    return;
 
   if (!m_texture) {
     m_texture = rhi->newTexture(m_format, m_size, 1);
     if (!m_texture || !m_texture->create()) {
       delete m_texture;
       m_texture = nullptr;
-      return;
     }
-    m_dirty = true; /* texture mới thì phải nạp lại dữ liệu */
   }
+}
 
-  if (!m_dirty)
+void PlaneTexture::commitTextureOperations(QRhi *, QRhiResourceUpdateBatch *batch) {
+  if (!m_texture || !m_dirty || m_staging.empty())
     return;
 
   QRhiTextureSubresourceUploadDescription sub(m_staging.data(),

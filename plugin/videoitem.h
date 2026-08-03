@@ -1,30 +1,32 @@
 #pragma once
 
-#include <QColor>
 #include <QQuickItem>
 
-/*
- * Task 1 chỉ là spike kiểm chứng ABI: vẽ một ô màu đặc.
- * Toàn bộ phần video được thêm ở các task sau.
- */
+#include <cstdint>
+#include <vector>
+
 class VideoItem : public QQuickItem {
   Q_OBJECT
   QML_ELEMENT
 
-  Q_PROPERTY(QColor fillColor READ fillColor WRITE setFillColor NOTIFY fillColorChanged)
+  Q_PROPERTY(bool testPattern READ testPattern WRITE setTestPattern NOTIFY testPatternChanged)
 
 public:
   explicit VideoItem(QQuickItem *parent = nullptr);
 
-  QColor fillColor() const { return m_fillColor; }
-  void   setFillColor(const QColor &c);
+  bool testPattern() const { return m_testPattern; }
+  void setTestPattern(bool on);
 
 signals:
-  void fillColorChanged();
+  void testPatternChanged();
 
 protected:
   QSGNode *updatePaintNode(QSGNode *old, UpdatePaintNodeData *) override;
 
 private:
-  QColor m_fillColor = QColor(32, 96, 160);
+  void buildTestPattern();
+
+  bool                 m_testPattern = false;
+  std::vector<uint8_t> m_y, m_u, m_v; /* frame I420 tổng hợp */
+  int                  m_w = 0, m_h = 0;
 };

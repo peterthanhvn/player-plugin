@@ -17,9 +17,28 @@ import os
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QTimer, QUrl
+from PySide6.QtCore import QtMsgType, QTimer, QUrl, qInstallMessageHandler
 from PySide6.QtQuickWidgets import QQuickWidget
 from PySide6.QtWidgets import QApplication, QMainWindow
+
+_MSG_PREFIX = {
+    QtMsgType.QtDebugMsg:    "qt.debug",
+    QtMsgType.QtInfoMsg:     "qt.info",
+    QtMsgType.QtWarningMsg:  "qt.warning",
+    QtMsgType.QtCriticalMsg: "qt.critical",
+    QtMsgType.QtFatalMsg:    "qt.fatal",
+}
+
+
+def _qt_message_handler(mode, ctx, message):
+    """In thông điệp của Qt ra stderr của Python.
+
+    Trên Windows, handler mặc định của Qt đẩy sang OutputDebugString khi không
+    nhận ra console — nên chạy từ terminal thì MỌI cảnh báo của Qt biến mất
+    không dấu vết. Riêng với scene graph, mất cảnh báo nghĩa là một shader hỏng
+    chỉ hiện ra dưới dạng khung hình trống, không manh mối.
+    """
+    print(f"[{_MSG_PREFIX.get(mode, 'qt')}] {message}", file=sys.stderr)
 
 ROOT = Path(__file__).resolve().parent.parent
 QML_IMPORT_DIR = ROOT / "build" / "qml"
@@ -39,6 +58,8 @@ def main() -> int:
     parser.add_argument("--shot-delay", type=int, default=1500,
                         help="đợi bao nhiêu ms trước khi chụp")
     args = parser.parse_args()
+
+    qInstallMessageHandler(_qt_message_handler)
 
     app = QApplication(sys.argv[:1])
 

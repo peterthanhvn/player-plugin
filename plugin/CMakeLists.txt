@@ -18,9 +18,27 @@ qt_add_qml_module(playerqml
     SOURCES
         videoitem.h     videoitem.cpp
         planetexture.h  planetexture.cpp
+        yuvmaterial.h   yuvmaterial.cpp
+        videonode.h     videonode.cpp
 )
 
-target_link_libraries(playerqml PRIVATE Qt6::Quick Qt6::Gui Qt6::GuiPrivate)
+# PREFIX là "/" chứ không phải "/shaders": qt_add_shaders lấy đường dẫn tương
+# đối của file (`shaders/yuv.vert`) làm alias rồi mới ghép PREFIX vào trước.
+# Đặt PREFIX "/shaders" sẽ cho ra ":/shaders/shaders/yuv.vert.qsb" — lặp thư mục.
+# Sai đường dẫn này không hề lộ ra lúc build; nó khiến shader không nạp được và
+# tiến trình segfault ngay lần render đầu.
+qt_add_shaders(playerqml "playerqml_shaders"
+    BATCHABLE
+    PREFIX "/"
+    FILES
+        shaders/yuv.vert
+        shaders/yuv_i420.frag
+        shaders/yuv_nv12.frag
+)
+
+# `player` được link để yuvmaterial.h include được player.h (PlayerPixFmt,
+# PlayerFrameInfo). Plugin không hề biết FFmpeg tồn tại.
+target_link_libraries(playerqml PRIVATE Qt6::Quick Qt6::Gui Qt6::GuiPrivate player)
 
 # OUTPUT_DIRECTORY chỉ quyết định chỗ đặt qmldir/qmltypes; DLL vẫn rơi vào thư
 # mục build mặc định. QML engine lại tìm plugin NGAY CẠNH qmldir, nên phải kéo
