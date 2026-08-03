@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(player_sample VERSION 2.0.0 LANGUAGES C)
+project(player_sample VERSION 2.0.0 LANGUAGES C CXX)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -85,3 +85,13 @@ add_core_test(test_frame_slot core/frame_slot.c core/pix_fmt_map.c)
 
 add_executable(probe_frame tools/probe_frame.c)
 target_link_libraries(probe_frame PRIVATE player ffmpeg)
+
+# ============================================================================
+# plugin QML (Plan 2)
+# ============================================================================
+
+# Tắt được để ai chỉ cần core (ví dụ chạy probe_frame) không phải cài Qt.
+option(BUILD_QML_PLUGIN "Build the Qt/QML VideoItem plugin" ON)
+if(BUILD_QML_PLUGIN)
+    add_subdirectory(plugin)
+endif()

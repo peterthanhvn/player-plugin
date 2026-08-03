@@ -140,9 +140,15 @@ find_package(Qt6 6.7.3 EXACT REQUIRED COMPONENTS Quick Gui ShaderTools)
 
 qt_standard_project_setup(REQUIRES 6.5)
 
+# PLUGIN_TARGET trỏ về chính backing target: module chỉ còn MỘT DLL.
+# Mặc định Qt sinh hai DLL (playerqml.dll + playerqmlplugin.dll) và cái sau phụ
+# thuộc cái trước; khi QML engine nạp plugin, phụ thuộc chéo đó không giải quyết
+# được, và thông báo lỗi chỉ là "Cannot load library ...: The specified module
+# could not be found" — không hề nói DLL nào thiếu. Một DLL thì không có vấn đề.
 qt_add_qml_module(playerqml
     URI Player
     VERSION 1.0
+    PLUGIN_TARGET playerqml
     OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/qml/Player
     SOURCES
         videoitem.h
@@ -150,6 +156,20 @@ qt_add_qml_module(playerqml
 )
 
 target_link_libraries(playerqml PRIVATE Qt6::Quick Qt6::Gui)
+
+# OUTPUT_DIRECTORY chỉ quyết định chỗ đặt qmldir/qmltypes; DLL vẫn rơi vào thư
+# mục build mặc định. QML engine lại tìm plugin NGAY CẠNH qmldir, nên phải kéo
+# target về đó. Generator của Visual Studio còn tự chèn thêm thư mục con theo
+# cấu hình (Release/Debug), nên phải đặt cả biến thể _<CONFIG> để triệt.
+set(PLAYER_QML_DIR ${CMAKE_BINARY_DIR}/qml/Player)
+
+set_target_properties(playerqml PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY         ${PLAYER_QML_DIR}
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG   ${PLAYER_QML_DIR}
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE ${PLAYER_QML_DIR}
+    LIBRARY_OUTPUT_DIRECTORY         ${PLAYER_QML_DIR}
+    LIBRARY_OUTPUT_DIRECTORY_DEBUG   ${PLAYER_QML_DIR}
+    LIBRARY_OUTPUT_DIRECTORY_RELEASE ${PLAYER_QML_DIR})
 ```
 
 `Qt6::GuiPrivate`, `player`, và shader được thêm ở các task sau — task này giữ bề mặt nhỏ nhất để nếu crash thì biết chắc nguyên nhân là ABI chứ không phải thứ khác.
@@ -273,14 +293,30 @@ Kiểm tra: `ls build/qml/Player/` phải thấy `qmldir`.
 - [ ] **Step 8: Chạy harness — đây là phép thử ABI**
 
 ```
-python app/harness.py
+python app/harness.py --shot spike.png
 ```
 
-Expected: cửa sổ 960x540 nền tối, ô xanh có lề 24px, chữ trắng ở giữa báo kích thước.
+`harness.py` có chế độ `--shot`: đợi rồi gọi `QQuickWidget.grabFramebuffer()`, ghi
+ra PNG và thoát. Ảnh đó là **bằng chứng khách quan** rằng scene graph đã vẽ thật,
+khác hẳn với "cửa sổ trông có vẻ chạy" — và kiểm chứng lại được bất cứ lúc nào.
 
-**Nếu crash ngay khi khởi động** thì đó chính là bất khớp ABI — dừng lại và báo, đừng cố sửa vòng vo. Kiểm tra trước: `python -c "import PySide6.QtCore as c; print(c.__version__)"` phải in `6.7.3`, và `where Qt6Core.dll` **không** được trỏ vào `C:\Qt`.
+Expected: PNG 960x540, nền tối, ô xanh có lề 24px, chữ trắng ở giữa báo `912x492`
+(960−48 × 540−48).
 
-**Nếu QML báo `module "Player" is not installed`**: đường import sai. Xác nhận `build/qml/Player/qmldir` tồn tại và `QML_IMPORT_DIR` trỏ vào `build/qml` (thư mục cha), không phải `build/qml/Player`.
+**Nếu crash ngay khi khởi động** thì đó chính là bất khớp ABI — dừng lại và báo,
+đừng sửa vòng vo. Kiểm tra: `python -c "import PySide6.QtCore as c; print(c.__version__)"`
+phải in `6.7.3`, và `PATH` **không** được chứa `C:\Qt\...\bin`.
+
+**Nếu QML báo `module "Player" is not installed`**: đường import sai. Xác nhận
+`build/qml/Player/qmldir` tồn tại và `QML_IMPORT_DIR` trỏ vào `build/qml` (thư mục
+cha), không phải `build/qml/Player`.
+
+**Nếu QML báo `Cannot load library ...: The specified module could not be found`**:
+plugin nạp không được vì thiếu DLL phụ thuộc, KHÔNG phải vì ABI. Thông báo này
+không nói tên DLL thiếu, nên soi bằng
+`C:/Qt/Tools/mingw1310_64/bin/objdump.exe -p <dll> | grep "DLL Name"`.
+Nguyên nhân hay gặp nhất chính là phụ thuộc chéo giữa hai DLL của module — đã
+được xử lý bằng `PLUGIN_TARGET` ở Step 3.
 
 - [ ] **Step 9: Commit**
 
