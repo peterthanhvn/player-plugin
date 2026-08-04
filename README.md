@@ -94,7 +94,7 @@ dùng đúng bộ Qt DLL mà PySide6 mang theo; hai bộ `Qt6Core.dll` trong cù
 tiến trình sẽ crash dù trùng version. Qt SDK chỉ cần lúc build.
 
 **Plugin phải được nạp sẵn bằng `ctypes` trước khi QML engine chạm tới** —
-`harness.py` đã làm sẵn trong `_preload_plugin()`. Từ Python 3.8, trình thông
+`app/qmlsupport.py` lo sẵn trong `bootstrap()`, cả `main.py` lẫn `harness.py` đều gọi. Từ Python 3.8, trình thông
 dịch gọi `SetDefaultDllDirectories` khiến `PATH` bị loại khỏi thứ tự tìm DLL của
 toàn tiến trình; còn Qt nạp plugin bằng `LOAD_WITH_ALTERED_SEARCH_PATH` vốn
 không tra danh sách của `os.add_dll_directory`. Không có lối nào khác cho Qt thấy
