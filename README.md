@@ -61,14 +61,20 @@ cmake --build build --config Release --parallel
 
 Chỉ cần core, không cần Qt: thêm `-DBUILD_QML_PLUGIN=OFF`.
 
-Chạy:
+Chạy: mở `app/harness.py`, sửa danh sách `URLS` ở đầu file rồi
 
 ```powershell
-python app/harness.py <file-hoac-rtsp-url>          # một camera
-python app/harness.py <url1> <url2> <url3> ...      # lưới
-python app/harness.py <url> --shot out.png          # chụp ảnh rồi thoát
-python app/harness.py <url1> ... --measure 10       # đo CPU/RAM trong 10 giây
+python app/harness.py
 ```
+
+Một URL thì hiển thị đơn, nhiều URL thì tự xếp thành lưới `ceil(sqrt(N))`. Ba
+hằng số khác ngay bên dưới `URLS`:
+
+| Hằng số | Ý nghĩa |
+|---|---|
+| `MAX_RENDER_FPS` | trần nhịp upload GPU mỗi cell (decode vẫn chạy đủ tốc độ nguồn) |
+| `SHOT` / `SHOT_DELAY_MS` | đặt đường dẫn PNG để chụp cửa sổ rồi thoát — dùng để kiểm chứng |
+| `MEASURE_SECONDS` | đặt số giây để đo CPU/RAM rồi in tổng kết và thoát |
 
 ### Hai điều bắt buộc khi chạy dưới Python
 

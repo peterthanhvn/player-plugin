@@ -7,12 +7,11 @@ có nạp được vào tiến trình dùng Qt của PySide6 6.7.3 không?
 Chỉ được nạp Qt DLL CỦA PySide6. Không bao giờ thêm C:/Qt vào PATH — hai bộ
 Qt6Core.dll trong một tiến trình sẽ crash dù cùng version.
 
-Usage:
-    python app/harness.py                      # mở cửa sổ
-    python app/harness.py --shot out.png       # chụp rồi thoát (dùng để kiểm chứng)
+Sửa danh sách URLS ngay bên dưới rồi chạy:
+
+    python app/harness.py
 """
 
-import argparse
 import ctypes
 import os
 import sys
@@ -22,6 +21,33 @@ from pathlib import Path
 from PySide6.QtCore import QtMsgType, QTimer, QUrl, qInstallMessageHandler
 from PySide6.QtQuickWidgets import QQuickWidget
 from PySide6.QtWidgets import QApplication, QMainWindow
+
+# ============================================================================
+# DANH SÁCH CAMERA — sửa ngay tại đây.
+#
+# Một URL  → hiển thị đơn (Harness.qml).
+# Nhiều URL → lưới tự co giãn ceil(sqrt(N)) (Grid.qml).
+# Có thể là file cục bộ hoặc rtsp://.
+# ============================================================================
+
+URLS = [
+    # "rtsp://admin:abcd1234@14.241.65.40:554/cam/realmonitor?channel=1&subtype=1",
+    # "rtsp://admin:abcd1234@14.241.65.91:554/cam/realmonitor?channel=1&subtype=1",
+    # "rtsp://192.168.1.28:8554/live/cam1",
+    # "rtsp://192.168.1.28:8554/live/cam2",
+    # r"C:\path\to\video.mp4",
+]
+
+# Trần nhịp render mỗi cell. Decode vẫn chạy đủ tốc độ nguồn; đây chỉ giới hạn
+# số lần upload lên GPU, nên hạ xuống giúp nhẹ máy khi mở nhiều camera.
+MAX_RENDER_FPS = 20
+
+# Đặt đường dẫn PNG để chụp cửa sổ rồi thoát; None = mở cửa sổ bình thường.
+SHOT = None
+SHOT_DELAY_MS = 1500
+
+# Đặt số giây để đo CPU/RAM rồi in tổng kết và thoát; None = không đo.
+MEASURE_SECONDS = None
 
 _MSG_PREFIX = {
     QtMsgType.QtDebugMsg:    "qt.debug",
@@ -117,18 +143,11 @@ def _start_measuring(app, seconds: int, stream_count: int) -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("urls", nargs="*", default=[],
-                        help="một hoặc nhiều file / rtsp url")
-    parser.add_argument("--shot", metavar="PNG",
-                        help="chụp cửa sổ ra file PNG rồi thoát")
-    parser.add_argument("--shot-delay", type=int, default=1500,
-                        help="đợi bao nhiêu ms trước khi chụp")
-    parser.add_argument("--measure", type=int, metavar="GIAY",
-                        help="lấy mẫu CPU/RAM trong N giây rồi in tổng kết và thoát")
-    parser.add_argument("--max-fps", type=int, default=20,
-                        help="trần nhịp render mỗi cell")
-    args = parser.parse_args()
+    urls = [u for u in URLS if u.strip()]
+    if not urls:
+        print("URLS đang rỗng — mở app/harness.py và thêm ít nhất một URL.",
+              file=sys.stderr)
+        return 2
 
     qInstallMessageHandler(_qt_message_handler)
     _preload_plugin()
@@ -142,7 +161,7 @@ def main() -> int:
     view = QQuickWidget()
     view.engine().addImportPath(str(QML_IMPORT_DIR))
     view.setResizeMode(QQuickWidget.ResizeMode.SizeRootObjectToView)
-    qml_file = QML_FILE.parent / ("Grid.qml" if len(args.urls) > 1 else "Harness.qml")
+    qml_file = QML_FILE.parent / ("Grid.qml" if len(urls) > 1 else "Harness.qml")
     view.setSource(QUrl.fromLocalFile(str(qml_file)))
 
     if view.status() == QQuickWidget.Status.Error:
@@ -151,30 +170,30 @@ def main() -> int:
         return 1
 
     root = view.rootObject()
-    if len(args.urls) > 1:
-        root.setProperty("maxRenderFps", args.max_fps)
-        root.setProperty("urls", args.urls)
-    elif args.urls:
-        root.setProperty("source", args.urls[0])
+    if len(urls) > 1:
+        root.setProperty("maxRenderFps", MAX_RENDER_FPS)
+        root.setProperty("urls", urls)
+    else:
+        root.setProperty("source", urls[0])
 
     win.setCentralWidget(view)
     win.show()
 
-    if args.shot:
+    if SHOT:
         # grabFramebuffer() trả về đúng những gì scene graph đã vẽ, nên ảnh này
         # là bằng chứng khách quan rằng plugin C++ render được — không phải
         # "trông có vẻ chạy".
         def shoot():
             img = view.grabFramebuffer()
-            ok = img.save(args.shot)
-            print(f"{'wrote' if ok else 'FAILED to write'} {args.shot} "
+            ok = img.save(SHOT)
+            print(f"{'wrote' if ok else 'FAILED to write'} {SHOT} "
                   f"({img.width()}x{img.height()})")
             app.exit(0 if ok else 1)
 
-        QTimer.singleShot(args.shot_delay, shoot)
+        QTimer.singleShot(SHOT_DELAY_MS, shoot)
 
-    if args.measure:
-        _start_measuring(app, args.measure, len(args.urls))
+    if MEASURE_SECONDS:
+        _start_measuring(app, MEASURE_SECONDS, len(urls))
 
     return app.exec()
 
