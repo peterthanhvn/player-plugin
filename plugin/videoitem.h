@@ -66,7 +66,7 @@ private:
   PlayerHandle m_handle;
   QString      m_url;
   FillMode     m_fillMode     = PreserveAspectFit;
-  int          m_maxRenderFps = 20;
+  int          m_maxRenderFps = 30;
 
   int    m_sourceWidth = 0, m_sourceHeight = 0;
   double m_fps = 0.0;
