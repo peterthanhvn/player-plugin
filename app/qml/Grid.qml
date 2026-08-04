@@ -1,50 +1,96 @@
 import QtQuick
-import Player 1.0
 
 /*
- * Lưới tối giản, chỉ để đo mật độ. Lưới đầy đủ có TreeView và kéo thả nằm ở
- * Plan 3.
+ * Lưới camera tự co giãn: cols = ceil(sqrt(N)).
+ *
+ * Mỗi cell tự tính x/y/width/height từ index của nó và có Behavior trên cả bốn,
+ * nên thêm hay bớt camera là mọi ô TRƯỢT về chỗ mới thay vì nhảy giật. Đây chính
+ * là thứ QML cho không mà QGridLayout không có.
  */
 Rectangle {
     id: root
     color: "#111"
 
-    property var urls: []
-    property int maxRenderFps: 20
+    property int  maxRenderFps: 20
+    property int  zoomedIndex: -1
+    property bool dragHighlight: false
 
-    readonly property int cols: Math.max(1, Math.ceil(Math.sqrt(urls.length)))
-    readonly property int rows: Math.max(1, Math.ceil(urls.length / cols))
+    readonly property int count: cameras.count
+    readonly property int cols: Math.max(1, Math.ceil(Math.sqrt(count)))
+    readonly property int rows: Math.max(1, Math.ceil(count / cols))
+    readonly property real cellW: width / cols
+    readonly property real cellH: height / rows
+
+    ListModel { id: cameras }
+
+    /* Nhận danh sách [{name, url}], nối vào cuối.
+     *
+     * Cho phép TRÙNG: cùng một camera thả nhiều lần thì mỗi ô là một Player
+     * riêng — hữu ích khi muốn vừa xem ô nhỏ vừa xem ô phóng to. */
+    function addCameras(list) {
+        for (var i = 0; i < list.length; ++i)
+            cameras.append({ name: list[i].name, url: list[i].url })
+    }
+
+    function removeCamera(index) {
+        if (index < 0 || index >= cameras.count)
+            return
+        if (root.zoomedIndex === index)
+            root.zoomedIndex = -1
+        else if (root.zoomedIndex > index)
+            root.zoomedIndex -= 1   // các ô sau dồn lên, chỉ số phóng to trôi theo
+        cameras.remove(index)
+    }
+
+    function clearAll() {
+        root.zoomedIndex = -1
+        cameras.clear()
+    }
+
+    Connections {
+        target: bridge
+        function onCamerasDropped(list) { root.addCameras(list) }
+        function onClearRequested()     { root.clearAll() }
+    }
+
+    Text {
+        anchors.centerIn: parent
+        visible: root.count === 0
+        color: "#666"
+        font.pixelSize: 15
+        text: "Kéo camera từ danh sách bên trái vào đây"
+    }
 
     Repeater {
-        model: root.urls
+        model: cameras
 
-        Rectangle {
-            color: "#000"
-            border { width: 1; color: "#333" }
+        CameraCell {
+            cameraName: model.name
+            url: model.url
+            zoomed: root.zoomedIndex === index
 
-            width:  root.width  / root.cols
-            height: root.height / root.rows
-            x: (index % root.cols) * width
-            y: Math.floor(index / root.cols) * height
+            // Ô đang phóng to chiếm toàn khung và nằm trên cùng.
+            z:      zoomed ? 1 : 0
+            x:      zoomed ? 0 : (index % root.cols) * root.cellW
+            y:      zoomed ? 0 : Math.floor(index / root.cols) * root.cellH
+            width:  zoomed ? root.width  : root.cellW
+            height: zoomed ? root.height : root.cellH
 
-            VideoItem {
-                id: video
-                anchors.fill: parent
-                anchors.margins: 1
-                url: modelData
-                maxRenderFps: root.maxRenderFps
-            }
+            Behavior on x      { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+            Behavior on y      { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+            Behavior on width  { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+            Behavior on height { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
 
-            Text {
-                anchors { left: parent.left; top: parent.top; margins: 4 }
-                color: "#bbb"
-                font.pixelSize: 11
-                text: "#" + (index + 1) + "  " +
-                      (video.state === VideoItem.Playing
-                           ? video.sourceWidth + "x" + video.sourceHeight
-                           : video.state === VideoItem.Error ? "NO SIGNAL"
-                           : video.state === VideoItem.Ended ? "ended" : "…")
-            }
+            onCloseRequested: root.removeCamera(index)
+            onZoomToggled: root.zoomedIndex = (root.zoomedIndex === index ? -1 : index)
         }
+    }
+
+    // Viền sáng khi đang kéo camera vào — Python bật/tắt qua dragHighlight.
+    Rectangle {
+        anchors.fill: parent
+        visible: root.dragHighlight
+        color: "transparent"
+        border { width: 3; color: "#4a9" }
     }
 }

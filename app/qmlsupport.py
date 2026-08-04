@@ -27,6 +27,18 @@ _MSG_PREFIX = {
 }
 
 
+def force_utf8_output() -> None:
+    """Ép stdout/stderr sang UTF-8.
+
+    Console Windows mặc định là cp1252; in một tên camera tiếng Việt ra đó sẽ ném
+    UnicodeEncodeError và làm sập app ở đúng chỗ đang cố báo lỗi cho người dùng.
+    errors="replace" để cùng lắm mất dấu chứ không bao giờ mất cả tiến trình.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+
+
 def install_message_handler() -> None:
     """In thông điệp của Qt ra stderr của Python.
 
@@ -79,6 +91,7 @@ def bootstrap() -> None:
     Thứ tự quan trọng: add_dll_directories phải chạy trước preload_plugin, vì đó
     là điều kiện để ctypes tìm được FFmpeg mà player.dll cần.
     """
+    force_utf8_output()
     install_message_handler()
     add_dll_directories()
     preload_plugin()

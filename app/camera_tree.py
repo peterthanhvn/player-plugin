@@ -1,0 +1,89 @@
+"""TreeView danh sách camera, kéo được sang lưới."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from PySide6.QtCore import QMimeData, Qt
+from PySide6.QtWidgets import QTreeWidget, QTreeWidgetItem
+
+CAMERA_MIME = "application/x-camera-list"
+
+_ROLE_CAMERA = Qt.ItemDataRole.UserRole
+
+
+def load_cameras(path: Path) -> list[dict]:
+    """Đọc cameras.json.
+
+    Trả danh sách rỗng nếu thiếu file hoặc sai định dạng — app vẫn mở được, chỉ
+    là cây trống. Sửa một file JSON dễ hơn nhiều so với đoán vì sao app crash
+    ngay lúc khởi động.
+    """
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        print(f"khong doc duoc {path}: {exc}")
+        return []
+
+    cams = []
+    for entry in data.get("cameras", []):
+        url = (entry.get("url") or "").strip()
+        if not url:
+            continue
+        cams.append({
+            "name": entry.get("name") or url,
+            "group": entry.get("group") or "Khác",
+            "url": url,
+        })
+    return cams
+
+
+class CameraTree(QTreeWidget):
+    """Cây camera gom theo nhóm, chọn được nhiều, kéo sang lưới được.
+
+    Mime mang JSON của cả danh sách đang chọn, nên một lần kéo thả được nhiều
+    camera cùng lúc.
+    """
+
+    def __init__(self, cameras: list[dict], parent=None):
+        super().__init__(parent)
+        self.setHeaderLabel("Camera")
+        self.setSelectionMode(QTreeWidget.SelectionMode.ExtendedSelection)
+        self.setDragEnabled(True)
+        self.setDragDropMode(QTreeWidget.DragDropMode.DragOnly)
+        self._populate(cameras)
+
+    def _populate(self, cameras: list[dict]) -> None:
+        groups: dict[str, QTreeWidgetItem] = {}
+        for cam in cameras:
+            parent = groups.get(cam["group"])
+            if parent is None:
+                parent = QTreeWidgetItem(self, [cam["group"]])
+                # Node nhóm không mang camera nào nên không cho kéo.
+                parent.setFlags(parent.flags() & ~Qt.ItemFlag.ItemIsDragEnabled)
+                groups[cam["group"]] = parent
+
+            item = QTreeWidgetItem(parent, [cam["name"]])
+            item.setData(0, _ROLE_CAMERA, cam)
+            item.setToolTip(0, cam["url"])
+        self.expandAll()
+
+    def selected_cameras(self) -> list[dict]:
+        """Chỉ lấy item lá; node nhóm không mang dữ liệu camera."""
+        out = []
+        for item in self.selectedItems():
+            cam = item.data(0, _ROLE_CAMERA)
+            if cam:
+                out.append(cam)
+        return out
+
+    def mimeData(self, items) -> QMimeData:
+        cams = [i.data(0, _ROLE_CAMERA) for i in items]
+        cams = [c for c in cams if c]
+
+        mime = QMimeData()
+        mime.setData(CAMERA_MIME, json.dumps(cams).encode("utf-8"))
+        # Kèm text để kéo ra ứng dụng khác (editor, trình duyệt) vẫn có nghĩa.
+        mime.setText("\n".join(c["url"] for c in cams))
+        return mime

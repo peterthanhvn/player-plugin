@@ -48,6 +48,17 @@ $env:PATH = "C:\ffmpeg\bin;$env:PATH"
 Ghi frame đầu tiên ra file PPM. Ảnh đúng màu và đúng tỉ lệ nghĩa là core chạy
 đúng — lỗi hiển thị sau đó nằm ở tầng shader, không phải ở core.
 
+## App demo
+
+```powershell
+python app/main.py
+```
+
+Sửa danh sách camera trong `app/cameras.json` (`name`, `group`, `url`). Kéo
+camera từ cây bên trái vào lưới bên phải — chọn nhiều rồi kéo một lần cũng được,
+hoặc double-click, hoặc nút "Thêm đã chọn". Click vào ô để phóng to, bấm ✕ để
+đóng. Lưới tự đổi số cột và các ô trượt về chỗ mới.
+
 ## Plugin QML và harness
 
 Cần thêm Qt 6.7.3 msvc2022_64 lúc cấu hình:

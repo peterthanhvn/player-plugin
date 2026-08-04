@@ -1,0 +1,86 @@
+import QtQuick
+import Player 1.0
+
+/*
+ * Một ô camera: video + overlay tên/trạng thái + nút đóng + click để phóng to.
+ *
+ * Cell KHÔNG tự biết vị trí của mình trong lưới — Grid.qml quyết định x/y/size.
+ * Nhờ vậy toàn bộ hiệu ứng trượt khi thêm/bớt camera nằm gọn ở một chỗ.
+ */
+Rectangle {
+    id: cell
+
+    property string cameraName: ""
+    property string url: ""
+    property bool   zoomed: false
+
+    signal closeRequested()
+    signal zoomToggled()
+
+    color: "#000"
+    border.width: 1
+    border.color: zoomed ? "#4a9" : "#333"
+
+    VideoItem {
+        id: video
+        anchors.fill: parent
+        anchors.margins: 1
+        url: cell.url
+    }
+
+    MouseArea {
+        anchors.fill: parent
+        onClicked: cell.zoomToggled()
+    }
+
+    // Nền mờ để chữ đọc được trên mọi nội dung video.
+    Rectangle {
+        anchors.fill: label
+        anchors.margins: -4
+        color: "#000"
+        opacity: 0.55
+        radius: 2
+    }
+
+    Text {
+        id: label
+        anchors { left: parent.left; top: parent.top; margins: 8 }
+        color: "#eee"
+        font.pixelSize: 11
+        text: {
+            switch (video.state) {
+            case VideoItem.Opening: return cell.cameraName + " — đang kết nối…"
+            case VideoItem.Playing: return cell.cameraName + "  " +
+                                           video.sourceWidth + "x" + video.sourceHeight
+            case VideoItem.Ended:   return cell.cameraName + " — hết luồng"
+            case VideoItem.Error:   return cell.cameraName + " — MẤT TÍN HIỆU"
+            default:                return cell.cameraName
+            }
+        }
+    }
+
+    /* Khai báo SAU MouseArea phóng to nên nằm trên nó: click vào nút đóng thì
+     * không kích hoạt phóng to. */
+    Rectangle {
+        anchors { right: parent.right; top: parent.top; margins: 4 }
+        width: 18
+        height: 18
+        radius: 2
+        color: closeArea.containsMouse ? "#c33" : "#000"
+        opacity: closeArea.containsMouse ? 0.9 : 0.5
+
+        Text {
+            anchors.centerIn: parent
+            text: "✕"
+            color: "#eee"
+            font.pixelSize: 11
+        }
+
+        MouseArea {
+            id: closeArea
+            anchors.fill: parent
+            hoverEnabled: true
+            onClicked: cell.closeRequested()
+        }
+    }
+}
