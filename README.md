@@ -9,12 +9,17 @@ Yêu cầu: MSVC 2022 x64, CMake ≥ 3.21, FFmpeg (shared, có file `.lib` của
 tại `C:/ffmpeg`.
 
 ```powershell
-.\build.ps1                        # Release
-.\build.ps1 -Clean -Config Debug
-.\build.ps1 -FfmpegRoot D:/ffmpeg
+.\build.ps1                 # core + plugin QML, Release
+.\build.ps1 -Clean -Test    # xoá build cũ, build xong chạy luôn ctest
+.\build.ps1 -NoPlugin       # chỉ core, không cần cài Qt
+.\build.ps1 -QtRoot D:\Qt\6.7.3\msvc2022_64 -FfmpegRoot D:\ffmpeg
 ```
 
-Kết quả: `build/Release/player.dll`.
+Script tự dò Qt trong `C:\Qt` và **dừng lại nếu Qt SDK lệch version với Qt của
+PySide6** — lệch thì plugin vẫn build được nhưng lúc chạy sẽ crash hoặc không nạp
+được, kèm thông báo không chỉ ra nguyên nhân.
+
+Kết quả: `build/Release/player.dll` và `build/qml/Player/` (module QML).
 
 Nếu PowerShell báo *"running scripts is disabled on this system"*, chạy một lần:
 
