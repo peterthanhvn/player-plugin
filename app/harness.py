@@ -12,15 +12,15 @@ Sửa danh sách URLS ngay bên dưới rồi chạy:
     python app/harness.py
 """
 
-import ctypes
-import os
 import sys
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QtMsgType, QTimer, QUrl, qInstallMessageHandler
+from PySide6.QtCore import QTimer, QUrl
 from PySide6.QtQuickWidgets import QQuickWidget
 from PySide6.QtWidgets import QApplication, QMainWindow
+
+from qmlsupport import QML_IMPORT_DIR, bootstrap
 
 # ============================================================================
 # DANH SÁCH CAMERA — sửa ngay tại đây.
@@ -31,11 +31,41 @@ from PySide6.QtWidgets import QApplication, QMainWindow
 # ============================================================================
 
 URLS = [
-    # "rtsp://admin:abcd1234@14.241.65.40:554/cam/realmonitor?channel=1&subtype=1",
-    # "rtsp://admin:abcd1234@14.241.65.91:554/cam/realmonitor?channel=1&subtype=1",
-    # "rtsp://192.168.1.28:8554/live/cam1",
-    # "rtsp://192.168.1.28:8554/live/cam2",
-    # r"C:\path\to\video.mp4",
+    # "rtsp://admin:abcd1234@14.241.65.91:554/cam/realmonitor?channel=1&subtype=0",
+    # "rtsp://admin:abcd1234@14.241.58.106:554/cam/realmonitor?channel=1&subtype=0&unicast=true&proto=Onvif",
+    # "rtsp://admin:abcd1234@14.241.65.47:554/cam/realmonitor?channel=1&subtype=0",
+    # "rtsp://admin:abcd1234@14.241.33.151:554/cam/realmonitor?channel=1&subtype=0&unicast=true&proto=Onvif",
+    # "rtsp://admin:abcd1234@14.241.65.179:554/cam/realmonitor?channel=1&subtype=0",
+    # "rtsp://admin:abcd1234@14.241.1.68:554/cam/realmonitor?channel=1&subtype=0&unicast=true&proto=Onvif", 
+    # "rtsp://admin:abcd1234@14.241.65.33:554/cam/realmonitor?channel=1&subtype=0", 
+    # "rtsp://admin:abcd1234@14.241.86.25:554/cam/realmonitor?channel=1&subtype=0&unicast=true&proto=Onvif", 
+    # "rtsp://admin:abcd1234@14.241.58.210:554/cam/realmonitor?channel=1&subtype=0&unicast=true&proto=Onvif", 
+    # "rtsp://admin:abcd1234@14.241.37.178:554/cam/realmonitor?channel=1&subtype=0&unicast=true&proto=Onvif", 
+    # "rtsp://admin:abcd1234@14.241.58.211:554/cam/realmonitor?channel=1&subtype=0&unicast=true&proto=Onvif", 
+    # "rtsp://admin:abcd1234@14.241.58.97:554/cam/realmonitor?channel=1&subtype=0&unicast=true&proto=Onvif", 
+    # "rtsp://admin:abcd1234@14.241.1.61:554/cam/realmonitor?channel=1&subtype=0", 
+    # "rtsp://admin:abcd1234@14.241.58.22:554/cam/realmonitor?channel=1&subtype=0", 
+    # "rtsp://admin:abcd1234@14.241.37.117:554/cam/realmonitor?channel=1&subtype=0&unicast=true&proto=Onvif", 
+    # "rtsp://admin:abcd1234@14.241.58.220:554/cam/realmonitor?channel=1&subtype=0&unicast=true&proto=Onvif", 
+    # "rtsp://admin:abcd1234@14.241.119.111:554/cam/realmonitor?channel=1&subtype=0", 
+    # "rtsp://admin:abcd1234@14.241.33.78:554/cam/realmonitor?channel=1&subtype=0&unicast=true&proto=Onvif", 
+    # "rtsp://admin:abcd1234@14.241.1.149:554/cam/realmonitor?channel=1&subtype=0&unicast=true&proto=Onvif", 
+    # # "rtsp://admin:abcd1234@14.182.216.130:554/cam/realmonitor?channel=4&subtype=0", 
+    # "rtsp://admin:abcd1234@14.241.65.40:554/cam/realmonitor?channel=1&subtype=0&unicast=true&proto=Onvif", 
+    # "rtsp://admin:abcd1234@14.241.1.40:554/cam/realmonitor?channel=1&subtype=0&unicast=true&proto=Onvif", 
+    # "rtsp://admin:abcd1234@14.241.33.203:554/cam/realmonitor?channel=1&subtype=0&unicast=true&proto=Onvif", 
+    # "rtsp://admin:abcd1234@14.241.65.165:554/cam/realmonitor?channel=1&subtype=0", 
+    # "rtsp://admin:abcd1234@14.241.33.130:554/cam/realmonitor?channel=1&subtype=0&unicast=true&proto=Onvif", 
+    # "rtsp://admin:abcd1234@14.241.80.110:554/cam/realmonitor?channel=2&subtype=0", 
+    # "rtsp://admin:abcd1234@14.241.33.152:554/cam/realmonitor?channel=1&subtype=0&unicast=true&proto=Onvif", 
+    # "rtsp://admin:abcd1234@14.241.1.118:554/cam/realmonitor?channel=1&subtype=0&unicast=true&proto=Onvif", 
+    # "rtsp://admin:abcd1234@14.241.1.116:554/cam/realmonitor?channel=1&subtype=0&unicast=true&proto=Onvif", 
+    # "rtsp://admin:abcd1234@14.241.65.147:554/cam/realmonitor?channel=1&subtype=0", 
+    "rtsp://192.168.1.212:18554/timecode_4k_120s",
+    "rtsp://192.168.1.212:18554/timecode_4k_120s",
+    "rtsp://192.168.1.212:18554/timecode_4k_120s",
+    "rtsp://192.168.1.212:18554/timecode_4k_120s",
+    "rtsp://192.168.1.212:18554/timecode_4k_120s",
 ]
 
 # Trần nhịp render mỗi cell. Decode vẫn chạy đủ tốc độ nguồn; đây chỉ giới hạn
@@ -49,59 +79,7 @@ SHOT_DELAY_MS = 1500
 # Đặt số giây để đo CPU/RAM rồi in tổng kết và thoát; None = không đo.
 MEASURE_SECONDS = None
 
-_MSG_PREFIX = {
-    QtMsgType.QtDebugMsg:    "qt.debug",
-    QtMsgType.QtInfoMsg:     "qt.info",
-    QtMsgType.QtWarningMsg:  "qt.warning",
-    QtMsgType.QtCriticalMsg: "qt.critical",
-    QtMsgType.QtFatalMsg:    "qt.fatal",
-}
-
-
-def _qt_message_handler(mode, ctx, message):
-    """In thông điệp của Qt ra stderr của Python.
-
-    Trên Windows, handler mặc định của Qt đẩy sang OutputDebugString khi không
-    nhận ra console — nên chạy từ terminal thì MỌI cảnh báo của Qt biến mất
-    không dấu vết. Riêng với scene graph, mất cảnh báo nghĩa là một shader hỏng
-    chỉ hiện ra dưới dạng khung hình trống, không manh mối.
-    """
-    print(f"[{_MSG_PREFIX.get(mode, 'qt')}] {message}", file=sys.stderr)
-
-ROOT = Path(__file__).resolve().parent.parent
-QML_IMPORT_DIR = ROOT / "build" / "qml"
 QML_FILE = Path(__file__).resolve().parent / "qml" / "Harness.qml"
-
-# player.dll và FFmpeg cần tìm được; Qt thì lấy từ PySide6 (đã nạp sẵn).
-_FFMPEG_BIN = Path(os.environ.get("FFMPEG_BIN", r"C:\ffmpeg\bin"))
-
-for _d in (ROOT / "build" / "Release", ROOT / "build" / "qml" / "Player", _FFMPEG_BIN):
-    if _d.is_dir():
-        os.add_dll_directory(str(_d))
-
-def _preload_plugin() -> None:
-    """Nạp sẵn plugin QML bằng ctypes trước khi QML engine chạm tới.
-
-    Cần thiết vì hai cơ chế đá nhau, và không thể sửa từ phía nào khác:
-
-    - Từ Python 3.8, trình thông dịch gọi SetDefaultDllDirectories, loại PATH
-      khỏi thứ tự tìm DLL của toàn tiến trình. Đặt PATH không còn tác dụng.
-    - Qt nạp plugin QML bằng LOAD_WITH_ALTERED_SEARCH_PATH, cơ chế lại không tra
-      danh sách thư mục mà os.add_dll_directory đăng ký.
-
-    Nghĩa là dưới Python, Qt không có cách nào thấy được phụ thuộc bắc cầu của
-    plugin, và chỉ báo "The specified module could not be found" mà không cho
-    biết thiếu gì. ctypes thì dùng LOAD_LIBRARY_SEARCH_DEFAULT_DIRS nên tôn
-    trọng os.add_dll_directory. Nạp trước bằng ctypes xong, Qt chỉ việc dùng lại
-    module đã có sẵn trong tiến trình — Windows phân giải theo tên.
-    """
-    dll = ROOT / "build" / "qml" / "Player" / "playerqml.dll"
-    if not dll.exists():
-        return
-    try:
-        ctypes.WinDLL(str(dll))
-    except OSError as exc:
-        print(f"preload {dll.name} failed: {exc}", file=sys.stderr)
 
 
 def _start_measuring(app, seconds: int, stream_count: int) -> None:
@@ -149,8 +127,7 @@ def main() -> int:
               file=sys.stderr)
         return 2
 
-    qInstallMessageHandler(_qt_message_handler)
-    _preload_plugin()
+    bootstrap()
 
     app = QApplication(sys.argv[:1])
 
