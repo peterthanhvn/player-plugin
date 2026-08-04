@@ -15,9 +15,18 @@ tại `C:/ffmpeg`.
 .\build.ps1 -QtRoot D:\Qt\6.7.3\msvc2022_64 -FfmpegRoot D:\ffmpeg
 ```
 
-Script tự dò Qt trong `C:\Qt` và **dừng lại nếu Qt SDK lệch version với Qt của
-PySide6** — lệch thì plugin vẫn build được nhưng lúc chạy sẽ crash hoặc không nạp
-được, kèm thông báo không chỉ ra nguyên nhân.
+Chạy từ Git Bash thì dùng `build.sh`, tham số tương đương:
+
+```bash
+./build.sh                  # core + plugin QML, Release
+./build.sh --clean --test
+./build.sh --no-plugin
+./build.sh --qt-root /d/Qt/6.7.3/msvc2022_64 --ffmpeg-root /d/ffmpeg
+```
+
+Cả hai script tự dò Qt trong `C:\Qt` và **dừng lại nếu Qt SDK lệch version với Qt
+của PySide6** — lệch thì plugin vẫn build được nhưng lúc chạy sẽ crash hoặc không
+nạp được, kèm thông báo không chỉ ra nguyên nhân.
 
 Kết quả: `build/Release/player.dll` và `build/qml/Player/` (module QML).
 
