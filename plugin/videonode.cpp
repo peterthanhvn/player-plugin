@@ -9,6 +9,15 @@ VideoNode::VideoNode(PlayerPixFmt fmt)
 }
 
 void VideoNode::setRect(const QRectF &bounds, const QSize &source, bool keepAspect) {
+  if (m_hasRect && bounds == m_lastBounds && source == m_lastSource &&
+      keepAspect == m_lastKeepAspect)
+    return;
+
+  m_lastBounds = bounds;
+  m_lastSource = source;
+  m_lastKeepAspect = keepAspect;
+  m_hasRect = true;
+
   QRectF target = bounds;
 
   if (keepAspect && !source.isEmpty() && !bounds.isEmpty()) {
@@ -30,7 +39,7 @@ void VideoNode::setRect(const QRectF &bounds, const QSize &source, bool keepAspe
   markDirty(QSGNode::DirtyGeometry);
 }
 
-void VideoNode::setFrame(const PlayerFrameInfo &info) {
-  m_material->setFrame(info);
+void VideoNode::setFrame(PlayerFrame *frame, const PlayerFrameInfo &info) {
+  m_material->setFrame(frame, info);
   markDirty(QSGNode::DirtyMaterial);
 }

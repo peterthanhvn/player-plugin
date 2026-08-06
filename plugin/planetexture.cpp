@@ -34,27 +34,18 @@ void PlaneTexture::setPlane(const uchar *data, int stride, const QSize &size,
     m_format  = format;
   }
 
-  const int bpp          = bytesPerPixel(m_format);
-  const int packedStride = m_size.width() * bpp;
+  const int packedStride = m_size.width() * bytesPerPixel(m_format);
 
   if (stride < packedStride)
     return; /* nguồn hỏng: một dòng không đủ dữ liệu */
 
-  m_staging.resize(size_t(packedStride) * m_size.height());
-
-  /* Gói chặt từng dòng, bỏ phần padding của linesize. QRhi có setDataStride,
-   * nhưng gói ở đây khiến staging buffer nhỏ hơn và độc lập với align của
-   * FFmpeg, đổi lại một memcpy mỗi dòng — rẻ hơn nhiều so với việc giữ tham
-   * chiếu vào AVFrame qua nhiều frame render. */
-  for (int y = 0; y < m_size.height(); ++y)
-    std::memcpy(m_staging.data() + size_t(y) * packedStride,
-                data + size_t(y) * stride, size_t(packedStride));
-
+  m_data   = data;
+  m_stride = stride;
   m_dirty = true;
 }
 
 void PlaneTexture::commitTextureOperations(QRhi *rhi, QRhiResourceUpdateBatch *batch) {
-  if (m_size.isEmpty() || m_staging.empty())
+  if (m_size.isEmpty() || !m_data || m_stride <= 0)
     return;
 
   if (!m_texture) {
@@ -70,9 +61,23 @@ void PlaneTexture::commitTextureOperations(QRhi *rhi, QRhiResourceUpdateBatch *b
   if (!m_dirty)
     return;
 
-  QRhiTextureSubresourceUploadDescription sub(m_staging.data(),
-                                              int(m_staging.size()));
-  sub.setDataStride(quint32(m_size.width() * bytesPerPixel(m_format)));
+  const int packedStride = m_size.width() * bytesPerPixel(m_format);
+  QRhiTextureSubresourceUploadDescription sub;
+
+  if (rhi->isFeatureSupported(QRhi::ImageDataStride)) {
+    sub = QRhiTextureSubresourceUploadDescription(
+        m_data, quint32(size_t(m_stride) * size_t(m_size.height())));
+    sub.setDataStride(quint32(m_stride));
+  } else {
+    m_staging.resize(size_t(packedStride) * size_t(m_size.height()));
+    for (int y = 0; y < m_size.height(); ++y)
+      std::memcpy(m_staging.data() + size_t(y) * size_t(packedStride),
+                  m_data + size_t(y) * size_t(m_stride), size_t(packedStride));
+    sub = QRhiTextureSubresourceUploadDescription(
+        m_staging.data(), quint32(m_staging.size()));
+    sub.setDataStride(quint32(packedStride));
+  }
+  sub.setSourceSize(m_size);
 
   QRhiTextureUploadDescription desc({0, 0, sub});
   batch->uploadTexture(m_texture, desc);

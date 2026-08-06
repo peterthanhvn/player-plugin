@@ -22,8 +22,8 @@ public:
   QSGMaterialShader *createShader(QSGRendererInterface::RenderMode) const override;
   int                compare(const QSGMaterial *other) const override;
 
-  /* Nạp dữ liệu frame mới. Gọi trên render thread. */
-  void setFrame(const PlayerFrameInfo &info);
+  /* Nhận ownership của reference frame mới. Gọi trên render thread. */
+  void setFrame(PlayerFrame *frame, const PlayerFrameInfo &info);
 
   PlayerPixFmt      format() const { return m_format; }
   PlaneTexture     *plane(int i) const { return m_planes[i]; }
@@ -34,4 +34,8 @@ private:
   PlayerPixFmt  m_format;
   PlaneTexture *m_planes[3] = {nullptr, nullptr, nullptr};
   QMatrix4x4    m_colorMatrix;
+  PlayerFrame  *m_pendingFrame = nullptr;
+  PlayerColorRange m_matrixRange = PLAYER_RANGE_LIMITED;
+  int           m_matrixHeight = 0;
+  bool          m_hasColorMatrix = false;
 };

@@ -119,6 +119,7 @@ YuvMaterial::YuvMaterial(PlayerPixFmt fmt) : m_format(fmt) {
 }
 
 YuvMaterial::~YuvMaterial() {
+  player_frame_release(m_pendingFrame);
   for (auto *p : m_planes)
     delete p;
 }
@@ -142,8 +143,17 @@ int YuvMaterial::compare(const QSGMaterial *other) const {
   return this < other ? -1 : 1;
 }
 
-void YuvMaterial::setFrame(const PlayerFrameInfo &info) {
-  m_colorMatrix = makeColorMatrix(info.range, info.height);
+void YuvMaterial::setFrame(PlayerFrame *frame, const PlayerFrameInfo &info) {
+  player_frame_release(m_pendingFrame);
+  m_pendingFrame = frame;
+
+  if (!m_hasColorMatrix || m_matrixRange != info.range ||
+      m_matrixHeight != info.height) {
+    m_colorMatrix = makeColorMatrix(info.range, info.height);
+    m_matrixRange = info.range;
+    m_matrixHeight = info.height;
+    m_hasColorMatrix = true;
+  }
 
   const QSize luma(info.width, info.height);
   const QSize chroma((info.width + 1) / 2, (info.height + 1) / 2);

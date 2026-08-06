@@ -1,6 +1,8 @@
 #include "frame_slot.h"
 #include "pix_fmt_map.h"
 
+#include <inttypes.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 

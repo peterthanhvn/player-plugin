@@ -32,7 +32,7 @@
 
 #define PACKET_QUEUE_MAX 64
 #define ERROR_BUF_SIZE   192
-#define OPEN_TIMEOUT_US  5000000 /* 5 s cho toàn bộ giai đoạn mở */
+#define OPEN_TIMEOUT_US  20000000 /* 5 s cho toàn bộ giai đoạn mở */
 
 /* ============================================================================
  * PLAYER STRUCT
@@ -229,8 +229,8 @@ static unsigned __stdcall read_thread_func(void *arg) {
       if (now - last_log >= 1000000) {
         int total_in, total_out;
         int count = pq_count(&p->pkt_queue, &total_in, &total_out);
-        printf("[player] queue: %d/%d packets  (in=%d out=%d per sec)\n", count,
-               PACKET_QUEUE_MAX, total_in - last_in, total_out - last_out);
+        // printf("[player] queue: %d/%d packets  (in=%d out=%d per sec)\n", count,
+        //        PACKET_QUEUE_MAX, total_in - last_in, total_out - last_out);
         last_in  = total_in;
         last_out = total_out;
         last_log = now;

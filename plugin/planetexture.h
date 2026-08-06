@@ -21,8 +21,8 @@ public:
   PlaneTexture();
   ~PlaneTexture() override;
 
-  /* Nhận dữ liệu plane cho frame kế tiếp. Chỉ sao chép vào staging buffer;
-   * texture được tạo và upload trong commitTextureOperations, nơi có QRhi thật.
+  /* Nhận con trỏ plane cho frame kế tiếp, chưa sao chép tại đây. YuvMaterial
+   * giữ PlayerFrame sống tới commitTextureOperations, nơi QRhi sao chép dữ liệu.
    *
    *
    * stride là linesize của AVFrame, gần như luôn LỚN HƠN width do align 32/64
@@ -46,6 +46,8 @@ private:
   QRhiTexture        *m_texture = nullptr;
   QSize               m_size;
   QRhiTexture::Format m_format = QRhiTexture::R8;
-  std::vector<uchar>  m_staging; /* đã gói chặt: stride == width * bpp */
+  const uchar        *m_data = nullptr; /* thuộc PlayerFrame do material giữ */
+  int                 m_stride = 0;
+  std::vector<uchar>  m_staging; /* fallback nếu backend không hỗ trợ stride */
   bool                m_dirty = false;
 };

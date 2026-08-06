@@ -127,13 +127,11 @@ QSGNode *VideoItem::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
   if (!node)
     node = new VideoNode(info.format);
 
-  node->setFrame(info);
+  node->setFrame(frame, info);
   node->setRect(boundingRect(), QSize(info.width, info.height),
                 m_fillMode == PreserveAspectFit);
 
   m_shownSeq.store(info.seq);
 
-  /* Thả ngay trong cùng lời gọi — không giữ AVFrame qua nhiều frame render. */
-  player_frame_release(frame);
   return node;
 }
