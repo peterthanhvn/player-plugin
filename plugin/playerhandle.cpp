@@ -56,7 +56,7 @@ void PlayerHandle::setState(PlayerState st, const QString &err) {
     return;
   m_state = st;
   m_error = err;
-  emit stateChanged();
+  emit stateChanged(st);
 }
 
 void PlayerHandle::setUrl(const QString &url) {

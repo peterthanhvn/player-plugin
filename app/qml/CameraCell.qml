@@ -26,6 +26,11 @@ Rectangle {
         anchors.fill: parent
         anchors.margins: 1
         url: cell.url
+
+        onStateChanged: function(newState) {
+            console.log("VideoItem stateChanged:", cell.cameraName,
+                        newState, errorString)
+        }
     }
 
     MouseArea {

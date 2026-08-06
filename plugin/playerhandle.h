@@ -40,7 +40,7 @@ public:
   void pollState();
 
 signals:
-  void stateChanged();
+  void stateChanged(PlayerState state);
 
 private:
   void publish(const std::shared_ptr<Player> &p);

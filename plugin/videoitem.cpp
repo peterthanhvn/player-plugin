@@ -6,8 +6,9 @@
 VideoItem::VideoItem(QQuickItem *parent) : QQuickItem(parent) {
   setFlag(ItemHasContents, true);
 
-  connect(&m_handle, &PlayerHandle::stateChanged, this, [this] {
-    emit stateChanged();
+  connect(&m_handle, &PlayerHandle::stateChanged, this,
+          [this](PlayerState) {
+    emit stateChanged(state());
     refreshSourceInfo();
   });
 

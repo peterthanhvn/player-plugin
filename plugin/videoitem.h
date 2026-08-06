@@ -13,7 +13,7 @@ class VideoItem : public QQuickItem {
 
   Q_PROPERTY(QString url READ url WRITE setUrl NOTIFY urlChanged)
   Q_PROPERTY(State state READ state NOTIFY stateChanged)
-  Q_PROPERTY(QString errorString READ errorString NOTIFY stateChanged)
+  Q_PROPERTY(QString errorString READ errorString)
   Q_PROPERTY(int sourceWidth READ sourceWidth NOTIFY frameGeometryChanged)
   Q_PROPERTY(int sourceHeight READ sourceHeight NOTIFY frameGeometryChanged)
   Q_PROPERTY(double fps READ fps NOTIFY frameGeometryChanged)
@@ -51,7 +51,7 @@ public:
 
 signals:
   void urlChanged();
-  void stateChanged();
+  void stateChanged(State state);
   void frameGeometryChanged();
   void fillModeChanged();
   void maxRenderFpsChanged();
