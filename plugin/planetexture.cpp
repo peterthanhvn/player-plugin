@@ -65,16 +65,25 @@ void PlaneTexture::commitTextureOperations(QRhi *rhi, QRhiResourceUpdateBatch *b
   QRhiTextureSubresourceUploadDescription sub;
 
   if (rhi->isFeatureSupported(QRhi::ImageDataStride)) {
-    sub = QRhiTextureSubresourceUploadDescription(
-        m_data, quint32(size_t(m_stride) * size_t(m_size.height())));
+    /* QByteArray raw view không sao chép pixel. QRhi giữ một QByteArray implicit-
+     * shared trong upload description; YuvMaterial giữ PlayerFrame nguồn sống
+     * qua render frame này, tới lần setFrame kế tiếp mới nhả. */
+    const qsizetype byteCount = qsizetype(m_stride) * qsizetype(m_size.height());
+    const QByteArray view = QByteArray::fromRawData(
+        reinterpret_cast<const char *>(m_data), byteCount);
+    sub = QRhiTextureSubresourceUploadDescription(view);
     sub.setDataStride(quint32(m_stride));
   } else {
     m_staging.resize(size_t(packedStride) * size_t(m_size.height()));
     for (int y = 0; y < m_size.height(); ++y)
       std::memcpy(m_staging.data() + size_t(y) * size_t(packedStride),
                   m_data + size_t(y) * size_t(m_stride), size_t(packedStride));
-    sub = QRhiTextureSubresourceUploadDescription(
-        m_staging.data(), quint32(m_staging.size()));
+    /* Staging là member và không đổi tới render frame kế tiếp; dùng raw view để
+     * fallback chỉ còn lượt copy đóng gói stride, không thêm lượt copy QRhi. */
+    const QByteArray view = QByteArray::fromRawData(
+        reinterpret_cast<const char *>(m_staging.data()),
+        qsizetype(m_staging.size()));
+    sub = QRhiTextureSubresourceUploadDescription(view);
     sub.setDataStride(quint32(packedStride));
   }
   sub.setSourceSize(m_size);

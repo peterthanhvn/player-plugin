@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QByteArray>
 #include <QSGTexture>
 #include <QSize>
 #include <rhi/qrhi.h>
