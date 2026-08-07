@@ -20,20 +20,14 @@
 #include <stdlib.h>
 #include <string.h>
 
-#ifndef COBJMACROS
-#define COBJMACROS
-#endif
-#include <d3d10_1.h>
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
-#include <libavutil/hwcontext.h>
-#include <libavutil/hwcontext_d3d11va.h>
 #include <libavutil/imgutils.h>
-#include <libavutil/pixdesc.h>
 #include <libavutil/time.h>
 #include <libswscale/swscale.h>
 
 #include "frame_slot.h"
+#include "hw_decoder.h"
 #include "packet_queue.h"
 #include "pix_fmt_map.h"
 #include "thread_compat.h"
@@ -53,15 +47,7 @@ struct Player {
   AVFormatContext *fmt_ctx;
   int              video_stream_idx;
   AVCodecContext  *codec_ctx;
-  AVBufferRef     *hw_device_ctx;
-  enum AVPixelFormat hw_pix_fmt;
-  AVFrame         *hw_transfer_frame;
-  int              hardware_decode_requested;
-  volatile int32_t active_decode_backend;
-  PlayerDecodeBackend configured_hw_backend;
-  int              hardware_format_rejected;
-  int              hardware_fallback_logged;
-  void            *external_d3d11_device;
+  HwDecoder       *hw_decoder;
   int              performance_log;
 
   /* Đường chuyển đổi cho các pixel format lạ → I420 */
@@ -89,159 +75,11 @@ struct Player {
    * cập phải nằm dưới error_mutex. Đây là lý do player_get_error chép ra buffer
    * của người gọi thay vì trả con trỏ vào đây. */
   char    error[ERROR_BUF_SIZE];
-  char    fallback_reason[ERROR_BUF_SIZE];
   mutex_t error_mutex;
 
   PacketQueue pkt_queue;
   FrameSlot   slot;
 };
-
-/* A single D3D11 device is shared by every Player. Creating one device per
- * camera exhausts driver resources quickly on large grids. The process-level
- * reference intentionally lives until DLL/process shutdown; each Player owns
- * an independent AVBufferRef cloned from it. */
-static SRWLOCK      g_hw_device_lock = SRWLOCK_INIT;
-static AVBufferRef *g_hw_device_ctx  = NULL;
-
-static int acquire_shared_hardware_device(AVBufferRef **out) {
-  int ret = 0;
-  *out = NULL;
-
-  AcquireSRWLockExclusive(&g_hw_device_lock);
-  if (!g_hw_device_ctx)
-    ret = av_hwdevice_ctx_create(&g_hw_device_ctx, AV_HWDEVICE_TYPE_D3D11VA,
-                                 NULL, NULL, 0);
-  if (ret >= 0) {
-    *out = av_buffer_ref(g_hw_device_ctx);
-    if (!*out)
-      ret = AVERROR(ENOMEM);
-  }
-  ReleaseSRWLockExclusive(&g_hw_device_lock);
-  return ret;
-}
-
-static int create_hardware_device_from_d3d11(void *native_device,
-                                             AVBufferRef **out) {
-  AVBufferRef *ref = av_hwdevice_ctx_alloc(AV_HWDEVICE_TYPE_D3D11VA);
-  if (!ref)
-    return AVERROR(ENOMEM);
-  AVHWDeviceContext *base = (AVHWDeviceContext *)ref->data;
-  AVD3D11VADeviceContext *d3d = (AVD3D11VADeviceContext *)base->hwctx;
-  d3d->device = (ID3D11Device *)native_device;
-  ID3D11Device_AddRef(d3d->device);
-  ID3D11Device_GetImmediateContext(d3d->device, &d3d->device_context);
-
-  ID3D10Multithread *multithread = NULL;
-  if (SUCCEEDED(ID3D11DeviceContext_QueryInterface(
-          d3d->device_context, &IID_ID3D10Multithread,
-          (void **)&multithread))) {
-    ID3D10Multithread_SetMultithreadProtected(multithread, TRUE);
-    ID3D10Multithread_Release(multithread);
-  }
-
-  const int ret = av_hwdevice_ctx_init(ref);
-  if (ret < 0) {
-    av_buffer_unref(&ref);
-    return ret;
-  }
-  *out = ref;
-  return 0;
-}
-
-static enum AVPixelFormat get_hardware_format(AVCodecContext *ctx,
-                                               const enum AVPixelFormat *formats) {
-  Player *p = (Player *)ctx->opaque;
-  for (const enum AVPixelFormat *fmt = formats; *fmt != AV_PIX_FMT_NONE; ++fmt) {
-    if (*fmt == p->hw_pix_fmt) {
-      atom_store32(&p->active_decode_backend, p->configured_hw_backend);
-      printf("[player] hardware decode active: %s\n",
-             player_decode_backend_name(p->configured_hw_backend));
-      return *fmt;
-    }
-  }
-
-  /* FFmpeg calls get_format again after a hardware setup failure. Returning
-   * NONE here makes every following packet fail with decode_slice_header/no
-   * frame. Select the first CPU format so the same decoder can continue. */
-  atom_store32(&p->active_decode_backend, PLAYER_DECODE_SOFTWARE);
-  p->hardware_format_rejected = 1;
-  MUTEX_LOCK(&p->error_mutex);
-  snprintf(p->fallback_reason, sizeof(p->fallback_reason),
-           "D3D11VA runtime format unavailable");
-  MUTEX_UNLOCK(&p->error_mutex);
-  for (const enum AVPixelFormat *fmt = formats; *fmt != AV_PIX_FMT_NONE; ++fmt) {
-    const AVPixFmtDescriptor *desc = av_pix_fmt_desc_get(*fmt);
-    if (desc && !(desc->flags & AV_PIX_FMT_FLAG_HWACCEL)) {
-      if (!p->hardware_fallback_logged) {
-        fprintf(stderr, "[player] D3D11VA runtime setup failed, using software decode\n");
-        p->hardware_fallback_logged = 1;
-      }
-      return *fmt;
-    }
-  }
-
-  fprintf(stderr, "[player] no usable hardware or software pixel format\n");
-  return AV_PIX_FMT_NONE;
-}
-
-static int configure_hardware_decoder(Player *p, AVCodecContext *ctx,
-                                      const AVCodec *codec,
-                                      PlayerDecodeBackend backend) {
-  const AVCodecHWConfig *config = NULL;
-  for (int i = 0; (config = avcodec_get_hw_config(codec, i)) != NULL; ++i) {
-    if ((config->methods & AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX) &&
-        config->device_type == AV_HWDEVICE_TYPE_D3D11VA) {
-      p->hw_pix_fmt = config->pix_fmt;
-      break;
-    }
-  }
-  if (!config)
-    return AVERROR(ENOSYS);
-
-  int ret = backend == PLAYER_DECODE_D3D11VA_QT
-                ? create_hardware_device_from_d3d11(p->external_d3d11_device,
-                                                    &p->hw_device_ctx)
-                : acquire_shared_hardware_device(&p->hw_device_ctx);
-  if (ret < 0)
-    return ret;
-
-  ctx->opaque        = p;
-  ctx->get_format    = get_hardware_format;
-  ctx->hw_device_ctx = av_buffer_ref(p->hw_device_ctx);
-  if (!ctx->hw_device_ctx)
-    return AVERROR(ENOMEM);
-  p->configured_hw_backend = backend;
-  p->hardware_format_rejected = 0;
-  return 0;
-}
-
-static void reset_hardware_decoder(Player *p) {
-  av_frame_free(&p->hw_transfer_frame);
-  av_buffer_unref(&p->hw_device_ctx);
-  p->hw_pix_fmt = AV_PIX_FMT_NONE;
-  atom_store32(&p->active_decode_backend, PLAYER_DECODE_SOFTWARE);
-  p->configured_hw_backend = PLAYER_DECODE_SOFTWARE;
-  p->hardware_format_rejected = 0;
-  p->hardware_fallback_logged = 0;
-}
-
-static void set_fallback_reason(Player *p, const char *reason) {
-  MUTEX_LOCK(&p->error_mutex);
-  snprintf(p->fallback_reason, sizeof(p->fallback_reason), "%s",
-           reason ? reason : "");
-  MUTEX_UNLOCK(&p->error_mutex);
-}
-
-static void set_hardware_failure(Player *p, PlayerDecodeBackend backend,
-                                 const char *stage, int averr) {
-  char errbuf[96];
-  char reason[ERROR_BUF_SIZE];
-  av_strerror(averr, errbuf, sizeof(errbuf));
-  snprintf(reason, sizeof(reason), "%s %s failed: %s",
-           player_decode_backend_name(backend), stage, errbuf);
-  set_fallback_reason(p, reason);
-  fprintf(stderr, "[player] %s; trying next decode backend\n", reason);
-}
 
 static void set_state(Player *p, PlayerState st) {
   atom_store32(&p->state, (int32_t)st);
@@ -452,31 +290,24 @@ static unsigned __stdcall decode_thread_func(void *arg) {
       ++perf_frames;
 
       AVFrame *decoded = frame;
-      if (player_get_decode_backend(p) != PLAYER_DECODE_SOFTWARE &&
-          frame->format == p->hw_pix_fmt) {
-        AVHWFramesContext *frames = (AVHWFramesContext *)frame->hw_frames_ctx->data;
-        if (player_get_decode_backend(p) == PLAYER_DECODE_D3D11VA_QT &&
-            frames->sw_format == AV_PIX_FMT_NV12) {
-          p->width = frame->width;
-          p->height = frame->height;
-          const PlayerColorRange range = frame->color_range == AVCOL_RANGE_JPEG
-                                             ? PLAYER_RANGE_FULL
-                                             : PLAYER_RANGE_LIMITED;
-          frame_slot_publish(&p->slot, frame, PLAYER_PIX_BGRA, range);
-          av_frame_unref(frame);
-          continue;
-        }
-
-        av_frame_unref(p->hw_transfer_frame);
-        ret = av_hwframe_transfer_data(p->hw_transfer_frame, frame, 0);
-        if (ret < 0) {
-          set_error(p, "hardware frame transfer failed", ret);
-          av_frame_unref(frame);
-          pq_abort(&p->pkt_queue);
-          break;
-        }
-        av_frame_copy_props(p->hw_transfer_frame, frame);
-        decoded = p->hw_transfer_frame;
+      int native_nv12 = 0;
+      ret = hw_decoder_resolve_frame(p->hw_decoder, frame, &decoded,
+                                     &native_nv12);
+      if (ret < 0) {
+        set_error(p, "hardware frame transfer failed", ret);
+        av_frame_unref(frame);
+        pq_abort(&p->pkt_queue);
+        break;
+      }
+      if (native_nv12) {
+        p->width = frame->width;
+        p->height = frame->height;
+        const PlayerColorRange range = frame->color_range == AVCOL_RANGE_JPEG
+                                           ? PLAYER_RANGE_FULL
+                                           : PLAYER_RANGE_LIMITED;
+        frame_slot_publish(&p->slot, frame, PLAYER_PIX_BGRA, range);
+        av_frame_unref(frame);
+        continue;
       }
 
       p->width  = decoded->width;
@@ -512,7 +343,7 @@ static unsigned __stdcall decode_thread_func(void *arg) {
               "source_fps=%.2f packet_rate=%.1fpps decode_fps=%.2f "
               "queue=%d/%d\n",
               (void *)p,
-              player_decode_backend_name(player_get_decode_backend(p)),
+              hw_decoder_backend_name(hw_decoder_backend(p->hw_decoder)),
               p->codec_ctx && p->codec_ctx->codec ? p->codec_ctx->codec->name : "?",
               p->width, p->height, p->fps, perf_packets / seconds,
               perf_frames / seconds, queue, PACKET_QUEUE_MAX);
@@ -537,22 +368,25 @@ PLAYER_API Player *player_create(void) {
   Player *p = calloc(1, sizeof(Player));
   if (!p)
     return NULL;
+  p->hw_decoder = hw_decoder_create();
+  if (!p->hw_decoder) {
+    free(p);
+    return NULL;
+  }
   frame_slot_init(&p->slot);
   MUTEX_INIT(&p->error_mutex);
-  p->hw_pix_fmt = AV_PIX_FMT_NONE;
-  atom_store32(&p->active_decode_backend, PLAYER_DECODE_SOFTWARE);
   set_state(p, PLAYER_STATE_IDLE);
   return p;
 }
 
 PLAYER_API void player_set_hardware_decode(Player *p, int enabled) {
   if (p && !p->running)
-    p->hardware_decode_requested = enabled != 0;
+    hw_decoder_set_enabled(p->hw_decoder, enabled);
 }
 
 PLAYER_API void player_set_d3d11_device(Player *p, void *device) {
   if (p && !p->running)
-    p->external_d3d11_device = device;
+    hw_decoder_set_d3d11_device(p->hw_decoder, device);
 }
 
 PLAYER_API void player_set_performance_log(Player *p, int enabled) {
@@ -565,33 +399,16 @@ PLAYER_API int player_is_hardware_decode_active(Player *p) {
 }
 
 PLAYER_API PlayerDecodeBackend player_get_decode_backend(Player *p) {
-  return p ? (PlayerDecodeBackend)atom_load32(&p->active_decode_backend)
-           : PLAYER_DECODE_SOFTWARE;
+  return p ? hw_decoder_backend(p->hw_decoder) : PLAYER_DECODE_SOFTWARE;
 }
 
 PLAYER_API const char *player_decode_backend_name(PlayerDecodeBackend backend) {
-  switch (backend) {
-  case PLAYER_DECODE_D3D11VA_QT: return "d3d11va-qt";
-  case PLAYER_DECODE_D3D11VA_SHARED: return "d3d11va-shared";
-  default: return "software";
-  }
+  return hw_decoder_backend_name(backend);
 }
 
 PLAYER_API size_t player_get_fallback_reason(Player *p, char *buf,
                                              size_t bufsize) {
-  if (!buf || bufsize == 0)
-    return 0;
-  buf[0] = '\0';
-  if (!p)
-    return 0;
-  MUTEX_LOCK(&p->error_mutex);
-  size_t len = strlen(p->fallback_reason);
-  if (len >= bufsize)
-    len = bufsize - 1;
-  memcpy(buf, p->fallback_reason, len);
-  MUTEX_UNLOCK(&p->error_mutex);
-  buf[len] = '\0';
-  return len;
+  return hw_decoder_fallback_reason(p ? p->hw_decoder : NULL, buf, bufsize);
 }
 
 PLAYER_API void player_destroy(Player *p) {
@@ -599,6 +416,7 @@ PLAYER_API void player_destroy(Player *p) {
     return;
   player_close(p);
   frame_slot_destroy(&p->slot);
+  hw_decoder_destroy(p->hw_decoder);
   MUTEX_DESTROY(&p->error_mutex);
   free(p);
 }
@@ -620,8 +438,6 @@ PLAYER_API int player_open(Player *p, const char *url, const char *id, int index
     player_close(p);
 
   clear_error(p);
-  set_fallback_reason(p, "");
-  atom_store32(&p->active_decode_backend, PLAYER_DECODE_SOFTWARE);
   set_state(p, PLAYER_STATE_OPENING);
   printf("[player] opening: %s\n", url);
 
@@ -696,76 +512,7 @@ PLAYER_API int player_open(Player *p, const char *url, const char *id, int index
   }
 
   AVCodecContext *codec_ctx = NULL;
-  int decoder_opened = 0;
-
-  if (p->hardware_decode_requested) {
-    PlayerDecodeBackend candidates[2];
-    int candidate_count = 0;
-    if (p->external_d3d11_device)
-      candidates[candidate_count++] = PLAYER_DECODE_D3D11VA_QT;
-    candidates[candidate_count++] = PLAYER_DECODE_D3D11VA_SHARED;
-
-    for (int i = 0; i < candidate_count && !decoder_opened; ++i) {
-      const PlayerDecodeBackend backend = candidates[i];
-      codec_ctx = avcodec_alloc_context3(codec);
-      if (!codec_ctx) {
-        ret = AVERROR(ENOMEM);
-        break;
-      }
-      avcodec_parameters_to_context(codec_ctx, codecpar);
-      codec_ctx->thread_count = 2;
-
-      ret = configure_hardware_decoder(p, codec_ctx, codec, backend);
-      if (ret < 0) {
-        set_hardware_failure(p, backend, "setup", ret);
-        avcodec_free_context(&codec_ctx);
-        reset_hardware_decoder(p);
-        continue;
-      }
-
-      ret = avcodec_open2(codec_ctx, codec, NULL);
-      if (ret < 0) {
-        set_hardware_failure(p, backend, "open", ret);
-        avcodec_free_context(&codec_ctx);
-        reset_hardware_decoder(p);
-        continue;
-      }
-
-      if (p->hardware_format_rejected) {
-        ret = AVERROR(ENOSYS);
-        set_hardware_failure(p, backend, "runtime format", ret);
-        avcodec_free_context(&codec_ctx);
-        reset_hardware_decoder(p);
-        continue;
-      }
-
-      p->hw_transfer_frame = av_frame_alloc();
-      if (!p->hw_transfer_frame) {
-        ret = AVERROR(ENOMEM);
-        set_hardware_failure(p, backend, "transfer frame allocation", ret);
-        avcodec_free_context(&codec_ctx);
-        reset_hardware_decoder(p);
-        continue;
-      }
-      atom_store32(&p->active_decode_backend, backend);
-      decoder_opened = 1;
-    }
-  }
-
-  if (!decoder_opened) {
-    codec_ctx = avcodec_alloc_context3(codec);
-    if (codec_ctx) {
-      avcodec_parameters_to_context(codec_ctx, codecpar);
-      codec_ctx->thread_count = 2;
-      ret = avcodec_open2(codec_ctx, codec, NULL);
-      decoder_opened = ret >= 0;
-      atom_store32(&p->active_decode_backend, PLAYER_DECODE_SOFTWARE);
-      if (p->hardware_decode_requested && decoder_opened)
-        fprintf(stderr, "[player] hardware backends unavailable; using software decode\n");
-    } else {
-      ret = AVERROR(ENOMEM);
-    }
-  }
+  ret = hw_decoder_open(p->hw_decoder, codec, codecpar, 2, &codec_ctx);
   if (ret < 0) {
     set_error(p, "avcodec_open2 failed", ret);
     avcodec_free_context(&codec_ctx);
@@ -806,7 +553,7 @@ PLAYER_API int player_open(Player *p, const char *url, const char *id, int index
     p->running = 0;
     pq_destroy(&p->pkt_queue);
     avcodec_free_context(&p->codec_ctx);
-    reset_hardware_decoder(p);
+    hw_decoder_close(p->hw_decoder);
     avformat_close_input(&p->fmt_ctx);
     return -1;
   }
@@ -820,7 +567,7 @@ PLAYER_API int player_open(Player *p, const char *url, const char *id, int index
     p->read_tid = NULL;
     pq_destroy(&p->pkt_queue);
     avcodec_free_context(&p->codec_ctx);
-    reset_hardware_decoder(p);
+    hw_decoder_close(p->hw_decoder);
     avformat_close_input(&p->fmt_ctx);
     /* Đặt sau cùng: read thread vừa join có thể đã ghi một lỗi khác vào đây. */
     set_error_str(p, "decode thread_create failed");
@@ -858,7 +605,7 @@ PLAYER_API void player_close(Player *p) {
     p->sws_ctx = NULL;
   }
   av_frame_free(&p->conv_frame);
-  reset_hardware_decoder(p);
+  hw_decoder_close(p->hw_decoder);
   if (p->codec_ctx)
     avcodec_free_context(&p->codec_ctx);
   if (p->fmt_ctx)

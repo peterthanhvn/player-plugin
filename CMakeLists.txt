@@ -48,6 +48,7 @@ target_link_libraries(ffmpeg INTERFACE
 
 add_library(player SHARED
     core/player.c
+    core/hw_decoder.c
     core/packet_queue.c
     core/pix_fmt_map.c
     core/frame_slot.c
@@ -78,6 +79,8 @@ add_core_test(test_thread_compat)
 add_core_test(test_packet_queue core/packet_queue.c)
 add_core_test(test_pix_fmt_map core/pix_fmt_map.c)
 add_core_test(test_frame_slot core/frame_slot.c core/pix_fmt_map.c)
+add_core_test(test_hw_decoder core/hw_decoder.c)
+target_link_libraries(test_hw_decoder PRIVATE dxguid)
 
 # ============================================================================
 # tools
