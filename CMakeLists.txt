@@ -54,7 +54,7 @@ add_library(player SHARED
 )
 target_compile_definitions(player PRIVATE PLAYER_EXPORTS)
 target_include_directories(player PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/core)
-target_link_libraries(player PRIVATE ffmpeg ws2_32)
+target_link_libraries(player PRIVATE ffmpeg ws2_32 dxguid)
 
 # ============================================================================
 # tests — biên dịch thẳng file nguồn (pq_*/frame_slot_* không được export)

@@ -39,6 +39,7 @@ int pix_fmt_plane_count(PlayerPixFmt fmt) {
   switch (fmt) {
   case PLAYER_PIX_I420: return 3;
   case PLAYER_PIX_NV12: return 2;
+  case PLAYER_PIX_BGRA: return 0;
   }
   return 0;
 }

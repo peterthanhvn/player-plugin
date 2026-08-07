@@ -12,6 +12,8 @@ class VideoItem : public QQuickItem {
   QML_ELEMENT
 
   Q_PROPERTY(QString url READ url WRITE setUrl NOTIFY urlChanged)
+  Q_PROPERTY(bool hardwareDecode READ hardwareDecode WRITE setHardwareDecode NOTIFY hardwareDecodeChanged)
+  Q_PROPERTY(bool performanceLog READ performanceLog WRITE setPerformanceLog NOTIFY performanceLogChanged)
   Q_PROPERTY(State state READ state NOTIFY stateChanged)
   Q_PROPERTY(QString errorString READ errorString)
   Q_PROPERTY(int sourceWidth READ sourceWidth NOTIFY frameGeometryChanged)
@@ -32,6 +34,10 @@ public:
 
   QString url() const { return m_url; }
   void    setUrl(const QString &url);
+  bool    hardwareDecode() const { return m_hardwareDecode; }
+  void    setHardwareDecode(bool enabled);
+  bool    performanceLog() const { return m_performanceLog; }
+  void    setPerformanceLog(bool enabled);
 
   State   state() const;
   QString errorString() const { return m_handle.errorString(); }
@@ -51,6 +57,8 @@ public:
 
 signals:
   void urlChanged();
+  void hardwareDecodeChanged();
+  void performanceLogChanged();
   void stateChanged(State state);
   void frameGeometryChanged();
   void fillModeChanged();
@@ -65,6 +73,8 @@ private:
 
   PlayerHandle m_handle;
   QString      m_url;
+  bool         m_hardwareDecode = false;
+  bool         m_performanceLog = false;
   FillMode     m_fillMode     = PreserveAspectFit;
   int          m_maxRenderFps = 30;
 
@@ -73,4 +83,6 @@ private:
 
   /* Render thread ghi, GUI thread đọc → phải nguyên tử. */
   std::atomic<quint64> m_shownSeq{0};
+  std::atomic<void *>  m_d3d11Device{nullptr};
+  std::atomic<bool>    m_deviceProbeStarted{false};
 };

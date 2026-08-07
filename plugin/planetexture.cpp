@@ -1,6 +1,29 @@
 #include "planetexture.h"
 
 #include <cstring>
+#include <d3d11.h>
+
+struct PlaneTexture::NativeVideo {
+  ID3D11Texture2D *input = nullptr;
+  unsigned int slice = 0;
+  ID3D11Device *device = nullptr;
+  ID3D11VideoDevice *videoDevice = nullptr;
+  ID3D11VideoContext *videoContext = nullptr;
+  ID3D11VideoProcessorEnumerator *enumerator = nullptr;
+  ID3D11VideoProcessor *processor = nullptr;
+  ID3D11Texture2D *output = nullptr;
+  ID3D11VideoProcessorOutputView *outputView = nullptr;
+
+  ~NativeVideo() {
+    if (outputView) outputView->Release();
+    if (output) output->Release();
+    if (processor) processor->Release();
+    if (enumerator) enumerator->Release();
+    if (videoContext) videoContext->Release();
+    if (videoDevice) videoDevice->Release();
+    if (device) device->Release();
+  }
+};
 
 PlaneTexture::PlaneTexture() {
   /* Linear để chroma nửa cỡ được nội suy mượt khi phóng to. */
@@ -12,6 +35,7 @@ PlaneTexture::PlaneTexture() {
 
 PlaneTexture::~PlaneTexture() {
   delete m_texture;
+  delete m_native;
 }
 
 qint64 PlaneTexture::comparisonKey() const {
@@ -23,6 +47,12 @@ void PlaneTexture::setPlane(const uchar *data, int stride, const QSize &size,
                             QRhiTexture::Format format) {
   if (!data || size.isEmpty() || stride <= 0)
     return;
+  if (m_native) {
+    delete m_native;
+    m_native = nullptr;
+    delete m_texture;
+    m_texture = nullptr;
+  }
 
   if (size != m_size || format != m_format) {
     /* Kích thước hoặc định dạng đổi → texture cũ vô dụng. Xoá con trỏ để
@@ -44,7 +74,115 @@ void PlaneTexture::setPlane(const uchar *data, int stride, const QSize &size,
   m_dirty = true;
 }
 
+void PlaneTexture::setNativeNv12(void *texture, unsigned int slice,
+                                 const QSize &size) {
+  if (!texture || size.isEmpty())
+    return;
+  if (m_native && m_size != size) {
+    delete m_native;
+    m_native = nullptr;
+    delete m_texture;
+    m_texture = nullptr;
+  }
+  if (!m_native)
+    m_native = new NativeVideo();
+  m_native->input = static_cast<ID3D11Texture2D *>(texture);
+  m_native->slice = slice;
+  if (m_size != size || m_format != QRhiTexture::BGRA8) {
+    delete m_texture;
+    m_texture = nullptr;
+    m_size = size;
+    m_format = QRhiTexture::BGRA8;
+  }
+  m_data = nullptr;
+  m_stride = 0;
+  m_dirty = true;
+}
+
 void PlaneTexture::commitTextureOperations(QRhi *rhi, QRhiResourceUpdateBatch *batch) {
+  if (m_native && m_native->input) {
+    if (!m_native->output) {
+      m_native->input->GetDevice(&m_native->device);
+      if (FAILED(m_native->device->QueryInterface(IID_PPV_ARGS(&m_native->videoDevice))))
+        return;
+      ID3D11DeviceContext *context = nullptr;
+      m_native->device->GetImmediateContext(&context);
+      if (FAILED(context->QueryInterface(IID_PPV_ARGS(&m_native->videoContext)))) {
+        context->Release();
+        return;
+      }
+      context->Release();
+
+      D3D11_VIDEO_PROCESSOR_CONTENT_DESC content = {};
+      content.InputFrameFormat = D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE;
+      content.InputFrameRate.Numerator = 30;
+      content.InputFrameRate.Denominator = 1;
+      content.InputWidth = UINT(m_size.width());
+      content.InputHeight = UINT(m_size.height());
+      content.OutputFrameRate = content.InputFrameRate;
+      content.OutputWidth = content.InputWidth;
+      content.OutputHeight = content.InputHeight;
+      content.Usage = D3D11_VIDEO_USAGE_PLAYBACK_NORMAL;
+      if (FAILED(m_native->videoDevice->CreateVideoProcessorEnumerator(
+              &content, &m_native->enumerator)) ||
+          FAILED(m_native->videoDevice->CreateVideoProcessor(
+              m_native->enumerator, 0, &m_native->processor)))
+        return;
+
+      D3D11_TEXTURE2D_DESC outputDesc = {};
+      outputDesc.Width = UINT(m_size.width());
+      outputDesc.Height = UINT(m_size.height());
+      outputDesc.MipLevels = 1;
+      outputDesc.ArraySize = 1;
+      outputDesc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+      outputDesc.SampleDesc.Count = 1;
+      outputDesc.Usage = D3D11_USAGE_DEFAULT;
+      outputDesc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+      if (FAILED(m_native->device->CreateTexture2D(
+              &outputDesc, nullptr, &m_native->output)))
+        return;
+
+      D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC viewDesc = {};
+      viewDesc.ViewDimension = D3D11_VPOV_DIMENSION_TEXTURE2D;
+      if (FAILED(m_native->videoDevice->CreateVideoProcessorOutputView(
+              m_native->output, m_native->enumerator, &viewDesc,
+              &m_native->outputView)))
+        return;
+
+      m_texture = rhi->newTexture(QRhiTexture::BGRA8, m_size);
+      if (!m_texture->createFrom(
+              {quint64(reinterpret_cast<quintptr>(m_native->output)), 0})) {
+        delete m_texture;
+        m_texture = nullptr;
+        return;
+      }
+    }
+
+    D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC inputDesc = {};
+    inputDesc.ViewDimension = D3D11_VPIV_DIMENSION_TEXTURE2D;
+    inputDesc.Texture2D.ArraySlice = m_native->slice;
+    ID3D11VideoProcessorInputView *inputView = nullptr;
+    if (FAILED(m_native->videoDevice->CreateVideoProcessorInputView(
+            m_native->input, m_native->enumerator, &inputDesc, &inputView)))
+      return;
+
+    const RECT rect = {0, 0, m_size.width(), m_size.height()};
+    m_native->videoContext->VideoProcessorSetOutputTargetRect(
+        m_native->processor, TRUE, &rect);
+    m_native->videoContext->VideoProcessorSetStreamSourceRect(
+        m_native->processor, 0, TRUE, &rect);
+    m_native->videoContext->VideoProcessorSetStreamDestRect(
+        m_native->processor, 0, TRUE, &rect);
+    D3D11_VIDEO_PROCESSOR_STREAM stream = {};
+    stream.Enable = TRUE;
+    stream.pInputSurface = inputView;
+    m_native->videoContext->VideoProcessorBlt(
+        m_native->processor, m_native->outputView, 0, 1, &stream);
+    inputView->Release();
+    m_dirty = false;
+    return;
+  }
+
   if (m_size.isEmpty() || !m_data || m_stride <= 0)
     return;
 

@@ -29,7 +29,12 @@ Rectangle {
      * riêng — hữu ích khi muốn vừa xem ô nhỏ vừa xem ô phóng to. */
     function addCameras(list) {
         for (var i = 0; i < list.length; ++i)
-            cameras.append({ name: list[i].name, url: list[i].url })
+            cameras.append({
+                name: list[i].name,
+                url: list[i].url,
+                hardwareDecode: list[i].hardwareDecode === true,
+                performanceLog: list[i].performanceLog === true
+            })
     }
 
     function removeCamera(index) {
@@ -66,6 +71,8 @@ Rectangle {
 
         CameraCell {
             cameraName: model.name
+            hardwareDecode: model.hardwareDecode
+            performanceLog: model.performanceLog
             url: model.url
             zoomed: root.zoomedIndex === index
 

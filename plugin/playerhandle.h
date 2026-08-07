@@ -28,6 +28,9 @@ public:
 
   /* Mở url mới (rỗng = đóng). Trả về ngay; kết quả báo qua stateChanged. */
   void setUrl(const QString &url);
+  void setHardwareDecode(bool enabled) { m_hardwareDecode = enabled; }
+  void setD3D11Device(void *device) { m_d3d11Device = device; }
+  void setPerformanceLog(bool enabled) { m_performanceLog = enabled; }
 
   /* Lấy con trỏ dùng được trên render thread. Có thể là nullptr. */
   std::shared_ptr<Player> player() const;
@@ -52,4 +55,7 @@ private:
   quint64     m_generation = 0; /* bỏ qua kết quả của lần mở đã cũ */
   PlayerState m_state      = PLAYER_STATE_IDLE;
   QString     m_error;
+  bool        m_hardwareDecode = false;
+  void       *m_d3d11Device = nullptr;
+  bool        m_performanceLog = false;
 };

@@ -27,7 +27,10 @@ public:
 
   PlayerPixFmt      format() const { return m_format; }
   PlaneTexture     *plane(int i) const { return m_planes[i]; }
-  int               planeCount() const { return m_format == PLAYER_PIX_NV12 ? 2 : 3; }
+  int               planeCount() const {
+    return m_format == PLAYER_PIX_BGRA ? 1 :
+           (m_format == PLAYER_PIX_NV12 ? 2 : 3);
+  }
   const QMatrix4x4 &colorMatrix() const { return m_colorMatrix; }
 
 private:

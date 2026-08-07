@@ -3,6 +3,12 @@
 #include "renderclock.h"
 #include "videonode.h"
 
+#include <QMetaObject>
+#include <QPointer>
+#include <QQuickWindow>
+#include <QSGRendererInterface>
+
+
 VideoItem::VideoItem(QQuickItem *parent) : QQuickItem(parent) {
   setFlag(ItemHasContents, true);
 
@@ -53,9 +59,36 @@ void VideoItem::setUrl(const QString &url) {
     return;
   m_url = url;
   m_shownSeq.store(0);
-  m_handle.setUrl(url);
+  if (!m_hardwareDecode || m_deviceProbeStarted.load())
+    m_handle.setUrl(url);
   emit urlChanged();
   update();
+}
+
+void VideoItem::setHardwareDecode(bool enabled) {
+  if (m_hardwareDecode == enabled)
+    return;
+  m_hardwareDecode = enabled;
+  m_handle.setHardwareDecode(enabled);
+  emit hardwareDecodeChanged();
+
+  /* Changing pipeline requires reopening the decoder; opening stays off-GUI. */
+  if (!m_url.isEmpty()) {
+    m_shownSeq.store(0);
+    if (!enabled || m_deviceProbeStarted.load())
+      m_handle.setUrl(m_url);
+    else
+      m_handle.setUrl(QString());
+    update();
+  }
+}
+
+void VideoItem::setPerformanceLog(bool enabled) {
+  if (m_performanceLog == enabled)
+    return;
+  m_performanceLog = enabled;
+  m_handle.setPerformanceLog(enabled);
+  emit performanceLogChanged();
 }
 
 void VideoItem::setFillMode(FillMode m) {
@@ -104,6 +137,24 @@ void VideoItem::geometryChange(const QRectF &newGeom, const QRectF &oldGeom) {
 }
 
 QSGNode *VideoItem::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
+  if (m_hardwareDecode && !m_deviceProbeStarted.exchange(true)) {
+    void *device = nullptr;
+    if (window()) {
+      QSGRendererInterface *ri = window()->rendererInterface();
+      if (ri && ri->graphicsApi() == QSGRendererInterface::Direct3D11)
+        device = ri->getResource(window(), QSGRendererInterface::DeviceResource);
+    }
+    m_d3d11Device.store(device);
+    QPointer<VideoItem> self(this);
+    QMetaObject::invokeMethod(this, [self, device] {
+      if (!self)
+        return;
+      self->m_handle.setD3D11Device(device);
+      if (!self->m_url.isEmpty())
+        self->m_handle.setUrl(self->m_url);
+    }, Qt::QueuedConnection);
+  }
+
   auto p = m_handle.player();
   if (!p) {
     delete old;

@@ -36,6 +36,7 @@ qt_add_shaders(playerqml "playerqml_shaders"
         shaders/yuv.vert
         shaders/yuv_i420.frag
         shaders/yuv_nv12.frag
+        shaders/bgra.frag
 )
 
 # `player` được link để yuvmaterial.h include được player.h (PlayerPixFmt,

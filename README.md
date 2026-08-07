@@ -119,6 +119,38 @@ Khi gặp lỗi nạp plugin, dùng `ctypes.WinDLL(<đường dẫn>)` để l�
 thật: **126 là thiếu file, 127 là thiếu symbol** — hai nguyên nhân hoàn toàn khác
 nhau mà Qt gộp chung thành một câu.
 
+## Hardware decode
+
+Software decode is the default. Enable D3D11VA for all cameras in
+`app/cameras.json`:
+
+```json
+{
+  "hardwareDecode": true,
+  "cameras": []
+}
+```
+
+A camera can override the global setting:
+
+```json
+{
+  "name": "Camera H265",
+  "group": "Camera",
+  "url": "rtsp://...",
+  "hardwareDecode": true
+}
+```
+
+Missing `hardwareDecode`, or `false`, selects software decode. If the codec or
+GPU does not support D3D11VA, the player falls back to software. Runtime logs:
+
+- `decode=d3d11va-requested` followed by `hardware decode active: d3d11va` means
+  hardware decode is active.
+- `D3D11VA runtime setup failed, using software decode` means runtime fallback
+  succeeded.
+- `decode=software` means software was selected from the start.
+
 ## Getting started
 
 To make it easy for you to get started with GitLab, here's a list of recommended next steps.

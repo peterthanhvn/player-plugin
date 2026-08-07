@@ -1,8 +1,18 @@
 {
+  "hardwareDecode": false,
+  "performanceLog": false,
   "cameras": [
-    { "name": "test_4k30_h265main_16mbps_2min",  "group": "Tầng 1", "url": "rtsp://192.168.1.212:18554/test_4k30_h265main_16mbps_2min" },
+    { "name": "test_4k60_h265main_16mbps_2min",  "group": "Tầng 1", "url": "rtsp://192.168.1.212:18554/test_4k60_h265main_16mbps_2min" },
     { "name": "test_4k30_h265main_16mbps_2min",        "group": "Tầng 1", "url": "rtsp://192.168.1.212:18554/test_4k30_h265main_16mbps_2min" },
     { "name": "test_4k30_h264high_16mbps_2min",        "group": "Tầng 1", "url": "rtsp://192.168.1.212:18554/test_4k30_h264high_16mbps_2min" },
+    { "name": "test_4k30_h264high_16mbps_2min",        "group": "Tầng 1", "url": "rtsp://192.168.1.212:18554/test_4k30_h264high_16mbps_2min" },
+    { "name": "test_4k30_h264high_16mbps_2min",        "group": "Tầng 1", "url": "rtsp://192.168.1.212:18554/test_4k30_h264high_16mbps_2min" },
+    { "name": "test_4k30_h264high_16mbps_2min",        "group": "Tầng 1", "url": "rtsp://192.168.1.212:18554/test_4k30_h264high_16mbps_2min" },
+    { "name": "test_4k30_h264high_16mbps_2min",        "group": "Tầng 1", "url": "rtsp://192.168.1.212:18554/test_4k30_h264high_16mbps_2min" },
+    { "name": "test_4k30_h264high_16mbps_2min",        "group": "Tầng 1", "url": "rtsp://192.168.1.212:18554/test_4k30_h264high_16mbps_2min" },
+    { "name": "test_4k30_h264high_16mbps_2min",        "group": "Tầng 1", "url": "rtsp://192.168.1.212:18554/test_4k30_h264high_16mbps_2min" },
+    { "name": "test_4k30_h264high_16mbps_2min",        "group": "Tầng 1", "url": "rtsp://192.168.1.212:18554/test_4k30_h264high_16mbps_2min" },
+
     { "name": "Hành lang",   "group": "Tầng 2", "url": "rtsp://192.168.1.212:18554/timecode_4k_120s" },
     { "name": "Kho",         "group": "Tầng 2", "url": "rtsp://192.168.1.212:18554/timecode_4k_120s" },
     { "name": "14.241.65.40",   "group": "Tầng 3", "url": "rtsp://admin:abcd1234@14.241.65.40:554/cam/realmonitor?channel=1&subtype=0&unicast=true&proto=Onvif" },

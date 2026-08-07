@@ -30,6 +30,7 @@ public:
    * byte. Quên chỗ này là hình bị xé chéo. */
   void setPlane(const uchar *data, int stride, const QSize &size,
                 QRhiTexture::Format format);
+  void setNativeNv12(void *texture, unsigned int slice, const QSize &size);
 
   /* QSGTexture */
   QSize        textureSize() const override { return m_size; }
@@ -51,4 +52,6 @@ private:
   int                 m_stride = 0;
   std::vector<uchar>  m_staging; /* fallback nếu backend không hỗ trợ stride */
   bool                m_dirty = false;
+  struct NativeVideo;
+  NativeVideo         *m_native = nullptr;
 };

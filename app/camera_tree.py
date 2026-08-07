@@ -26,6 +26,9 @@ def load_cameras(path: Path) -> list[dict]:
         print(f"khong doc duoc {path}: {exc}")
         return []
 
+    # Global default applies to every camera. A camera may override it locally.
+    default_hardware_decode = bool(data.get("hardwareDecode", False))
+    default_performance_log = bool(data.get("performanceLog", False))
     cams = []
     for entry in data.get("cameras", []):
         url = (entry.get("url") or "").strip()
@@ -35,6 +38,10 @@ def load_cameras(path: Path) -> list[dict]:
             "name": entry.get("name") or url,
             "group": entry.get("group") or "Khác",
             "url": url,
+            "hardwareDecode": bool(entry.get(
+                "hardwareDecode", default_hardware_decode)),
+            "performanceLog": bool(entry.get(
+                "performanceLog", default_performance_log)),
         })
     return cams
 

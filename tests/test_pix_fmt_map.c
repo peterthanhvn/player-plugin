@@ -81,6 +81,7 @@ static void test_formats_needing_conversion(void) {
 static void test_plane_count(void) {
   CHECK(pix_fmt_plane_count(PLAYER_PIX_I420) == 3);
   CHECK(pix_fmt_plane_count(PLAYER_PIX_NV12) == 2);
+  CHECK(pix_fmt_plane_count(PLAYER_PIX_BGRA) == 0);
   CHECK(pix_fmt_plane_count(PLAYER_PIX_NONE) == 0);
 }
 

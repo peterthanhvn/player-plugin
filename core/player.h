@@ -36,7 +36,8 @@ typedef enum {
   PLAYER_PIX_NONE = 0, /* không bao giờ xuất hiện qua player_frame_info; core tự
                           convert các format lạ sang I420 trước khi publish */
   PLAYER_PIX_I420, /* 3 plane: Y, U, V — U/V nửa cỡ mỗi chiều */
-  PLAYER_PIX_NV12  /* 2 plane: Y, UV xen kẽ — UV nửa cỡ mỗi chiều */
+  PLAYER_PIX_NV12, /* 2 plane: Y, UV xen kẽ — UV nửa cỡ mỗi chiều */
+  PLAYER_PIX_BGRA  /* native D3D11 NV12; renderer converts on GPU */
 } PlayerPixFmt;
 
 typedef enum {
@@ -58,6 +59,8 @@ typedef struct {
   PlayerColorRange range;
   const uint8_t   *plane[3];
   int              linesize[3];
+  void            *native_texture;
+  unsigned int     native_slice;
   uint64_t         seq; /* số thứ tự frame, tăng dần từ 1 */
 } PlayerFrameInfo;
 
@@ -72,6 +75,16 @@ typedef struct {
  */
 PLAYER_API Player *player_create(void);
 PLAYER_API void    player_destroy(Player *p);
+
+/**
+ * Chọn pipeline decode cho lần player_open kế tiếp. Mặc định là software.
+ * enabled != 0 yêu cầu FFmpeg dùng D3D11VA; nếu thiết bị/codec không hỗ trợ,
+ * core tự quay về software decode để camera vẫn phát được.
+ */
+PLAYER_API void player_set_hardware_decode(Player *p, int enabled);
+PLAYER_API void player_set_d3d11_device(Player *p, void *device);
+PLAYER_API void player_set_performance_log(Player *p, int enabled);
+PLAYER_API int  player_is_hardware_decode_active(Player *p);
 
 /**
  * Mở một URL và bắt đầu decode. Trả 0 nếu thành công, âm nếu lỗi.

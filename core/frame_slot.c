@@ -100,6 +100,12 @@ void player_frame_info(const PlayerFrame *f, PlayerFrameInfo *info) {
   info->range  = f->range;
   info->seq    = f->seq;
 
+  if (f->format == PLAYER_PIX_BGRA) {
+    info->native_texture = f->frame->data[0];
+    info->native_slice = (unsigned int)(uintptr_t)f->frame->data[1];
+    return;
+  }
+
   int planes = pix_fmt_plane_count(f->format);
   for (int i = 0; i < planes; i++) {
     info->plane[i]    = f->frame->data[i];

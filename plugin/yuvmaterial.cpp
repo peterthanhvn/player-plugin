@@ -58,9 +58,11 @@ public:
   explicit YuvShader(PlayerPixFmt fmt) {
     setShaderFileName(VertexStage, QStringLiteral(":/shaders/yuv.vert.qsb"));
     setShaderFileName(FragmentStage,
-                      fmt == PLAYER_PIX_NV12
-                          ? QStringLiteral(":/shaders/yuv_nv12.frag.qsb")
-                          : QStringLiteral(":/shaders/yuv_i420.frag.qsb"));
+                      fmt == PLAYER_PIX_BGRA
+                          ? QStringLiteral(":/shaders/bgra.frag.qsb")
+                          : (fmt == PLAYER_PIX_NV12
+                                 ? QStringLiteral(":/shaders/yuv_nv12.frag.qsb")
+                                 : QStringLiteral(":/shaders/yuv_i420.frag.qsb")));
   }
 
   bool updateUniformData(RenderState &state, QSGMaterial *newMaterial,
@@ -129,7 +131,9 @@ QSGMaterialType *YuvMaterial::type() const {
    * dùng lại pipeline hay không, nên I420 và NV12 phải khác nhau. */
   static QSGMaterialType i420Type;
   static QSGMaterialType nv12Type;
-  return m_format == PLAYER_PIX_NV12 ? &nv12Type : &i420Type;
+  static QSGMaterialType bgraType;
+  return m_format == PLAYER_PIX_BGRA ? &bgraType :
+         (m_format == PLAYER_PIX_NV12 ? &nv12Type : &i420Type);
 }
 
 QSGMaterialShader *YuvMaterial::createShader(QSGRendererInterface::RenderMode) const {
@@ -157,6 +161,11 @@ void YuvMaterial::setFrame(PlayerFrame *frame, const PlayerFrameInfo &info) {
 
   const QSize luma(info.width, info.height);
   const QSize chroma((info.width + 1) / 2, (info.height + 1) / 2);
+
+  if (m_format == PLAYER_PIX_BGRA) {
+    m_planes[0]->setNativeNv12(info.native_texture, info.native_slice, luma);
+    return;
+  }
 
   m_planes[0]->setPlane(info.plane[0], info.linesize[0], luma, QRhiTexture::R8);
 

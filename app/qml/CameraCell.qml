@@ -12,6 +12,8 @@ Rectangle {
 
     property string cameraName: ""
     property string url: ""
+    property bool   hardwareDecode: false
+    property bool   performanceLog: false
     property bool   zoomed: false
 
     signal closeRequested()
@@ -25,6 +27,8 @@ Rectangle {
         id: video
         anchors.fill: parent
         anchors.margins: 1
+        hardwareDecode: cell.hardwareDecode
+        performanceLog: cell.performanceLog
         url: cell.url
 
         onStateChanged: function(newState) {

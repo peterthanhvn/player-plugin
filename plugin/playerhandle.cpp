@@ -73,13 +73,20 @@ void PlayerHandle::setUrl(const QString &url) {
   setState(PLAYER_STATE_OPENING, QString());
 
   const QByteArray       urlUtf8 = url.toUtf8();
+  const bool             hardwareDecode = m_hardwareDecode;
+  void                  *d3d11Device = m_d3d11Device;
+  const bool             performanceLog = m_performanceLog;
   QPointer<PlayerHandle> self(this);
 
-  ioPool()->start([self, urlUtf8, gen] {
+  ioPool()->start([self, urlUtf8, gen, hardwareDecode, d3d11Device,
+                   performanceLog] {
     Player *raw = player_create();
     if (!raw)
       return;
 
+    player_set_hardware_decode(raw, hardwareDecode ? 1 : 0);
+    player_set_d3d11_device(raw, d3d11Device);
+    player_set_performance_log(raw, performanceLog ? 1 : 0);
     const int rc = player_open(raw, urlUtf8.constData(), "", 0);
 
     char err[256] = {0};
