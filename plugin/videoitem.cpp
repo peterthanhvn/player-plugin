@@ -1,6 +1,8 @@
 #include "videoitem.h"
 
 #include "renderclock.h"
+#include "softwarevideonode.h"
+#include "videogeometry.h"
 #include "videonode.h"
 
 #include <QMetaObject>
@@ -172,7 +174,36 @@ QSGNode *VideoItem::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
   PlayerFrameInfo info;
   player_frame_info(frame, &info);
 
-  auto *node = static_cast<VideoNode *>(old);
+  const qreal dpr = window() ? window()->effectiveDevicePixelRatio() : 1.0;
+
+  /* CPU-backed YUV must be reduced before composition. This avoids uploading
+   * every full-resolution decode frame merely to shrink it in the fragment
+   * shader. createTextureFromImage() uploads only the tile-sized BGRA image
+   * when Qt Quick uses a GPU, and remains a CPU image for its software API. */
+  const bool cpuYuvFrame = info.format == PLAYER_PIX_I420 ||
+                           info.format == PLAYER_PIX_NV12;
+  if (cpuYuvFrame) {
+    auto *node = dynamic_cast<SoftwareVideoNode *>(old);
+    if (!node) {
+      delete old;
+      node = new SoftwareVideoNode(window());
+    }
+    if (!node->setFrame(info, boundingRect(),
+                        m_fillMode == PreserveAspectFit, dpr)) {
+      player_frame_release(frame);
+      return node;
+    }
+
+    player_frame_release(frame);
+    m_shownSeq.store(info.seq);
+    return node;
+  }
+
+  auto *node = dynamic_cast<VideoNode *>(old);
+  if (!node && old) {
+    delete old;
+    old = nullptr;
+  }
   if (node && node->format() != info.format) {
     /* Nguồn đổi layout giữa chừng — pipeline khác hẳn, phải dựng lại node. */
     delete node;
@@ -183,7 +214,7 @@ QSGNode *VideoItem::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
 
   node->setRect(boundingRect(), QSize(info.width, info.height),
                 m_fillMode == PreserveAspectFit,
-                window() ? window()->effectiveDevicePixelRatio() : 1.0);
+                dpr);
   node->setFrame(frame, info);
 
   m_shownSeq.store(info.seq);

@@ -90,4 +90,5 @@ private:
   std::atomic<quint64> m_shownSeq{0};
   std::atomic<void *>  m_d3d11Device{nullptr};
   std::atomic<bool>    m_deviceProbeStarted{false};
+
 };

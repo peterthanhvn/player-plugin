@@ -20,6 +20,8 @@ qt_add_qml_module(playerqml
         planetexture.h  planetexture.cpp
         yuvmaterial.h   yuvmaterial.cpp
         videonode.h     videonode.cpp
+        videogeometry.h
+        softwarevideonode.h softwarevideonode.cpp
         playerhandle.h  playerhandle.cpp
         renderclock.h   renderclock.cpp
 )

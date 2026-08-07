@@ -156,6 +156,28 @@ the backend actually in use:
 caused the player to move to the next backend. An empty value means no fallback
 has occurred.
 
+### Software render fallback
+
+When Qt Quick selects its software adaptation, `VideoItem` bypasses the custom
+QRhi material. CPU I420/NV12 frames are converted and scaled directly to the
+visible tile size, then rendered through `QImage` and `QSGSimpleTextureNode`.
+This path guarantees video output on machines where no usable graphics backend
+is available, but it is intended for compatibility rather than high-density 4K
+grids because decode, color conversion and composition all consume CPU time.
+
+For software-decoded I420/NV12 frames, the renderer always scales and converts
+on the CPU directly to the visible tile size. With the normal Qt Quick GPU
+backend, only that tile-sized BGRA image is uploaded for composition; the full
+source frame is not uploaded. Native `d3d11va-qt` frames keep their D3D11
+texture and use the zero-copy GPU render path.
+
+Force this path for testing on Windows:
+
+```powershell
+$env:QT_QUICK_BACKEND="software"
+python app/main.py
+```
+
 ## Getting started
 
 To make it easy for you to get started with GitLab, here's a list of recommended next steps.
