@@ -43,7 +43,8 @@ qt_add_shaders(playerqml "playerqml_shaders"
 
 # `player` được link để yuvmaterial.h include được player.h (PlayerPixFmt,
 # PlayerFrameInfo). Plugin không hề biết FFmpeg tồn tại.
-target_link_libraries(playerqml PRIVATE Qt6::Quick Qt6::Gui Qt6::GuiPrivate player)
+target_link_libraries(playerqml PRIVATE Qt6::Quick Qt6::Gui Qt6::GuiPrivate
+                                        player ffmpeg)
 
 # OUTPUT_DIRECTORY chỉ quyết định chỗ đặt qmldir/qmltypes; DLL vẫn rơi vào thư
 # mục build mặc định. QML engine lại tìm plugin NGAY CẠNH qmldir, nên phải kéo

@@ -6,6 +6,7 @@
 
 class QQuickWindow;
 class QSGTexture;
+struct SwsContext;
 
 /* CPU-frame adaptation used by both Qt Quick backends. It converts and scales
  * YUV directly to the displayed tile size. With a GPU backend Qt uploads only
@@ -21,4 +22,5 @@ public:
 private:
   QQuickWindow *m_window = nullptr;
   QSGTexture   *m_ownedTexture = nullptr;
+  SwsContext   *m_swsContext = nullptr;
 };
