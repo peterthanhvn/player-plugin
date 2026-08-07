@@ -1,5 +1,7 @@
 #include "videonode.h"
 
+#include <QtMath>
+
 VideoNode::VideoNode(PlayerPixFmt fmt)
     : m_geometry(QSGGeometry::defaultAttributes_TexturedPoint2D(), 4),
       m_material(new YuvMaterial(fmt)) {
@@ -8,14 +10,17 @@ VideoNode::VideoNode(PlayerPixFmt fmt)
   setFlag(OwnsMaterial, true);
 }
 
-void VideoNode::setRect(const QRectF &bounds, const QSize &source, bool keepAspect) {
+void VideoNode::setRect(const QRectF &bounds, const QSize &source, bool keepAspect,
+                        qreal devicePixelRatio) {
   if (m_hasRect && bounds == m_lastBounds && source == m_lastSource &&
-      keepAspect == m_lastKeepAspect)
+      keepAspect == m_lastKeepAspect &&
+      qFuzzyCompare(devicePixelRatio, m_lastDevicePixelRatio))
     return;
 
   m_lastBounds = bounds;
   m_lastSource = source;
   m_lastKeepAspect = keepAspect;
+  m_lastDevicePixelRatio = devicePixelRatio;
   m_hasRect = true;
 
   QRectF target = bounds;
@@ -36,6 +41,13 @@ void VideoNode::setRect(const QRectF &bounds, const QSize &source, bool keepAspe
   }
 
   QSGGeometry::updateTexturedRectGeometry(&m_geometry, target, QRectF(0, 0, 1, 1));
+  QSize renderSize(qMax(1, qCeil(target.width() * devicePixelRatio)),
+                   qMax(1, qCeil(target.height() * devicePixelRatio)));
+  /* Kích thước chẵn thân thiện với NV12/VideoProcessor và tránh tạo lại texture
+   * vì dao động làm tròn một pixel khi layout chia cột. */
+  renderSize.setWidth(qMax(2, (renderSize.width() + 1) & ~1));
+  renderSize.setHeight(qMax(2, (renderSize.height() + 1) & ~1));
+  m_material->setRenderSize(renderSize.boundedTo(source));
   markDirty(QSGNode::DirtyGeometry);
 }
 

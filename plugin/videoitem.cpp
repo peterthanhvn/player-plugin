@@ -179,9 +179,10 @@ QSGNode *VideoItem::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
   if (!node)
     node = new VideoNode(info.format);
 
-  node->setFrame(frame, info);
   node->setRect(boundingRect(), QSize(info.width, info.height),
-                m_fillMode == PreserveAspectFit);
+                m_fillMode == PreserveAspectFit,
+                window() ? window()->effectiveDevicePixelRatio() : 1.0);
+  node->setFrame(frame, info);
 
   m_shownSeq.store(info.seq);
 

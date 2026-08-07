@@ -24,6 +24,7 @@ public:
 
   /* Nhận ownership của reference frame mới. Gọi trên render thread. */
   void setFrame(PlayerFrame *frame, const PlayerFrameInfo &info);
+  void setRenderSize(const QSize &size) { m_renderSize = size; }
 
   PlayerPixFmt      format() const { return m_format; }
   PlaneTexture     *plane(int i) const { return m_planes[i]; }
@@ -41,4 +42,5 @@ private:
   PlayerColorRange m_matrixRange = PLAYER_RANGE_LIMITED;
   int           m_matrixHeight = 0;
   bool          m_hasColorMatrix = false;
+  QSize         m_renderSize;
 };

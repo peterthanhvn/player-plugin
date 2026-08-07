@@ -163,7 +163,9 @@ void YuvMaterial::setFrame(PlayerFrame *frame, const PlayerFrameInfo &info) {
   const QSize chroma((info.width + 1) / 2, (info.height + 1) / 2);
 
   if (m_format == PLAYER_PIX_BGRA) {
-    m_planes[0]->setNativeNv12(info.native_texture, info.native_slice, luma);
+    const QSize output = m_renderSize.isEmpty() ? luma : m_renderSize;
+    m_planes[0]->setNativeNv12(info.native_texture, info.native_slice, luma,
+                               output.boundedTo(luma));
     return;
   }
 

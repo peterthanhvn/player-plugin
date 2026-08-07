@@ -75,10 +75,11 @@ void PlaneTexture::setPlane(const uchar *data, int stride, const QSize &size,
 }
 
 void PlaneTexture::setNativeNv12(void *texture, unsigned int slice,
-                                 const QSize &size) {
-  if (!texture || size.isEmpty())
+                                 const QSize &sourceSize,
+                                 const QSize &outputSize) {
+  if (!texture || sourceSize.isEmpty() || outputSize.isEmpty())
     return;
-  if (m_native && m_size != size) {
+  if (m_native && (m_nativeSourceSize != sourceSize || m_size != outputSize)) {
     delete m_native;
     m_native = nullptr;
     delete m_texture;
@@ -88,10 +89,11 @@ void PlaneTexture::setNativeNv12(void *texture, unsigned int slice,
     m_native = new NativeVideo();
   m_native->input = static_cast<ID3D11Texture2D *>(texture);
   m_native->slice = slice;
-  if (m_size != size || m_format != QRhiTexture::BGRA8) {
+  m_nativeSourceSize = sourceSize;
+  if (m_size != outputSize || m_format != QRhiTexture::BGRA8) {
     delete m_texture;
     m_texture = nullptr;
-    m_size = size;
+    m_size = outputSize;
     m_format = QRhiTexture::BGRA8;
   }
   m_data = nullptr;
@@ -117,11 +119,11 @@ void PlaneTexture::commitTextureOperations(QRhi *rhi, QRhiResourceUpdateBatch *b
       content.InputFrameFormat = D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE;
       content.InputFrameRate.Numerator = 30;
       content.InputFrameRate.Denominator = 1;
-      content.InputWidth = UINT(m_size.width());
-      content.InputHeight = UINT(m_size.height());
+      content.InputWidth = UINT(m_nativeSourceSize.width());
+      content.InputHeight = UINT(m_nativeSourceSize.height());
       content.OutputFrameRate = content.InputFrameRate;
-      content.OutputWidth = content.InputWidth;
-      content.OutputHeight = content.InputHeight;
+      content.OutputWidth = UINT(m_size.width());
+      content.OutputHeight = UINT(m_size.height());
       content.Usage = D3D11_VIDEO_USAGE_PLAYBACK_NORMAL;
       if (FAILED(m_native->videoDevice->CreateVideoProcessorEnumerator(
               &content, &m_native->enumerator)) ||
@@ -166,13 +168,15 @@ void PlaneTexture::commitTextureOperations(QRhi *rhi, QRhiResourceUpdateBatch *b
             m_native->input, m_native->enumerator, &inputDesc, &inputView)))
       return;
 
-    const RECT rect = {0, 0, m_size.width(), m_size.height()};
+    const RECT sourceRect = {0, 0, m_nativeSourceSize.width(),
+                             m_nativeSourceSize.height()};
+    const RECT outputRect = {0, 0, m_size.width(), m_size.height()};
     m_native->videoContext->VideoProcessorSetOutputTargetRect(
-        m_native->processor, TRUE, &rect);
+        m_native->processor, TRUE, &outputRect);
     m_native->videoContext->VideoProcessorSetStreamSourceRect(
-        m_native->processor, 0, TRUE, &rect);
+        m_native->processor, 0, TRUE, &sourceRect);
     m_native->videoContext->VideoProcessorSetStreamDestRect(
-        m_native->processor, 0, TRUE, &rect);
+        m_native->processor, 0, TRUE, &outputRect);
     D3D11_VIDEO_PROCESSOR_STREAM stream = {};
     stream.Enable = TRUE;
     stream.pInputSurface = inputView;

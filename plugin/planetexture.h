@@ -30,7 +30,8 @@ public:
    * byte. Quên chỗ này là hình bị xé chéo. */
   void setPlane(const uchar *data, int stride, const QSize &size,
                 QRhiTexture::Format format);
-  void setNativeNv12(void *texture, unsigned int slice, const QSize &size);
+  void setNativeNv12(void *texture, unsigned int slice, const QSize &sourceSize,
+                     const QSize &outputSize);
 
   /* QSGTexture */
   QSize        textureSize() const override { return m_size; }
@@ -47,6 +48,7 @@ private:
 
   QRhiTexture        *m_texture = nullptr;
   QSize               m_size;
+  QSize               m_nativeSourceSize;
   QRhiTexture::Format m_format = QRhiTexture::R8;
   const uchar        *m_data = nullptr; /* thuộc PlayerFrame do material giữ */
   int                 m_stride = 0;
