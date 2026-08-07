@@ -16,6 +16,8 @@ class VideoItem : public QQuickItem {
   Q_PROPERTY(bool performanceLog READ performanceLog WRITE setPerformanceLog NOTIFY performanceLogChanged)
   Q_PROPERTY(State state READ state NOTIFY stateChanged)
   Q_PROPERTY(QString errorString READ errorString)
+  Q_PROPERTY(QString decodeBackend READ decodeBackend NOTIFY decodeBackendChanged)
+  Q_PROPERTY(QString fallbackReason READ fallbackReason NOTIFY decodeBackendChanged)
   Q_PROPERTY(int sourceWidth READ sourceWidth NOTIFY frameGeometryChanged)
   Q_PROPERTY(int sourceHeight READ sourceHeight NOTIFY frameGeometryChanged)
   Q_PROPERTY(double fps READ fps NOTIFY frameGeometryChanged)
@@ -41,6 +43,8 @@ public:
 
   State   state() const;
   QString errorString() const { return m_handle.errorString(); }
+  QString decodeBackend() const { return m_handle.decodeBackend(); }
+  QString fallbackReason() const { return m_handle.fallbackReason(); }
 
   int    sourceWidth() const { return m_sourceWidth; }
   int    sourceHeight() const { return m_sourceHeight; }
@@ -60,6 +64,7 @@ signals:
   void hardwareDecodeChanged();
   void performanceLogChanged();
   void stateChanged(State state);
+  void decodeBackendChanged();
   void frameGeometryChanged();
   void fillModeChanged();
   void maxRenderFpsChanged();

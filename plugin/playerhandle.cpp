@@ -59,6 +59,23 @@ void PlayerHandle::setState(PlayerState st, const QString &err) {
   emit stateChanged(st);
 }
 
+void PlayerHandle::updateDecodeStatus(const std::shared_ptr<Player> &p) {
+  QString backend = QStringLiteral("software");
+  QString reason;
+  if (p) {
+    backend = QString::fromLatin1(
+        player_decode_backend_name(player_get_decode_backend(p.get())));
+    char buf[192] = {0};
+    player_get_fallback_reason(p.get(), buf, sizeof(buf));
+    reason = QString::fromUtf8(buf);
+  }
+  if (backend == m_decodeBackend && reason == m_fallbackReason)
+    return;
+  m_decodeBackend = backend;
+  m_fallbackReason = reason;
+  emit decodeBackendChanged();
+}
+
 void PlayerHandle::setUrl(const QString &url) {
   const quint64 gen = ++m_generation;
 
@@ -66,6 +83,7 @@ void PlayerHandle::setUrl(const QString &url) {
   publish(nullptr);
 
   if (url.isEmpty()) {
+    updateDecodeStatus(nullptr);
     setState(PLAYER_STATE_IDLE, QString());
     return;
   }
@@ -105,6 +123,7 @@ void PlayerHandle::setUrl(const QString &url) {
           if (!self || self->m_generation != gen)
             return;
           self->publish(p);
+          self->updateDecodeStatus(p);
           self->setState(st, e);
         },
         Qt::QueuedConnection);
@@ -117,6 +136,7 @@ void PlayerHandle::pollState() {
     return;
 
   const PlayerState st = player_get_state(p.get());
+  updateDecodeStatus(p);
   if (st == m_state)
     return;
 

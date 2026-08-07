@@ -37,6 +37,8 @@ public:
 
   PlayerState state() const { return m_state; }
   QString     errorString() const { return m_error; }
+  QString     decodeBackend() const { return m_decodeBackend; }
+  QString     fallbackReason() const { return m_fallbackReason; }
 
   /* Đọc trạng thái hiện tại của core và phát signal nếu đổi.
    * RenderClock gọi mỗi tick, trên GUI thread. */
@@ -44,10 +46,12 @@ public:
 
 signals:
   void stateChanged(PlayerState state);
+  void decodeBackendChanged();
 
 private:
   void publish(const std::shared_ptr<Player> &p);
   void setState(PlayerState st, const QString &err);
+  void updateDecodeStatus(const std::shared_ptr<Player> &p);
 
   mutable QMutex          m_mutex; /* chỉ bảo vệ chính con trỏ */
   std::shared_ptr<Player> m_player;
@@ -55,6 +59,8 @@ private:
   quint64     m_generation = 0; /* bỏ qua kết quả của lần mở đã cũ */
   PlayerState m_state      = PLAYER_STATE_IDLE;
   QString     m_error;
+  QString     m_decodeBackend = QStringLiteral("software");
+  QString     m_fallbackReason;
   bool        m_hardwareDecode = false;
   void       *m_d3d11Device = nullptr;
   bool        m_performanceLog = false;

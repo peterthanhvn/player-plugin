@@ -35,6 +35,10 @@ Rectangle {
             console.log("VideoItem stateChanged:", cell.cameraName,
                         newState, errorString)
         }
+        onDecodeBackendChanged: {
+            console.log("VideoItem decode backend:", cell.cameraName,
+                        decodeBackend, fallbackReason)
+        }
     }
 
     MouseArea {
@@ -60,7 +64,8 @@ Rectangle {
             switch (video.state) {
             case VideoItem.Opening: return cell.cameraName + " — đang kết nối…"
             case VideoItem.Playing: return cell.cameraName + "  " +
-                                           video.sourceWidth + "x" + video.sourceHeight
+                                           video.sourceWidth + "x" + video.sourceHeight +
+                                           "  [" + video.decodeBackend + "]"
             case VideoItem.Ended:   return cell.cameraName + " — hết luồng"
             case VideoItem.Error:   return cell.cameraName + " — MẤT TÍN HIỆU"
             default:                return cell.cameraName

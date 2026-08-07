@@ -142,14 +142,19 @@ A camera can override the global setting:
 }
 ```
 
-Missing `hardwareDecode`, or `false`, selects software decode. If the codec or
-GPU does not support D3D11VA, the player falls back to software. Runtime logs:
+Missing `hardwareDecode`, or `false`, selects software decode. With hardware
+enabled, the fallback order is Qt's D3D11 device, a process-wide FFmpeg D3D11
+device, then software decode. The QML `VideoItem.decodeBackend` property reports
+the backend actually in use:
 
-- `decode=d3d11va-requested` followed by `hardware decode active: d3d11va` means
-  hardware decode is active.
-- `D3D11VA runtime setup failed, using software decode` means runtime fallback
-  succeeded.
-- `decode=software` means software was selected from the start.
+- `d3d11va-qt`: native decoder textures can be rendered without a CPU download.
+- `d3d11va-shared`: hardware decode remains active, but frames are downloaded
+  because the decoder and Qt use different D3D11 devices.
+- `software`: software was selected or every hardware candidate failed.
+
+`VideoItem.fallbackReason` contains the setup/open/runtime-format failure that
+caused the player to move to the next backend. An empty value means no fallback
+has occurred.
 
 ## Getting started
 

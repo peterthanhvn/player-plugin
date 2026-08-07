@@ -53,6 +53,12 @@ typedef enum {
   PLAYER_STATE_ERROR     /* mở thất bại, hoặc read/decode lỗi */
 } PlayerState;
 
+typedef enum {
+  PLAYER_DECODE_SOFTWARE = 0,
+  PLAYER_DECODE_D3D11VA_QT,
+  PLAYER_DECODE_D3D11VA_SHARED
+} PlayerDecodeBackend;
+
 typedef struct {
   int              width, height;
   PlayerPixFmt     format;
@@ -85,6 +91,9 @@ PLAYER_API void player_set_hardware_decode(Player *p, int enabled);
 PLAYER_API void player_set_d3d11_device(Player *p, void *device);
 PLAYER_API void player_set_performance_log(Player *p, int enabled);
 PLAYER_API int  player_is_hardware_decode_active(Player *p);
+PLAYER_API PlayerDecodeBackend player_get_decode_backend(Player *p);
+PLAYER_API const char *player_decode_backend_name(PlayerDecodeBackend backend);
+PLAYER_API size_t player_get_fallback_reason(Player *p, char *buf, size_t bufsize);
 
 /**
  * Mở một URL và bắt đầu decode. Trả 0 nếu thành công, âm nếu lỗi.

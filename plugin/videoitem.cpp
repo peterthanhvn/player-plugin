@@ -17,6 +17,8 @@ VideoItem::VideoItem(QQuickItem *parent) : QQuickItem(parent) {
     emit stateChanged(state());
     refreshSourceInfo();
   });
+  connect(&m_handle, &PlayerHandle::decodeBackendChanged, this,
+          &VideoItem::decodeBackendChanged);
 
   RenderClock::instance()->registerItem(this, m_maxRenderFps);
 }
