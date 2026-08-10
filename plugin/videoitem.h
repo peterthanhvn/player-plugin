@@ -2,6 +2,7 @@
 
 #include <QQuickItem>
 #include <QString>
+#include <QVariantMap>
 
 #include <atomic>
 
@@ -11,7 +12,8 @@ class VideoItem : public QQuickItem {
   Q_OBJECT
   QML_ELEMENT
 
-  Q_PROPERTY(QString url READ url WRITE setUrl NOTIFY urlChanged)
+  Q_PROPERTY(QVariantMap sourceConfig READ sourceConfig WRITE setSourceConfig NOTIFY sourceConfigChanged)
+  Q_PROPERTY(QString url READ url NOTIFY sourceConfigChanged)
   Q_PROPERTY(bool hardwareDecode READ hardwareDecode WRITE setHardwareDecode NOTIFY hardwareDecodeChanged)
   Q_PROPERTY(bool performanceLog READ performanceLog WRITE setPerformanceLog NOTIFY performanceLogChanged)
   Q_PROPERTY(State state READ state NOTIFY stateChanged)
@@ -34,8 +36,9 @@ public:
   explicit VideoItem(QQuickItem *parent = nullptr);
   ~VideoItem() override;
 
-  QString url() const { return m_url; }
-  void    setUrl(const QString &url);
+  QVariantMap sourceConfig() const { return m_sourceConfig; }
+  void        setSourceConfig(const QVariantMap &config);
+  QString     url() const { return m_openRequest.url; }
   bool    hardwareDecode() const { return m_hardwareDecode; }
   void    setHardwareDecode(bool enabled);
   bool    performanceLog() const { return m_performanceLog; }
@@ -60,7 +63,7 @@ public:
   bool maybeUpdate(qint64 nowMs);
 
 signals:
-  void urlChanged();
+  void sourceConfigChanged();
   void hardwareDecodeChanged();
   void performanceLogChanged();
   void stateChanged(State state);
@@ -75,9 +78,11 @@ protected:
 
 private:
   void refreshSourceInfo();
+  void openCurrentSource();
 
   PlayerHandle m_handle;
-  QString      m_url;
+  QVariantMap       m_sourceConfig;
+  PlayerOpenRequest m_openRequest;
   bool         m_hardwareDecode = false;
   bool         m_performanceLog = false;
   FillMode     m_fillMode     = PreserveAspectFit;

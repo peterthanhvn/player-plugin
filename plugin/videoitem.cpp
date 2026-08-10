@@ -9,6 +9,48 @@
 #include <QPointer>
 #include <QQuickWindow>
 #include <QSGRendererInterface>
+#include <QDebug>
+
+namespace {
+
+PlayerSourceType parsePlayerSource(const QVariant &value) {
+  if (value.metaType().id() != QMetaType::QString) {
+    const int source = value.toInt();
+    if (source >= PLAYER_SOURCE_AUTO && source <= PLAYER_SOURCE_CLIENT)
+      return static_cast<PlayerSourceType>(source);
+  }
+
+  const QString source = value.toString().trimmed().toLower();
+  if (source == QStringLiteral("auto"))
+    return PLAYER_SOURCE_AUTO;
+  if (source == QStringLiteral("client"))
+    return PLAYER_SOURCE_CLIENT;
+  if (!source.isEmpty() && source != QStringLiteral("avformat"))
+    qWarning() << "VideoItem: invalid source" << value << "; using avformat";
+  return PLAYER_SOURCE_AVFORMAT;
+}
+
+URLSourceType parseUrlSource(const QVariant &value) {
+  if (value.metaType().id() != QMetaType::QString) {
+    const int source = value.toInt();
+    if (source >= URL_SOURCE_AUTO && source <= URL_SOURCE_VIDEOPLAYBACK)
+      return static_cast<URLSourceType>(source);
+  }
+
+  QString source = value.toString().trimmed().toLower();
+  source.remove(QLatin1Char('_'));
+  source.remove(QLatin1Char('-'));
+  if (source == QStringLiteral("live"))
+    return URL_SOURCE_LIVE;
+  if (source == QStringLiteral("videoplayback") ||
+      source == QStringLiteral("playback"))
+    return URL_SOURCE_VIDEOPLAYBACK;
+  if (!source.isEmpty() && source != QStringLiteral("auto"))
+    qWarning() << "VideoItem: invalid urlSource" << value << "; using auto";
+  return URL_SOURCE_AUTO;
+}
+
+} // namespace
 
 
 VideoItem::VideoItem(QQuickItem *parent) : QQuickItem(parent) {
@@ -60,15 +102,26 @@ void VideoItem::refreshSourceInfo() {
   emit frameGeometryChanged();
 }
 
-void VideoItem::setUrl(const QString &url) {
-  if (m_url == url)
+void VideoItem::setSourceConfig(const QVariantMap &config) {
+  if (m_sourceConfig == config)
     return;
-  m_url = url;
+  m_sourceConfig = config;
+  m_openRequest.url = config.value(QStringLiteral("url")).toString().trimmed();
+  m_openRequest.seekTime = qMax(
+      0.0, config.value(QStringLiteral("seekTime"), 0.0).toDouble());
+  m_openRequest.source = parsePlayerSource(config.value(
+      QStringLiteral("source"), QStringLiteral("avformat")));
+  m_openRequest.urlSource = parseUrlSource(config.value(
+      QStringLiteral("urlSource"), QStringLiteral("auto")));
   m_shownSeq.store(0);
-  if (!m_hardwareDecode || m_deviceProbeStarted.load())
-    m_handle.setUrl(url);
-  emit urlChanged();
+  openCurrentSource();
+  emit sourceConfigChanged();
   update();
+}
+
+void VideoItem::openCurrentSource() {
+  if (!m_hardwareDecode || m_deviceProbeStarted.load())
+    m_handle.open(m_openRequest);
 }
 
 void VideoItem::setHardwareDecode(bool enabled) {
@@ -79,12 +132,12 @@ void VideoItem::setHardwareDecode(bool enabled) {
   emit hardwareDecodeChanged();
 
   /* Changing pipeline requires reopening the decoder; opening stays off-GUI. */
-  if (!m_url.isEmpty()) {
+  if (!m_openRequest.url.isEmpty()) {
     m_shownSeq.store(0);
     if (!enabled || m_deviceProbeStarted.load())
-      m_handle.setUrl(m_url);
+      m_handle.open(m_openRequest);
     else
-      m_handle.setUrl(QString());
+      m_handle.open(PlayerOpenRequest{});
     update();
   }
 }
@@ -156,8 +209,8 @@ QSGNode *VideoItem::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
       if (!self)
         return;
       self->m_handle.setD3D11Device(device);
-      if (!self->m_url.isEmpty())
-        self->m_handle.setUrl(self->m_url);
+      if (!self->m_openRequest.url.isEmpty())
+        self->m_handle.open(self->m_openRequest);
     }, Qt::QueuedConnection);
   }
 

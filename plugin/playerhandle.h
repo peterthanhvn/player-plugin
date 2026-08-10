@@ -8,6 +8,13 @@
 
 #include "player.h"
 
+struct PlayerOpenRequest {
+  QString          url;
+  double           seekTime = 0.0;
+  PlayerSourceType source = PLAYER_SOURCE_AVFORMAT;
+  URLSourceType    urlSource = URL_SOURCE_AUTO;
+};
+
 /*
  * Bọc vòng đời một Player của core.
  *
@@ -27,7 +34,7 @@ public:
   ~PlayerHandle() override;
 
   /* Mở url mới (rỗng = đóng). Trả về ngay; kết quả báo qua stateChanged. */
-  void setUrl(const QString &url);
+  void open(const PlayerOpenRequest &request);
   void setHardwareDecode(bool enabled) { m_hardwareDecode = enabled; }
   void setD3D11Device(void *device) { m_d3d11Device = device; }
   void setPerformanceLog(bool enabled) { m_performanceLog = enabled; }

@@ -151,7 +151,12 @@ def main() -> int:
         root.setProperty("maxRenderFps", MAX_RENDER_FPS)
         root.setProperty("urls", urls)
     else:
-        root.setProperty("source", urls[0])
+        root.setProperty("sourceConfig", {
+            "url": urls[0],
+            "seekTime": 0.0,
+            "source": "avformat",
+            "urlSource": "auto",
+        })
 
     win.setCentralWidget(view)
     win.show()

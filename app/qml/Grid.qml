@@ -31,7 +31,7 @@ Rectangle {
         for (var i = 0; i < list.length; ++i)
             cameras.append({
                 name: list[i].name,
-                url: list[i].url,
+                sourceConfig: list[i].sourceConfig,
                 hardwareDecode: list[i].hardwareDecode === true,
                 performanceLog: list[i].performanceLog === true
             })
@@ -73,7 +73,7 @@ Rectangle {
             cameraName: model.name
             hardwareDecode: model.hardwareDecode
             performanceLog: model.performanceLog
-            url: model.url
+            sourceConfig: model.sourceConfig
             zoomed: root.zoomedIndex === index
 
             // Ô đang phóng to chiếm toàn khung và nằm trên cùng.

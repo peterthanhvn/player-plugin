@@ -5,13 +5,13 @@ Rectangle {
     id: root
     color: "#111"
 
-    property string source: ""
+    property var sourceConfig: ({})
 
     VideoItem {
         id: video
         anchors.fill: parent
         anchors.margins: 12
-        url: root.source
+        sourceConfig: root.sourceConfig
     }
 
     Text {

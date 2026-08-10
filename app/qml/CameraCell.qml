@@ -11,7 +11,7 @@ Rectangle {
     id: cell
 
     property string cameraName: ""
-    property string url: ""
+    property var    sourceConfig: ({})
     property bool   hardwareDecode: false
     property bool   performanceLog: false
     property bool   zoomed: false
@@ -29,7 +29,7 @@ Rectangle {
         anchors.margins: 1
         hardwareDecode: cell.hardwareDecode
         performanceLog: cell.performanceLog
-        url: cell.url
+        sourceConfig: cell.sourceConfig
 
         onStateChanged: function(newState) {
             console.log("VideoItem stateChanged:", cell.cameraName,

@@ -31,13 +31,19 @@ def load_cameras(path: Path) -> list[dict]:
     default_performance_log = bool(data.get("performanceLog", False))
     cams = []
     for entry in data.get("cameras", []):
-        url = (entry.get("url") or "").strip()
+        source_config = entry.get("sourceConfig") or {}
+        url = (source_config.get("url") or entry.get("url") or "").strip()
         if not url:
             continue
         cams.append({
             "name": entry.get("name") or url,
             "group": entry.get("group") or "Khác",
-            "url": url,
+            "sourceConfig": {
+                "url": url,
+                "seekTime": float(source_config.get("seekTime", 0.0)),
+                "source": source_config.get("source", "avformat"),
+                "urlSource": source_config.get("urlSource", "auto"),
+            },
             "hardwareDecode": bool(entry.get(
                 "hardwareDecode", default_hardware_decode)),
             "performanceLog": bool(entry.get(
@@ -73,7 +79,7 @@ class CameraTree(QTreeWidget):
 
             item = QTreeWidgetItem(parent, [cam["name"]])
             item.setData(0, _ROLE_CAMERA, cam)
-            item.setToolTip(0, cam["url"])
+            item.setToolTip(0, cam["sourceConfig"]["url"])
         self.expandAll()
 
     def selected_cameras(self) -> list[dict]:
@@ -92,5 +98,5 @@ class CameraTree(QTreeWidget):
         mime = QMimeData()
         mime.setData(CAMERA_MIME, json.dumps(cams).encode("utf-8"))
         # Kèm text để kéo ra ứng dụng khác (editor, trình duyệt) vẫn có nghĩa.
-        mime.setText("\n".join(c["url"] for c in cams))
+        mime.setText("\n".join(c["sourceConfig"]["url"] for c in cams))
         return mime

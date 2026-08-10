@@ -76,10 +76,10 @@ class GridView(QQuickWidget):
             event.ignore()
             return
 
-        payload = [{"name": c["name"], "url": c["url"],
+        payload = [{"name": c["name"], "sourceConfig": c["sourceConfig"],
                     "hardwareDecode": bool(c.get("hardwareDecode", False)),
                     "performanceLog": bool(c.get("performanceLog", False))}
-                   for c in cams if c.get("url")]
+                   for c in cams if c.get("sourceConfig", {}).get("url")]
         if payload:
             self._bridge.camerasDropped.emit(payload)
         event.acceptProposedAction()
@@ -136,7 +136,7 @@ class MainWindow(QMainWindow):
         cams = self.tree.selected_cameras()
         if cams:
             self.bridge.camerasDropped.emit(
-                [{"name": c["name"], "url": c["url"],
+                [{"name": c["name"], "sourceConfig": c["sourceConfig"],
                   "hardwareDecode": bool(c.get("hardwareDecode", False)),
                   "performanceLog": bool(c.get("performanceLog", False))}
                  for c in cams])
@@ -145,7 +145,7 @@ class MainWindow(QMainWindow):
         cam = item.data(0, Qt.ItemDataRole.UserRole)
         if cam:
             self.bridge.camerasDropped.emit([{
-                "name": cam["name"], "url": cam["url"],
+                "name": cam["name"], "sourceConfig": cam["sourceConfig"],
                 "hardwareDecode": bool(cam.get("hardwareDecode", False)),
                 "performanceLog": bool(cam.get("performanceLog", False)),
             }])

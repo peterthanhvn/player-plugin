@@ -76,13 +76,13 @@ void PlayerHandle::updateDecodeStatus(const std::shared_ptr<Player> &p) {
   emit decodeBackendChanged();
 }
 
-void PlayerHandle::setUrl(const QString &url) {
+void PlayerHandle::open(const PlayerOpenRequest &request) {
   const quint64 gen = ++m_generation;
 
   /* Thả player cũ trước: deleter đẩy player_close sang pool, không chặn ở đây. */
   publish(nullptr);
 
-  if (url.isEmpty()) {
+  if (request.url.isEmpty()) {
     updateDecodeStatus(nullptr);
     setState(PLAYER_STATE_IDLE, QString());
     return;
@@ -90,14 +90,17 @@ void PlayerHandle::setUrl(const QString &url) {
 
   setState(PLAYER_STATE_OPENING, QString());
 
-  const QByteArray       urlUtf8 = url.toUtf8();
+  const QByteArray       urlUtf8 = request.url.toUtf8();
+  const double           seekTime = request.seekTime;
+  const PlayerSourceType source = request.source;
+  const URLSourceType    urlSource = request.urlSource;
   const bool             hardwareDecode = m_hardwareDecode;
   void                  *d3d11Device = m_d3d11Device;
   const bool             performanceLog = m_performanceLog;
   QPointer<PlayerHandle> self(this);
 
-  ioPool()->start([self, urlUtf8, gen, hardwareDecode, d3d11Device,
-                   performanceLog] {
+  ioPool()->start([self, urlUtf8, seekTime, source, urlSource, gen,
+                   hardwareDecode, d3d11Device, performanceLog] {
     Player *raw = player_create();
     if (!raw)
       return;
@@ -105,8 +108,8 @@ void PlayerHandle::setUrl(const QString &url) {
     player_set_hardware_decode(raw, hardwareDecode ? 1 : 0);
     player_set_d3d11_device(raw, d3d11Device);
     player_set_performance_log(raw, performanceLog ? 1 : 0);
-    const int rc = player_open(raw, urlUtf8.constData(), 0.0,
-                               PLAYER_SOURCE_AUTO, URL_SOURCE_AUTO);
+    const int rc = player_open(raw, urlUtf8.constData(), seekTime,
+                               source, urlSource);
 
     char err[256] = {0};
     player_get_error(raw, err, sizeof(err));
