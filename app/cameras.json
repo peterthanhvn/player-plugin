@@ -8,8 +8,8 @@
       "sourceConfig": {
         "url": "http://192.168.1.212:9000/videos/bdbdf5b5-e19f-42ff-8fc6-a6ebf6d4b384/2026/08/10/14/00/97c92536-1c02-44b1-90b9-e8444c67b397/manifest.mpd",
         "seekTime": 0.0,
-        "source": "avformat",
-        "urlSource": "videoPlayback"
+        "source": "PLAYER_SOURCE_AVFORMAT",
+        "urlSource": "URL_SOURCE_VIDEOPLAYBACK"
       }
     },
     {
@@ -18,8 +18,8 @@
       "sourceConfig": {
         "url": "rtsp://192.168.1.212:18554/timecode_4k_120s",
         "seekTime": 0.0,
-        "source": "avformat",
-        "urlSource": "live"
+        "source": "PLAYER_SOURCE_AVFORMAT",
+        "urlSource": "URL_SOURCE_LIVE"
       }
     },
     {
@@ -28,8 +28,8 @@
       "sourceConfig": {
         "url": "ahihi://192.168.1.145:9003?id=01fc7241-12a1-4b72-9196-dd27cd6244b8&index=0",
         "seekTime": 0.0,
-        "source": "client",
-        "urlSource": "auto"
+        "source": "PLAYER_SOURCE_CLIENT",
+        "urlSource": "URL_SOURCE_AUTO"
       }
     }
   ]

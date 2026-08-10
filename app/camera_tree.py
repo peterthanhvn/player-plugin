@@ -8,6 +8,8 @@ from pathlib import Path
 from PySide6.QtCore import QMimeData, Qt
 from PySide6.QtWidgets import QTreeWidget, QTreeWidgetItem
 
+from player_types import PlayerSourceType, URLSourceType, enum_value
+
 CAMERA_MIME = "application/x-camera-list"
 
 _ROLE_CAMERA = Qt.ItemDataRole.UserRole
@@ -41,8 +43,14 @@ def load_cameras(path: Path) -> list[dict]:
             "sourceConfig": {
                 "url": url,
                 "seekTime": float(source_config.get("seekTime", 0.0)),
-                "source": source_config.get("source", "avformat"),
-                "urlSource": source_config.get("urlSource", "auto"),
+                "source": enum_value(
+                    PlayerSourceType,
+                    source_config.get("source", PlayerSourceType.PLAYER_SOURCE_AVFORMAT),
+                    PlayerSourceType.PLAYER_SOURCE_AVFORMAT),
+                "urlSource": enum_value(
+                    URLSourceType,
+                    source_config.get("urlSource", URLSourceType.URL_SOURCE_AUTO),
+                    URLSourceType.URL_SOURCE_AUTO),
             },
             "hardwareDecode": bool(entry.get(
                 "hardwareDecode", default_hardware_decode)),

@@ -21,6 +21,7 @@ from PySide6.QtQuickWidgets import QQuickWidget
 from PySide6.QtWidgets import QApplication, QMainWindow
 
 from qmlsupport import QML_IMPORT_DIR, bootstrap
+from player_types import PlayerSourceType, URLSourceType
 
 # ============================================================================
 # DANH SÁCH CAMERA — sửa ngay tại đây.
@@ -154,8 +155,8 @@ def main() -> int:
         root.setProperty("sourceConfig", {
             "url": urls[0],
             "seekTime": 0.0,
-            "source": "avformat",
-            "urlSource": "auto",
+            "source": int(PlayerSourceType.PLAYER_SOURCE_AVFORMAT),
+            "urlSource": int(URLSourceType.URL_SOURCE_AUTO),
         })
 
     win.setCentralWidget(view)
