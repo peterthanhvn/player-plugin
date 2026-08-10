@@ -197,6 +197,11 @@ void player_report_error(Player *player, int error_code, const char *fmt,
   vsnprintf(buf, sizeof(buf), fmt, ap);
   va_end(ap);
 
+  ffp_mutex_lock(player->hw_mutex);
+  player->last_error_code = error_code;
+  av_strlcpy(player->last_error, buf, sizeof(player->last_error));
+  ffp_mutex_unlock(player->hw_mutex);
+
   av_log(NULL, AV_LOG_ERROR, "Player error: %s\n", buf);
 
   if (player->error_callback) {
@@ -413,6 +418,15 @@ Player *player_create(void) {
     av_free(is);
     return NULL;
   }
+  is->hw_mutex = ffp_mutex_create();
+  if (!is->hw_mutex) {
+    frame_slot_destroy(&is->frame_slot);
+    av_free(is);
+    return NULL;
+  }
+  is->hw_pixel_format = AV_PIX_FMT_NONE;
+  is->configured_decode_backend = PLAYER_DECODE_SOFTWARE;
+  is->active_decode_backend = PLAYER_DECODE_SOFTWARE;
 
   /* Apply defaults */
   is->config.audio_volume = 100;
@@ -442,6 +456,7 @@ Player *player_create(void) {
 
   is->vfilter_mutex = ffp_mutex_create();
   if (!is->vfilter_mutex) {
+    ffp_mutex_destroy(is->hw_mutex);
     frame_slot_destroy(&is->frame_slot);
     av_free(is);
     return NULL;
@@ -452,6 +467,7 @@ Player *player_create(void) {
   if (!is->rec_mutex) {
     ffp_mutex_destroy(is->vfilter_mutex);
     frame_slot_destroy(&is->frame_slot);
+    ffp_mutex_destroy(is->hw_mutex);
     av_free(is);
     return NULL;
   }
@@ -494,6 +510,9 @@ void player_destroy(Player *player) {
   }
 
   frame_slot_destroy(&player->frame_slot);
+  av_frame_free(&player->hw_transfer_frame);
+  if (player->hw_mutex)
+    ffp_mutex_destroy(player->hw_mutex);
 
   av_free(player->filename);
   av_free(player);
@@ -512,6 +531,62 @@ uint64_t player_latest_seq(Player *player) {
   return player ? frame_slot_seq(&player->frame_slot) : 0;
 }
 
+void player_set_hardware_decode(Player *player, int enabled) {
+  if (!player)
+    return;
+  av_freep(&player->config.hwaccel);
+  if (enabled)
+    player->config.hwaccel = av_strdup("d3d11va");
+}
+
+void player_set_d3d11_device(Player *player, void *device) {
+  if (player)
+    player->external_d3d11_device = device;
+}
+
+void player_set_performance_log(Player *player, int enabled) {
+  if (player)
+    player->performance_log = enabled != 0;
+}
+
+PlayerDecodeBackend player_get_decode_backend(Player *player) {
+  if (!player)
+    return PLAYER_DECODE_SOFTWARE;
+  ffp_mutex_lock(player->hw_mutex);
+  PlayerDecodeBackend backend = player->active_decode_backend;
+  ffp_mutex_unlock(player->hw_mutex);
+  return backend;
+}
+
+int player_is_hardware_decode_active(Player *player) {
+  return player_get_decode_backend(player) != PLAYER_DECODE_SOFTWARE;
+}
+
+const char *player_decode_backend_name(PlayerDecodeBackend backend) {
+  switch (backend) {
+  case PLAYER_DECODE_D3D11VA_QT: return "d3d11va-qt";
+  case PLAYER_DECODE_D3D11VA_SHARED: return "d3d11va-shared";
+  default: return "software";
+  }
+}
+
+size_t player_get_fallback_reason(Player *player, char *buffer,
+                                  size_t buffer_size) {
+  if (!buffer || buffer_size == 0)
+    return 0;
+  buffer[0] = '\0';
+  if (!player)
+    return 0;
+  ffp_mutex_lock(player->hw_mutex);
+  size_t length = strlen(player->hw_fallback_reason);
+  if (length >= buffer_size)
+    length = buffer_size - 1;
+  memcpy(buffer, player->hw_fallback_reason, length);
+  buffer[length] = '\0';
+  ffp_mutex_unlock(player->hw_mutex);
+  return length;
+}
+
 void player_set_log_level(int level) { av_log_set_level(level); }
 
 /* ============================================================================
@@ -521,6 +596,22 @@ void player_set_log_level(int level) { av_log_set_level(level); }
 
 PlayerState player_get_state(Player *player) {
   return player ? player->state : PLAYER_STATE_IDLE;
+}
+
+size_t player_get_error(Player *player, char *buffer, size_t buffer_size) {
+  if (!buffer || buffer_size == 0)
+    return 0;
+  buffer[0] = '\0';
+  if (!player)
+    return 0;
+  ffp_mutex_lock(player->hw_mutex);
+  size_t length = strlen(player->last_error);
+  if (length >= buffer_size)
+    length = buffer_size - 1;
+  memcpy(buffer, player->last_error, length);
+  buffer[length] = '\0';
+  ffp_mutex_unlock(player->hw_mutex);
+  return length;
 }
 
 int player_is_playing(Player *player) {
@@ -576,6 +667,10 @@ double player_get_video_fps(Player *player) {
   AVRational fr = av_guess_frame_rate(player->ic, player->video_st, NULL);
   return av_q2d(fr);
 }
+
+int player_get_width(Player *player) { return player_get_video_width(player); }
+int player_get_height(Player *player) { return player_get_video_height(player); }
+double player_get_fps(Player *player) { return player_get_video_fps(player); }
 
 int player_get_audio_sample_rate(Player *player) {
   if (!player || !player->audio_st)

@@ -1,80 +1,168 @@
-
 #include "player_internal.h"
-#include <libavcodec/avcodec.h>
 
-/**
- * Validates pixel format for HW acceleration
- */
-static enum AVPixelFormat hw_pix_fmt;
+#include <libavutil/error.h>
+#include <libavutil/pixdesc.h>
 
-static enum AVPixelFormat get_hw_format(AVCodecContext *ctx, const enum AVPixelFormat *pix_fmts)
-{
-    const enum AVPixelFormat *p;
+#ifdef _WIN32
+#ifndef COBJMACROS
+#define COBJMACROS
+#endif
+#include <d3d10_1.h>
+#include <libavutil/hwcontext_d3d11va.h>
 
-    for (p = pix_fmts; *p != -1; p++) {
-        if (*p == hw_pix_fmt)
-            return *p;
-    }
+static SRWLOCK shared_device_lock = SRWLOCK_INIT;
+static AVBufferRef *shared_device;
+#endif
 
-    av_log(NULL, AV_LOG_ERROR, "Failed to get HW surface format.\n");
-    return AV_PIX_FMT_NONE;
+static void set_backend(Player *is, PlayerDecodeBackend configured,
+                        PlayerDecodeBackend active, const char *reason) {
+  ffp_mutex_lock(is->hw_mutex);
+  is->configured_decode_backend = configured;
+  is->active_decode_backend = active;
+  av_strlcpy(is->hw_fallback_reason, reason ? reason : "",
+             sizeof(is->hw_fallback_reason));
+  ffp_mutex_unlock(is->hw_mutex);
 }
 
-/**
- * Initialize hardware acceleration for the decoder
- */
-int player_create_hwaccel(Player *is, AVCodecContext *avctx)
-{
-    int ret;
-    enum AVHWDeviceType type;
-    AVBufferRef *device_ctx = NULL;
-    
-    if (!is->config.hwaccel)
-        return 0;
+static enum AVPixelFormat get_hw_format(AVCodecContext *ctx,
+                                        const enum AVPixelFormat *formats) {
+  Player *is = ctx->opaque;
+  for (const enum AVPixelFormat *format = formats;
+       *format != AV_PIX_FMT_NONE; ++format) {
+    if (*format == is->hw_pixel_format) {
+      set_backend(is, is->configured_decode_backend,
+                  is->configured_decode_backend, "");
+      return *format;
+    }
+  }
 
-    /* Find HW device type by name (e.g., "cuda", "dxva2") */
-    type = av_hwdevice_find_type_by_name(is->config.hwaccel);
-    if (type == AV_HWDEVICE_TYPE_NONE) {
-        av_log(NULL, AV_LOG_ERROR, "Device type %s is not supported.\n", is->config.hwaccel);
-        av_log(NULL, AV_LOG_ERROR, "Available device types:");
-        while((type = av_hwdevice_iterate_types(type)) != AV_HWDEVICE_TYPE_NONE)
-            av_log(NULL, AV_LOG_ERROR, " %s", av_hwdevice_get_type_name(type));
-        av_log(NULL, AV_LOG_ERROR, "\n");
-        return AVERROR(ENOTSUP);
+  set_backend(is, is->configured_decode_backend, PLAYER_DECODE_SOFTWARE,
+              "D3D11VA runtime format unavailable");
+  for (const enum AVPixelFormat *format = formats;
+       *format != AV_PIX_FMT_NONE; ++format) {
+    const AVPixFmtDescriptor *descriptor = av_pix_fmt_desc_get(*format);
+    if (descriptor && !(descriptor->flags & AV_PIX_FMT_FLAG_HWACCEL))
+      return *format;
+  }
+  return AV_PIX_FMT_NONE;
+}
+
+static int find_hw_format(const AVCodec *codec, enum AVHWDeviceType type,
+                          enum AVPixelFormat *pixel_format) {
+  for (int index = 0;; ++index) {
+    const AVCodecHWConfig *config = avcodec_get_hw_config(codec, index);
+    if (!config)
+      return AVERROR(ENOTSUP);
+    if ((config->methods & AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX) &&
+        config->device_type == type) {
+      *pixel_format = config->pix_fmt;
+      return 0;
     }
-    
-    /* Create HW device context */
-    /* Note: simplified version, does not derive from Vulkan/SDL/etc yet */
-    ret = av_hwdevice_ctx_create(&device_ctx, type, NULL, NULL, 0);
-    if (ret < 0) {
-        av_log(NULL, AV_LOG_ERROR, "Failed to create specified HW device.\n");
-        return ret;
-    }
-    
-    avctx->hw_device_ctx = av_buffer_ref(device_ctx);
-    av_buffer_unref(&device_ctx);
-    
-    /* Setup get_format callback */
-    /* We need to find the pixel format corresponding to the device type */
-    /* This is a simplification; a full implementation might need more logic depending on config */
-    /* but usually for simple playback checking avcodec_get_hw_config is enough */
-    
-    for (int i = 0;; i++) {
-        const AVCodecHWConfig *config = avcodec_get_hw_config(avctx->codec, i);
-        if (!config) {
-            av_log(NULL, AV_LOG_ERROR, "Decoder %s does not support device type %s.\n",
-                   avctx->codec->name, av_hwdevice_get_type_name(type));
-            return -1;
-        }
-        if (config->methods & AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX &&
-            config->device_type == type) {
-            hw_pix_fmt = config->pix_fmt;
-            break;
-        }
-    }
-    
-    avctx->get_format = get_hw_format;
-    
-    av_log(NULL, AV_LOG_INFO, "Using hardware acceleration: %s\n", is->config.hwaccel);
+  }
+}
+
+#ifdef _WIN32
+static int create_qt_device(void *native_device, AVBufferRef **output) {
+  AVBufferRef *reference = av_hwdevice_ctx_alloc(AV_HWDEVICE_TYPE_D3D11VA);
+  if (!reference)
+    return AVERROR(ENOMEM);
+  AVHWDeviceContext *base = (AVHWDeviceContext *)reference->data;
+  AVD3D11VADeviceContext *d3d = (AVD3D11VADeviceContext *)base->hwctx;
+  d3d->device = (ID3D11Device *)native_device;
+  ID3D11Device_AddRef(d3d->device);
+  ID3D11Device_GetImmediateContext(d3d->device, &d3d->device_context);
+  ID3D10Multithread *multithread = NULL;
+  if (SUCCEEDED(ID3D11DeviceContext_QueryInterface(
+          d3d->device_context, &IID_ID3D10Multithread,
+          (void **)&multithread))) {
+    ID3D10Multithread_SetMultithreadProtected(multithread, TRUE);
+    ID3D10Multithread_Release(multithread);
+  }
+  int result = av_hwdevice_ctx_init(reference);
+  if (result < 0)
+    av_buffer_unref(&reference);
+  else
+    *output = reference;
+  return result;
+}
+
+static int acquire_shared_device(AVBufferRef **output) {
+  int result = 0;
+  AcquireSRWLockExclusive(&shared_device_lock);
+  if (!shared_device)
+    result = av_hwdevice_ctx_create(&shared_device,
+                                    AV_HWDEVICE_TYPE_D3D11VA, NULL, NULL, 0);
+  if (result >= 0 && !(*output = av_buffer_ref(shared_device)))
+    result = AVERROR(ENOMEM);
+  ReleaseSRWLockExclusive(&shared_device_lock);
+  return result;
+}
+#endif
+
+int player_create_hwaccel(Player *is, AVCodecContext *avctx) {
+  if (!is->config.hwaccel)
     return 0;
+
+  enum AVHWDeviceType type = av_hwdevice_find_type_by_name(is->config.hwaccel);
+  if (type == AV_HWDEVICE_TYPE_NONE)
+    return AVERROR(ENOTSUP);
+  int result = find_hw_format(avctx->codec, type, &is->hw_pixel_format);
+  if (result < 0)
+    return result;
+
+  AVBufferRef *device = NULL;
+#ifdef _WIN32
+  if (type == AV_HWDEVICE_TYPE_D3D11VA) {
+    if (is->external_d3d11_device) {
+      result = create_qt_device(is->external_d3d11_device, &device);
+      if (result >= 0)
+        set_backend(is, PLAYER_DECODE_D3D11VA_QT,
+                    PLAYER_DECODE_SOFTWARE, "");
+    }
+    if (!device) {
+      result = acquire_shared_device(&device);
+      if (result >= 0)
+        set_backend(is, PLAYER_DECODE_D3D11VA_SHARED,
+                    PLAYER_DECODE_SOFTWARE,
+                    is->external_d3d11_device
+                        ? "d3d11va-qt setup failed; using shared device"
+                        : "");
+    }
+  } else
+#endif
+  {
+    result = av_hwdevice_ctx_create(&device, type, NULL, NULL, 0);
+  }
+
+  if (result < 0 || !device) {
+    set_backend(is, PLAYER_DECODE_SOFTWARE, PLAYER_DECODE_SOFTWARE,
+                "hardware device setup failed; using software decode");
+    return result < 0 ? result : AVERROR(ENODEV);
+  }
+
+  avctx->hw_device_ctx = device;
+  avctx->opaque = is;
+  avctx->get_format = get_hw_format;
+  return 0;
+}
+
+int player_resolve_hw_frame(Player *is, AVFrame *decoded,
+                            AVFrame **resolved) {
+  *resolved = decoded;
+  if (player_get_decode_backend(is) != PLAYER_DECODE_D3D11VA_SHARED ||
+      decoded->format != is->hw_pixel_format)
+    return 0;
+
+  if (!is->hw_transfer_frame) {
+    is->hw_transfer_frame = av_frame_alloc();
+    if (!is->hw_transfer_frame)
+      return AVERROR(ENOMEM);
+  }
+  av_frame_unref(is->hw_transfer_frame);
+  int result = av_hwframe_transfer_data(is->hw_transfer_frame, decoded, 0);
+  if (result < 0)
+    return result;
+  av_frame_copy_props(is->hw_transfer_frame, decoded);
+  *resolved = is->hw_transfer_frame;
+  return 0;
 }

@@ -32,8 +32,10 @@ VideoItem::~VideoItem() {
 VideoItem::State VideoItem::state() const {
   switch (m_handle.state()) {
   case PLAYER_STATE_OPENING: return Opening;
-  case PLAYER_STATE_PLAYING: return Playing;
-  case PLAYER_STATE_ENDED:   return Ended;
+  case PLAYER_STATE_PLAYING:
+  case PLAYER_STATE_PAUSED:
+  case PLAYER_STATE_NODATA:  return Playing;
+  case PLAYER_STATE_EOF:     return Ended;
   case PLAYER_STATE_ERROR:   return Error;
   default:                   return Idle;
   }

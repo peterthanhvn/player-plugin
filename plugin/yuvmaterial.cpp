@@ -58,7 +58,7 @@ public:
   explicit YuvShader(PlayerPixFmt fmt) {
     setShaderFileName(VertexStage, QStringLiteral(":/shaders/yuv.vert.qsb"));
     setShaderFileName(FragmentStage,
-                      fmt == PLAYER_PIX_BGRA
+                      fmt == PLAYER_PIX_D3D11_NV12
                           ? QStringLiteral(":/shaders/bgra.frag.qsb")
                           : (fmt == PLAYER_PIX_NV12
                                  ? QStringLiteral(":/shaders/yuv_nv12.frag.qsb")
@@ -132,7 +132,7 @@ QSGMaterialType *YuvMaterial::type() const {
   static QSGMaterialType i420Type;
   static QSGMaterialType nv12Type;
   static QSGMaterialType bgraType;
-  return m_format == PLAYER_PIX_BGRA ? &bgraType :
+  return m_format == PLAYER_PIX_D3D11_NV12 ? &bgraType :
          (m_format == PLAYER_PIX_NV12 ? &nv12Type : &i420Type);
 }
 
@@ -162,7 +162,7 @@ void YuvMaterial::setFrame(PlayerFrame *frame, const PlayerFrameInfo &info) {
   const QSize luma(info.width, info.height);
   const QSize chroma((info.width + 1) / 2, (info.height + 1) / 2);
 
-  if (m_format == PLAYER_PIX_BGRA) {
+  if (m_format == PLAYER_PIX_D3D11_NV12) {
     const QSize output = m_renderSize.isEmpty() ? luma : m_renderSize;
     m_planes[0]->setNativeNv12(info.native_texture, info.native_slice, luma,
                                output.boundedTo(luma));

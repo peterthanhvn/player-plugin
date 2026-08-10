@@ -17,6 +17,7 @@
 #include <libavutil/display.h>
 #include <libavutil/fifo.h>
 #include <libavutil/imgutils.h>
+#include <libavutil/hwcontext.h>
 #include <libavutil/opt.h>
 #include <libavutil/samplefmt.h>
 #include <libavutil/time.h>
@@ -352,6 +353,17 @@ struct Player {
   FFPThread *process_tid;
   FrameSlot frame_slot;
 
+  /* Hardware decode state is per player; no pixel-format globals are shared
+   * between cameras. */
+  void *external_d3d11_device;
+  enum AVPixelFormat hw_pixel_format;
+  PlayerDecodeBackend configured_decode_backend;
+  PlayerDecodeBackend active_decode_backend;
+  AVFrame *hw_transfer_frame;
+  FFPMutex *hw_mutex;
+  char hw_fallback_reason[192];
+  int performance_log;
+
   /* Input format */
   const AVInputFormat *iformat;
   AVFormatContext *ic;
@@ -499,6 +511,8 @@ struct Player {
   void *state_callback_data;
   PlayerErrorCallback error_callback;
   void *error_callback_data;
+  int last_error_code;
+  char last_error[256];
   PlayerPositionCallback position_callback;
   void *position_callback_data;
   int position_interval_ms;
@@ -598,6 +612,7 @@ int is_realtime(AVFormatContext *s);
 
 /* Hardware Acceleration */
 int player_create_hwaccel(Player *is, AVCodecContext *avctx);
+int player_resolve_hw_frame(Player *is, AVFrame *decoded, AVFrame **resolved);
 
 /* Stream functions */
 void stream_cycle_channel(Player *is, int codec_type);

@@ -25,7 +25,7 @@ void scheduleDestroy(Player *p) {
   if (!p)
     return;
   ioPool()->start([p] {
-    player_close(p);
+    player_stop(p);
     player_destroy(p);
   });
 }
@@ -105,7 +105,8 @@ void PlayerHandle::setUrl(const QString &url) {
     player_set_hardware_decode(raw, hardwareDecode ? 1 : 0);
     player_set_d3d11_device(raw, d3d11Device);
     player_set_performance_log(raw, performanceLog ? 1 : 0);
-    const int rc = player_open(raw, urlUtf8.constData(), "", 0);
+    const int rc = player_open(raw, urlUtf8.constData(), 0.0,
+                               PLAYER_SOURCE_AUTO, URL_SOURCE_AUTO);
 
     char err[256] = {0};
     player_get_error(raw, err, sizeof(err));

@@ -88,6 +88,12 @@ typedef enum PlayerColorRange {
   PLAYER_RANGE_FULL
 } PlayerColorRange;
 
+typedef enum PlayerDecodeBackend {
+  PLAYER_DECODE_SOFTWARE = 0,
+  PLAYER_DECODE_D3D11VA_QT,
+  PLAYER_DECODE_D3D11VA_SHARED
+} PlayerDecodeBackend;
+
 typedef struct PlayerFrame PlayerFrame;
 
 typedef struct PlayerFrameInfo {
@@ -273,6 +279,15 @@ PLAYER_API int player_set_opt(Player *player, const char *key,
  */
 PLAYER_API void player_destroy(Player *player);
 
+PLAYER_API void player_set_hardware_decode(Player *player, int enabled);
+PLAYER_API void player_set_d3d11_device(Player *player, void *device);
+PLAYER_API void player_set_performance_log(Player *player, int enabled);
+PLAYER_API int player_is_hardware_decode_active(Player *player);
+PLAYER_API PlayerDecodeBackend player_get_decode_backend(Player *player);
+PLAYER_API const char *player_decode_backend_name(PlayerDecodeBackend backend);
+PLAYER_API size_t player_get_fallback_reason(Player *player, char *buffer,
+                                             size_t buffer_size);
+
 /* Acquire the newest frame selected by process_thread after PTS scheduling. */
 PLAYER_API int player_acquire_frame(Player *player, uint64_t last_seq,
                                     PlayerFrame **out);
@@ -401,6 +416,8 @@ PLAYER_API double player_get_speed(Player *player);
  * Get current player state
  */
 PLAYER_API PlayerState player_get_state(Player *player);
+PLAYER_API size_t player_get_error(Player *player, char *buffer,
+                                   size_t buffer_size);
 
 /**
  * Check if currently playing
@@ -456,6 +473,9 @@ PLAYER_API int player_get_video_height(Player *player);
  * Get video frame rate
  */
 PLAYER_API double player_get_video_fps(Player *player);
+PLAYER_API int player_get_width(Player *player);
+PLAYER_API int player_get_height(Player *player);
+PLAYER_API double player_get_fps(Player *player);
 
 /**
  * Get audio sample rate

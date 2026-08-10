@@ -53,7 +53,7 @@ int main(int argc, char **argv) {
 
   char errbuf[256];
 
-  if (player_open(p, url, "", 0) < 0) {
+  if (player_open(p, url, 0.0, PLAYER_SOURCE_AUTO, URL_SOURCE_AUTO) < 0) {
     player_get_error(p, errbuf, sizeof(errbuf));
     fprintf(stderr, "open failed: %s\n", errbuf);
     player_destroy(p);
@@ -67,7 +67,7 @@ int main(int argc, char **argv) {
     if (player_acquire_frame(p, 0, &frame))
       break;
     PlayerState st = player_get_state(p);
-    if (st == PLAYER_STATE_ERROR || st == PLAYER_STATE_ENDED) {
+    if (st == PLAYER_STATE_ERROR || st == PLAYER_STATE_EOF) {
       player_get_error(p, errbuf, sizeof(errbuf));
       fprintf(stderr, "stream stopped before first frame: state=%d %s\n", st,
               errbuf);

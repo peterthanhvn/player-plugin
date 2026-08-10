@@ -146,6 +146,17 @@ int configure_video_filters(AVFilterGraph *graph, Player *is,
           0)
         goto fail;
     }
+  } else if (!(frame->format == AV_PIX_FMT_D3D11 &&
+               player_get_decode_backend(is) == PLAYER_DECODE_D3D11VA_QT)) {
+    /* VideoItem supports these two CPU layouts. Constrain unusual software
+     * outputs (notably 10-bit YUV) inside video_thread, never on the GUI or
+     * render thread. Native Qt-device D3D11 frames bypass this conversion. */
+    const enum AVPixelFormat render_formats[] = {
+        AV_PIX_FMT_YUV420P, AV_PIX_FMT_NV12, AV_PIX_FMT_NONE};
+    if ((ret = av_opt_set_int_list(filt_out, "pix_fmts", render_formats,
+                                   AV_PIX_FMT_NONE,
+                                   AV_OPT_SEARCH_CHILDREN)) < 0)
+      goto fail;
   }
 
   last_filter = filt_out;
@@ -567,6 +578,15 @@ static int get_video_frame(Player *is, AVFrame *frame) {
     return -1;
 
   if (got_picture) {
+    AVFrame *resolved = NULL;
+    int resolve_ret = player_resolve_hw_frame(is, frame, &resolved);
+    if (resolve_ret < 0)
+      return resolve_ret;
+    if (resolved != frame) {
+      av_frame_unref(frame);
+      av_frame_move_ref(frame, resolved);
+    }
+
     double dpts = NAN;
 
     if (frame->pts != AV_NOPTS_VALUE)

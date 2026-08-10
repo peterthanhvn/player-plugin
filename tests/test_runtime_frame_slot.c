@@ -1,0 +1,39 @@
+#include "test_util.h"
+
+#include "frame_slot.h"
+
+#include <libavutil/imgutils.h>
+
+int main(void) {
+  FrameSlot slot;
+  CHECK(frame_slot_init(&slot) == 0);
+
+  AVFrame *source = av_frame_alloc();
+  CHECK(source != NULL);
+  source->format = AV_PIX_FMT_YUV420P;
+  source->width = 64;
+  source->height = 32;
+  source->color_range = AVCOL_RANGE_JPEG;
+  CHECK(av_frame_get_buffer(source, 32) == 0);
+  CHECK(frame_slot_publish(&slot, source) == 0);
+
+  PlayerFrame *frame = NULL;
+  CHECK(frame_slot_acquire(&slot, 0, &frame) == 1);
+  PlayerFrameInfo info;
+  player_frame_info(frame, &info);
+  CHECK(info.width == 64);
+  CHECK(info.height == 32);
+  CHECK(info.format == PLAYER_PIX_I420);
+  CHECK(info.range == PLAYER_RANGE_FULL);
+  CHECK(info.seq == 1);
+  CHECK(info.plane[0] == source->data[0]);
+  player_frame_release(frame);
+
+  source->format = AV_PIX_FMT_YUV420P10LE;
+  CHECK(frame_slot_publish(&slot, source) < 0);
+  CHECK(frame_slot_seq(&slot) == 1);
+
+  av_frame_free(&source);
+  frame_slot_destroy(&slot);
+  TEST_MAIN_END();
+}

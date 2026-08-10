@@ -87,28 +87,17 @@ set(PLAYER_RUNTIME_SOURCES
     ${PLAYER_RUNTIME_DIR}/src/player_source_client.c
     ${PLAYER_RUNTIME_DIR}/src/third_party/cJSON.c)
 
-add_library(player_runtime_port STATIC ${PLAYER_RUNTIME_SOURCES})
-target_compile_definitions(player_runtime_port PRIVATE
-    PLAYER_STATIC _CRT_SECURE_NO_WARNINGS)
-target_include_directories(player_runtime_port
+add_library(player SHARED ${PLAYER_RUNTIME_SOURCES})
+target_compile_definitions(player PRIVATE
+    PLAYER_EXPORTS _CRT_SECURE_NO_WARNINGS)
+target_include_directories(player
     PUBLIC ${PLAYER_RUNTIME_DIR}/include
     PRIVATE ${PLAYER_RUNTIME_DIR}/src)
-target_link_libraries(player_runtime_port PRIVATE ffmpeg ws2_32 bcrypt)
+target_link_libraries(player PRIVATE ffmpeg ws2_32 bcrypt dxguid)
 
 # ============================================================================
 # core — thư viện chia sẻ, C ABI thuần
 # ============================================================================
-
-add_library(player SHARED
-    core/player.c
-    core/hw_decoder.c
-    core/packet_queue.c
-    core/pix_fmt_map.c
-    core/frame_slot.c
-)
-target_compile_definitions(player PRIVATE PLAYER_EXPORTS)
-target_include_directories(player PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/core)
-target_link_libraries(player PRIVATE ffmpeg ws2_32 dxguid)
 
 # ============================================================================
 # tests — biên dịch thẳng file nguồn (pq_*/frame_slot_* không được export)
@@ -134,6 +123,19 @@ add_core_test(test_pix_fmt_map core/pix_fmt_map.c)
 add_core_test(test_frame_slot core/frame_slot.c core/pix_fmt_map.c)
 add_core_test(test_hw_decoder core/hw_decoder.c)
 target_link_libraries(test_hw_decoder PRIVATE dxguid)
+
+add_executable(test_runtime_frame_slot
+    tests/test_runtime_frame_slot.c
+    core/runtime/src/frame_slot.c
+    core/runtime/src/player_compat.c)
+target_compile_definitions(test_runtime_frame_slot PRIVATE PLAYER_STATIC)
+target_include_directories(test_runtime_frame_slot PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/core/runtime/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/core/runtime/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+target_link_libraries(test_runtime_frame_slot PRIVATE ffmpeg)
+add_test(NAME test_runtime_frame_slot COMMAND test_runtime_frame_slot)
+set_tests_properties(test_runtime_frame_slot PROPERTIES TIMEOUT 30)
 
 # ============================================================================
 # tools
