@@ -579,7 +579,9 @@ static int get_video_frame(Player *is, AVFrame *frame) {
 
   if (got_picture) {
     AVFrame *resolved = NULL;
-    int resolve_ret = hw_decoder_resolve_frame(is, frame, &resolved);
+    int native_nv12 = 0;
+    int resolve_ret = hw_decoder_resolve_frame(is->hw_decoder, frame,
+                                                &resolved, &native_nv12);
     if (resolve_ret < 0)
       return resolve_ret;
     if (resolved != frame) {

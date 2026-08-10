@@ -123,6 +123,18 @@ target_include_directories(test_packet_queue PRIVATE
 target_link_libraries(test_packet_queue PRIVATE ffmpeg)
 add_test(NAME test_packet_queue COMMAND test_packet_queue)
 
+add_executable(test_hw_decoder
+    tests/test_hw_decoder.c
+    core/runtime/src/hw_decoder.c
+    core/runtime/src/player_compat.c)
+target_compile_definitions(test_hw_decoder PRIVATE PLAYER_STATIC)
+target_include_directories(test_hw_decoder PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/core/runtime/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/core/runtime/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+target_link_libraries(test_hw_decoder PRIVATE ffmpeg dxguid)
+add_test(NAME test_hw_decoder COMMAND test_hw_decoder)
+
 add_executable(test_player_lifecycle tests/test_player_lifecycle.c)
 target_include_directories(test_player_lifecycle PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/tests)
@@ -132,7 +144,8 @@ add_test(NAME test_player_lifecycle
         "PATH=${CMAKE_BINARY_DIR}/qml/Player;${FFMPEG_ROOT}/bin;C:/msys64/mingw64/bin;$ENV{PATH}"
         $<TARGET_FILE:test_player_lifecycle>)
 
-set_tests_properties(test_frame_slot test_packet_queue test_player_lifecycle
+set_tests_properties(test_frame_slot test_packet_queue test_hw_decoder
+    test_player_lifecycle
     PROPERTIES TIMEOUT 30)
 
 # ============================================================================

@@ -197,10 +197,10 @@ void player_report_error(Player *player, int error_code, const char *fmt,
   vsnprintf(buf, sizeof(buf), fmt, ap);
   va_end(ap);
 
-  ffp_mutex_lock(player->hw_mutex);
+  ffp_mutex_lock(player->state_mutex);
   player->last_error_code = error_code;
   av_strlcpy(player->last_error, buf, sizeof(player->last_error));
-  ffp_mutex_unlock(player->hw_mutex);
+  ffp_mutex_unlock(player->state_mutex);
 
   av_log(NULL, AV_LOG_ERROR, "Player error: %s\n", buf);
 
@@ -418,15 +418,19 @@ Player *player_create(void) {
     av_free(is);
     return NULL;
   }
-  is->hw_mutex = ffp_mutex_create();
-  if (!is->hw_mutex) {
+  is->state_mutex = ffp_mutex_create();
+  if (!is->state_mutex) {
     frame_slot_destroy(&is->frame_slot);
     av_free(is);
     return NULL;
   }
-  is->hw_pixel_format = AV_PIX_FMT_NONE;
-  is->configured_decode_backend = PLAYER_DECODE_SOFTWARE;
-  is->active_decode_backend = PLAYER_DECODE_SOFTWARE;
+  is->hw_decoder = hw_decoder_create();
+  if (!is->hw_decoder) {
+    ffp_mutex_destroy(is->state_mutex);
+    frame_slot_destroy(&is->frame_slot);
+    av_free(is);
+    return NULL;
+  }
 
   /* Apply defaults */
   is->config.audio_volume = 100;
@@ -456,7 +460,8 @@ Player *player_create(void) {
 
   is->vfilter_mutex = ffp_mutex_create();
   if (!is->vfilter_mutex) {
-    ffp_mutex_destroy(is->hw_mutex);
+    hw_decoder_destroy(is->hw_decoder);
+    ffp_mutex_destroy(is->state_mutex);
     frame_slot_destroy(&is->frame_slot);
     av_free(is);
     return NULL;
@@ -467,7 +472,8 @@ Player *player_create(void) {
   if (!is->rec_mutex) {
     ffp_mutex_destroy(is->vfilter_mutex);
     frame_slot_destroy(&is->frame_slot);
-    ffp_mutex_destroy(is->hw_mutex);
+    hw_decoder_destroy(is->hw_decoder);
+    ffp_mutex_destroy(is->state_mutex);
     av_free(is);
     return NULL;
   }
@@ -510,9 +516,9 @@ void player_destroy(Player *player) {
   }
 
   frame_slot_destroy(&player->frame_slot);
-  av_frame_free(&player->hw_transfer_frame);
-  if (player->hw_mutex)
-    ffp_mutex_destroy(player->hw_mutex);
+  hw_decoder_destroy(player->hw_decoder);
+  if (player->state_mutex)
+    ffp_mutex_destroy(player->state_mutex);
 
   av_free(player->filename);
   av_free(player);
@@ -548,13 +554,13 @@ size_t player_get_error(Player *player, char *buffer, size_t buffer_size) {
   buffer[0] = '\0';
   if (!player)
     return 0;
-  ffp_mutex_lock(player->hw_mutex);
+  ffp_mutex_lock(player->state_mutex);
   size_t length = strlen(player->last_error);
   if (length >= buffer_size)
     length = buffer_size - 1;
   memcpy(buffer, player->last_error, length);
   buffer[length] = '\0';
-  ffp_mutex_unlock(player->hw_mutex);
+  ffp_mutex_unlock(player->state_mutex);
   return length;
 }
 

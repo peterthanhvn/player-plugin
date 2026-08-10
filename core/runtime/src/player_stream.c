@@ -272,7 +272,14 @@ int stream_component_open(Player *is, int stream_index) {
   // avctx->err_recognition |= AV_EF_CAREFUL;
 
   if (avctx->codec_type == AVMEDIA_TYPE_VIDEO) {
-    if ((ret = hw_decoder_configure(is, avctx, codec)) < 0) {
+    int wants_d3d11va = is->config.hwaccel &&
+                        !strcmp(is->config.hwaccel, "d3d11va");
+    hw_decoder_set_enabled(is->hw_decoder, wants_d3d11va);
+    if (is->config.hwaccel && !wants_d3d11va)
+      av_log(NULL, AV_LOG_WARNING,
+             "Unsupported hwaccel '%s' in the QRhi pipeline; using software\n",
+             is->config.hwaccel);
+    if ((ret = hw_decoder_configure(is->hw_decoder, avctx, codec)) < 0) {
       av_log(NULL, AV_LOG_WARNING, "Creating HW Accel failed\n");
       /* continue without HW accel */
     }
@@ -437,6 +444,7 @@ void stream_component_close(Player *is, int stream_index) {
   case AVMEDIA_TYPE_VIDEO:
     decoder_abort(&is->viddec, &is->pictq);
     decoder_destroy(&is->viddec);
+    hw_decoder_close(is->hw_decoder);
     break;
   case AVMEDIA_TYPE_SUBTITLE:
     decoder_abort(&is->subdec, &is->subpq);

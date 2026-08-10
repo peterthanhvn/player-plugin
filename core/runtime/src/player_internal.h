@@ -354,15 +354,8 @@ struct Player {
   FFPThread *process_tid;
   FrameSlot frame_slot;
 
-  /* Hardware decode state is per player; no pixel-format globals are shared
-   * between cameras. */
-  void *external_d3d11_device;
-  enum AVPixelFormat hw_pixel_format;
-  PlayerDecodeBackend configured_decode_backend;
-  PlayerDecodeBackend active_decode_backend;
-  AVFrame *hw_transfer_frame;
-  FFPMutex *hw_mutex;
-  char hw_fallback_reason[192];
+  HwDecoder *hw_decoder;
+  FFPMutex *state_mutex; /* protects last_error fields */
   int performance_log;
 
   /* Input format */
