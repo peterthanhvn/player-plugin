@@ -1,5 +1,5 @@
-#ifndef PLAYER_RUNTIME_FRAME_SLOT_H
-#define PLAYER_RUNTIME_FRAME_SLOT_H
+#ifndef PLAYER_CORE_FRAME_SLOT_H
+#define PLAYER_CORE_FRAME_SLOT_H
 
 #include "player.h"
 #include "player_compat.h"

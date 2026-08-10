@@ -1,5 +1,5 @@
-#ifndef PLAYER_RUNTIME_HW_DECODER_H
-#define PLAYER_RUNTIME_HW_DECODER_H
+#ifndef PLAYER_CORE_HW_DECODER_H
+#define PLAYER_CORE_HW_DECODER_H
 
 #include <stddef.h>
 

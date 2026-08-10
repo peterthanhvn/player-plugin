@@ -65,32 +65,32 @@ target_link_libraries(ffmpeg INTERFACE
 # Player core — the only production implementation
 # ============================================================================
 
-set(PLAYER_RUNTIME_DIR ${CMAKE_CURRENT_SOURCE_DIR}/core/runtime)
-set(PLAYER_RUNTIME_SOURCES
-    ${PLAYER_RUNTIME_DIR}/src/player.c
-    ${PLAYER_RUNTIME_DIR}/src/player_threads.c
-    ${PLAYER_RUNTIME_DIR}/src/player_stream.c
-    ${PLAYER_RUNTIME_DIR}/src/player_stats.c
-    ${PLAYER_RUNTIME_DIR}/src/player_record.c
-    ${PLAYER_RUNTIME_DIR}/src/packet_queue.c
-    ${PLAYER_RUNTIME_DIR}/src/frame_queue.c
-    ${PLAYER_RUNTIME_DIR}/src/frame_slot.c
-    ${PLAYER_RUNTIME_DIR}/src/decoder.c
-    ${PLAYER_RUNTIME_DIR}/src/clock.c
-    ${PLAYER_RUNTIME_DIR}/src/hw_decoder.c
-    ${PLAYER_RUNTIME_DIR}/src/player_compat.c
-    ${PLAYER_RUNTIME_DIR}/src/describe_info.c
-    ${PLAYER_RUNTIME_DIR}/src/client.c
-    ${PLAYER_RUNTIME_DIR}/src/player_url.c
-    ${PLAYER_RUNTIME_DIR}/src/player_source_client.c
-    ${PLAYER_RUNTIME_DIR}/src/third_party/cJSON.c)
+set(PLAYER_CORE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/core/player)
+set(PLAYER_CORE_SOURCES
+    ${PLAYER_CORE_DIR}/src/player.c
+    ${PLAYER_CORE_DIR}/src/player_threads.c
+    ${PLAYER_CORE_DIR}/src/player_stream.c
+    ${PLAYER_CORE_DIR}/src/player_stats.c
+    ${PLAYER_CORE_DIR}/src/player_record.c
+    ${PLAYER_CORE_DIR}/src/packet_queue.c
+    ${PLAYER_CORE_DIR}/src/frame_queue.c
+    ${PLAYER_CORE_DIR}/src/frame_slot.c
+    ${PLAYER_CORE_DIR}/src/decoder.c
+    ${PLAYER_CORE_DIR}/src/clock.c
+    ${PLAYER_CORE_DIR}/src/hw_decoder.c
+    ${PLAYER_CORE_DIR}/src/player_compat.c
+    ${PLAYER_CORE_DIR}/src/describe_info.c
+    ${PLAYER_CORE_DIR}/src/client.c
+    ${PLAYER_CORE_DIR}/src/player_url.c
+    ${PLAYER_CORE_DIR}/src/player_source_client.c
+    ${PLAYER_CORE_DIR}/src/third_party/cJSON.c)
 
-add_library(player SHARED ${PLAYER_RUNTIME_SOURCES})
+add_library(player SHARED ${PLAYER_CORE_SOURCES})
 target_compile_definitions(player PRIVATE
     PLAYER_EXPORTS _CRT_SECURE_NO_WARNINGS)
 target_include_directories(player
-    PUBLIC ${PLAYER_RUNTIME_DIR}/include
-    PRIVATE ${PLAYER_RUNTIME_DIR}/src)
+    PUBLIC ${PLAYER_CORE_DIR}/include
+    PRIVATE ${PLAYER_CORE_DIR}/src)
 target_link_libraries(player PRIVATE ffmpeg ws2_32 bcrypt dxguid)
 
 # ============================================================================
@@ -101,36 +101,36 @@ enable_testing()
 
 add_executable(test_frame_slot
     tests/test_frame_slot.c
-    core/runtime/src/frame_slot.c
-    core/runtime/src/player_compat.c)
+    core/player/src/frame_slot.c
+    core/player/src/player_compat.c)
 target_compile_definitions(test_frame_slot PRIVATE PLAYER_STATIC)
 target_include_directories(test_frame_slot PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/core/runtime/include
-    ${CMAKE_CURRENT_SOURCE_DIR}/core/runtime/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/core/player/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/core/player/src
     ${CMAKE_CURRENT_SOURCE_DIR}/tests)
 target_link_libraries(test_frame_slot PRIVATE ffmpeg)
 add_test(NAME test_frame_slot COMMAND test_frame_slot)
 
 add_executable(test_packet_queue
     tests/test_packet_queue.c
-    core/runtime/src/packet_queue.c
-    core/runtime/src/player_compat.c)
+    core/player/src/packet_queue.c
+    core/player/src/player_compat.c)
 target_compile_definitions(test_packet_queue PRIVATE PLAYER_STATIC)
 target_include_directories(test_packet_queue PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/core/runtime/include
-    ${CMAKE_CURRENT_SOURCE_DIR}/core/runtime/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/core/player/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/core/player/src
     ${CMAKE_CURRENT_SOURCE_DIR}/tests)
 target_link_libraries(test_packet_queue PRIVATE ffmpeg)
 add_test(NAME test_packet_queue COMMAND test_packet_queue)
 
 add_executable(test_hw_decoder
     tests/test_hw_decoder.c
-    core/runtime/src/hw_decoder.c
-    core/runtime/src/player_compat.c)
+    core/player/src/hw_decoder.c
+    core/player/src/player_compat.c)
 target_compile_definitions(test_hw_decoder PRIVATE PLAYER_STATIC)
 target_include_directories(test_hw_decoder PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/core/runtime/include
-    ${CMAKE_CURRENT_SOURCE_DIR}/core/runtime/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/core/player/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/core/player/src
     ${CMAKE_CURRENT_SOURCE_DIR}/tests)
 target_link_libraries(test_hw_decoder PRIVATE ffmpeg dxguid)
 add_test(NAME test_hw_decoder COMMAND test_hw_decoder)

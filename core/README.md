@@ -1,12 +1,12 @@
 # Player core
 
-`core/runtime` is the single production implementation of the player. There is
+`core/player` is the single production implementation of the player. There is
 no legacy/alternate core in this repository.
 
 ## Layout
 
 ```text
-core/runtime/
+core/player/
 ├── include/
 │   └── player.h              Public C ABI; no Qt dependency
 └── src/
