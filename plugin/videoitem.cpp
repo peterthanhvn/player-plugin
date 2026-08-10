@@ -90,6 +90,12 @@ void VideoItem::setSourceConfig(const QVariantMap &config) {
   m_openRequest.urlSource = parseUrlSource(config.value(
       QStringLiteral("urlSource"), URL_SOURCE_AUTO));
   m_shownSeq.store(0);
+  m_positionSeq = 0;
+  m_pendingPositionSeq.store(0);
+  m_position = 0.0;
+  m_duration = -1.0;
+  m_seekable = false;
+  emit playbackPositionChanged();
   openCurrentSource();
   emit sourceConfigChanged();
   update();
@@ -110,6 +116,12 @@ void VideoItem::setHardwareDecode(bool enabled) {
   /* Changing pipeline requires reopening the decoder; opening stays off-GUI. */
   if (!m_openRequest.url.isEmpty()) {
     m_shownSeq.store(0);
+    m_positionSeq = 0;
+    m_pendingPositionSeq.store(0);
+    m_position = 0.0;
+    m_duration = -1.0;
+    m_seekable = false;
+    emit playbackPositionChanged();
     if (!enabled || m_deviceProbeStarted.load())
       m_handle.open(m_openRequest);
     else
@@ -148,8 +160,49 @@ void VideoItem::setMaxRenderFps(int fps) {
  * player không, và đã có frame mới hơn cái đang hiện chưa. Item bị che hoặc
  * ngoài viewport không tốn một byte upload nào.
  */
+void VideoItem::consumePendingPosition() {
+  const quint64 versionBefore =
+      m_pendingPositionVersion.load(std::memory_order_acquire);
+  if (versionBefore & 1U)
+    return; // render thread is publishing a new snapshot
+
+  const quint64 seq = m_pendingPositionSeq.load(std::memory_order_acquire);
+  if (seq == 0 || seq == m_positionSeq)
+    return;
+
+  const double position = m_pendingPosition.load(std::memory_order_relaxed);
+  const double duration = m_pendingDuration.load(std::memory_order_relaxed);
+  const bool seekable = m_pendingSeekable.load(std::memory_order_relaxed);
+  const quint64 versionAfter =
+      m_pendingPositionVersion.load(std::memory_order_acquire);
+  if (versionBefore != versionAfter || (versionAfter & 1U))
+    return;
+
+  m_positionSeq = seq;
+  m_position = position;
+  m_duration = duration;
+  m_seekable = seekable;
+  emit playbackPositionChanged();
+}
+
+void VideoItem::publishFramePosition(
+    const PlayerFrameInfo &info, const std::shared_ptr<Player> &player) {
+  m_pendingPositionVersion.fetch_add(1, std::memory_order_acq_rel);
+  m_pendingPosition.store(qIsFinite(info.pts) ? info.pts : 0.0,
+                          std::memory_order_relaxed);
+  m_pendingDuration.store(qIsFinite(info.total_duration)
+                              ? info.total_duration
+                              : -1.0,
+                          std::memory_order_relaxed);
+  m_pendingSeekable.store(player_is_seekable(player.get()) != 0,
+                          std::memory_order_relaxed);
+  m_pendingPositionSeq.store(info.seq, std::memory_order_relaxed);
+  m_pendingPositionVersion.fetch_add(1, std::memory_order_release);
+}
+
 bool VideoItem::maybeUpdate(qint64) {
   m_handle.pollState();
+  consumePendingPosition();
 
   if (!isVisible() || width() <= 0 || height() <= 0)
     return false;
@@ -204,6 +257,7 @@ QSGNode *VideoItem::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
 
   PlayerFrameInfo info;
   player_frame_info(frame, &info);
+  publishFramePosition(info, p);
 
   const qreal dpr = window() ? window()->effectiveDevicePixelRatio() : 1.0;
 

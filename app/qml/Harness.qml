@@ -6,12 +6,21 @@ Rectangle {
     color: "#111"
 
     property var sourceConfig: ({})
+    property real playbackPosition: 0.0
+    property real playbackDuration: -1.0
+    property bool playbackSeekable: false
 
     VideoItem {
         id: video
         anchors.fill: parent
         anchors.margins: 12
         sourceConfig: root.sourceConfig
+
+        onPlaybackPositionChanged: {
+            root.playbackPosition = position
+            root.playbackDuration = duration
+            root.playbackSeekable = seekable
+        }
     }
 
     Text {
@@ -23,6 +32,10 @@ Rectangle {
             case VideoItem.Opening: return "Connecting…"
             case VideoItem.Playing: return video.sourceWidth + "x" + video.sourceHeight
                                            + " @ " + video.fps.toFixed(1) + " fps"
+                                           + (root.playbackDuration > 0
+                                              ? "  " + root.playbackPosition.toFixed(1)
+                                                + " / " + root.playbackDuration.toFixed(1) + " s"
+                                              : "")
             case VideoItem.Ended:   return "Stream ended"
             case VideoItem.Error:   return "Error: " + video.errorString
             default:                return "Idle"

@@ -23,6 +23,9 @@ class VideoItem : public QQuickItem {
   Q_PROPERTY(int sourceWidth READ sourceWidth NOTIFY frameGeometryChanged)
   Q_PROPERTY(int sourceHeight READ sourceHeight NOTIFY frameGeometryChanged)
   Q_PROPERTY(double fps READ fps NOTIFY frameGeometryChanged)
+  Q_PROPERTY(double position READ position NOTIFY playbackPositionChanged)
+  Q_PROPERTY(double duration READ duration NOTIFY playbackPositionChanged)
+  Q_PROPERTY(bool seekable READ seekable NOTIFY playbackPositionChanged)
   Q_PROPERTY(FillMode fillMode READ fillMode WRITE setFillMode NOTIFY fillModeChanged)
   Q_PROPERTY(int maxRenderFps READ maxRenderFps WRITE setMaxRenderFps NOTIFY maxRenderFpsChanged)
 
@@ -52,6 +55,9 @@ public:
   int    sourceWidth() const { return m_sourceWidth; }
   int    sourceHeight() const { return m_sourceHeight; }
   double fps() const { return m_fps; }
+  double position() const { return m_position; }
+  double duration() const { return m_duration; }
+  bool seekable() const { return m_seekable; }
 
   FillMode fillMode() const { return m_fillMode; }
   void     setFillMode(FillMode m);
@@ -69,6 +75,7 @@ signals:
   void stateChanged(State state);
   void decodeBackendChanged();
   void frameGeometryChanged();
+  void playbackPositionChanged();
   void fillModeChanged();
   void maxRenderFpsChanged();
 
@@ -79,6 +86,9 @@ protected:
 private:
   void refreshSourceInfo();
   void openCurrentSource();
+  void consumePendingPosition();
+  void publishFramePosition(const PlayerFrameInfo &info,
+                            const std::shared_ptr<Player> &player);
 
   PlayerHandle m_handle;
   QVariantMap       m_sourceConfig;
@@ -90,9 +100,18 @@ private:
 
   int    m_sourceWidth = 0, m_sourceHeight = 0;
   double m_fps = 0.0;
+  double m_position = 0.0;
+  double m_duration = -1.0;
+  bool m_seekable = false;
+  quint64 m_positionSeq = 0;
 
   /* Render thread ghi, GUI thread đọc → phải nguyên tử. */
   std::atomic<quint64> m_shownSeq{0};
+  std::atomic<quint64> m_pendingPositionVersion{0};
+  std::atomic<quint64> m_pendingPositionSeq{0};
+  std::atomic<double>  m_pendingPosition{0.0};
+  std::atomic<double>  m_pendingDuration{-1.0};
+  std::atomic<bool>    m_pendingSeekable{false};
   std::atomic<void *>  m_d3d11Device{nullptr};
   std::atomic<bool>    m_deviceProbeStarted{false};
 

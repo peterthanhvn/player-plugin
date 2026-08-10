@@ -16,7 +16,7 @@ int main(void) {
   source->height = 32;
   source->color_range = AVCOL_RANGE_JPEG;
   CHECK(av_frame_get_buffer(source, 32) == 0);
-  CHECK(frame_slot_publish(&slot, source) == 0);
+  CHECK(frame_slot_publish(&slot, source, 12.5, 0.04, 120.0) == 0);
 
   PlayerFrame *frame = NULL;
   CHECK(frame_slot_acquire(&slot, 0, &frame) == 1);
@@ -27,11 +27,14 @@ int main(void) {
   CHECK(info.format == PLAYER_PIX_I420);
   CHECK(info.range == PLAYER_RANGE_FULL);
   CHECK(info.seq == 1);
+  CHECK(info.pts == 12.5);
+  CHECK(info.duration == 0.04);
+  CHECK(info.total_duration == 120.0);
   CHECK(info.plane[0] == source->data[0]);
   player_frame_release(frame);
 
   source->format = AV_PIX_FMT_YUV420P10LE;
-  CHECK(frame_slot_publish(&slot, source) < 0);
+  CHECK(frame_slot_publish(&slot, source, 0.0, 0.0, -1.0) < 0);
   CHECK(frame_slot_seq(&slot) == 1);
 
   av_frame_free(&source);

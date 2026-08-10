@@ -58,7 +58,8 @@ void frame_slot_destroy(FrameSlot *slot) {
   slot->mutex = NULL;
 }
 
-int frame_slot_publish(FrameSlot *slot, AVFrame *source) {
+int frame_slot_publish(FrameSlot *slot, AVFrame *source, double pts,
+                       double duration, double total_duration) {
   PlayerPixFmt format = map_pixel_format(source);
   if (format == PLAYER_PIX_NONE)
     return -1;
@@ -77,6 +78,9 @@ int frame_slot_publish(FrameSlot *slot, AVFrame *source) {
   published->range = source->color_range == AVCOL_RANGE_JPEG
                          ? PLAYER_RANGE_FULL
                          : PLAYER_RANGE_LIMITED;
+  published->pts = pts;
+  published->duration = duration;
+  published->total_duration = total_duration;
 
   ffp_mutex_lock(slot->mutex);
   published->seq = ++slot->seq;
@@ -114,6 +118,9 @@ void player_frame_info(const PlayerFrame *frame, PlayerFrameInfo *info) {
   info->format = frame->format;
   info->range = frame->range;
   info->seq = frame->seq;
+  info->pts = frame->pts;
+  info->duration = frame->duration;
+  info->total_duration = frame->total_duration;
   if (frame->format == PLAYER_PIX_D3D11_NV12) {
     info->native_texture = frame->frame->data[0];
     info->native_slice = (unsigned int)(uintptr_t)frame->frame->data[1];

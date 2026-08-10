@@ -12,6 +12,9 @@ struct PlayerFrame {
   PlayerPixFmt format;
   PlayerColorRange range;
   uint64_t seq;
+  double pts;
+  double duration;
+  double total_duration;
 };
 
 typedef struct FrameSlot {
@@ -22,7 +25,8 @@ typedef struct FrameSlot {
 
 int frame_slot_init(FrameSlot *slot);
 void frame_slot_destroy(FrameSlot *slot);
-int frame_slot_publish(FrameSlot *slot, AVFrame *source);
+int frame_slot_publish(FrameSlot *slot, AVFrame *source, double pts,
+                       double duration, double total_duration);
 int frame_slot_acquire(FrameSlot *slot, uint64_t last_seq, PlayerFrame **out);
 uint64_t frame_slot_seq(FrameSlot *slot);
 

@@ -15,6 +15,9 @@ Rectangle {
     property bool   hardwareDecode: false
     property bool   performanceLog: false
     property bool   zoomed: false
+    property real   playbackPosition: 0.0
+    property real   playbackDuration: -1.0
+    property bool   playbackSeekable: false
 
     signal closeRequested()
     signal zoomToggled()
@@ -38,6 +41,11 @@ Rectangle {
         onDecodeBackendChanged: {
             console.log("VideoItem decode backend:", cell.cameraName,
                         decodeBackend, fallbackReason)
+        }
+        onPlaybackPositionChanged: {
+            cell.playbackPosition = position
+            cell.playbackDuration = duration
+            cell.playbackSeekable = seekable
         }
     }
 
@@ -65,7 +73,11 @@ Rectangle {
             case VideoItem.Opening: return cell.cameraName + " — đang kết nối…"
             case VideoItem.Playing: return cell.cameraName + "  " +
                                            video.sourceWidth + "x" + video.sourceHeight +
-                                           "  [" + video.decodeBackend + "]"
+                                           "  [" + video.decodeBackend + "]" +
+                                           (cell.playbackDuration > 0
+                                            ? "  " + cell.playbackPosition.toFixed(1) +
+                                              " / " + cell.playbackDuration.toFixed(1) + " s"
+                                            : "")
             case VideoItem.Ended:   return cell.cameraName + " — hết luồng"
             case VideoItem.Error:   return cell.cameraName + " — MẤT TÍN HIỆU"
             default:                return cell.cameraName

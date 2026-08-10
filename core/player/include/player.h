@@ -105,6 +105,9 @@ typedef struct PlayerFrameInfo {
   void *native_texture;
   unsigned int native_slice;
   uint64_t seq;
+  double pts;
+  double duration;
+  double total_duration;
 } PlayerFrameInfo;
 
 typedef struct PlayerFrameRef {
