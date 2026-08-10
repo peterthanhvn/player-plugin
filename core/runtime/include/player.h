@@ -75,6 +75,32 @@ typedef enum PlayerPixelFormat {
   PLAYER_PIX_FMT_BGRA
 } PlayerPixelFormat;
 
+/* Render-facing formats published by the latest-frame slot. */
+typedef enum PlayerPixFmt {
+  PLAYER_PIX_NONE = 0,
+  PLAYER_PIX_I420,
+  PLAYER_PIX_NV12,
+  PLAYER_PIX_D3D11_NV12
+} PlayerPixFmt;
+
+typedef enum PlayerColorRange {
+  PLAYER_RANGE_LIMITED = 0,
+  PLAYER_RANGE_FULL
+} PlayerColorRange;
+
+typedef struct PlayerFrame PlayerFrame;
+
+typedef struct PlayerFrameInfo {
+  int width, height;
+  PlayerPixFmt format;
+  PlayerColorRange range;
+  const uint8_t *plane[3];
+  int linesize[3];
+  void *native_texture;
+  unsigned int native_slice;
+  uint64_t seq;
+} PlayerFrameInfo;
+
 typedef struct PlayerFrameRef {
   uint8_t
       *data[4];    /* Plane pointers (zero-copy, points into internal buffer) */
@@ -247,6 +273,14 @@ PLAYER_API int player_set_opt(Player *player, const char *key,
  */
 PLAYER_API void player_destroy(Player *player);
 
+/* Acquire the newest frame selected by process_thread after PTS scheduling. */
+PLAYER_API int player_acquire_frame(Player *player, uint64_t last_seq,
+                                    PlayerFrame **out);
+PLAYER_API uint64_t player_latest_seq(Player *player);
+PLAYER_API void player_frame_info(const PlayerFrame *frame,
+                                  PlayerFrameInfo *info);
+PLAYER_API void player_frame_release(PlayerFrame *frame);
+
 /* ============================================================================
  * PLAYBACK CONTROL
  * ============================================================================
@@ -401,8 +435,8 @@ PLAYER_API int player_is_realtime(Player *player);
 PLAYER_API int player_get_frame(Player *player,
                                       PlayerFrameRef *frame);
 
-PLAYER_API void player_frame_release(Player *player,
-                                           PlayerFrameRef *frame);
+PLAYER_API void player_frame_ref_release(Player *player,
+                                         PlayerFrameRef *frame);
 /* ============================================================================
  * STREAM INFO
  * ============================================================================

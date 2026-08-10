@@ -21,6 +21,16 @@ get_filename_component(PLAYER_THIRDPARTY_DIR
 set(FFMPEG_ROOT "${PLAYER_THIRDPARTY_DIR}/ffmpeg/install" CACHE PATH
     "FFmpeg 7 install prefix (contains include/ and bin/*.lib)")
 
+# These values depend on FFMPEG_ROOT. Clear stale find_* cache entries so a
+# moved submodule can never silently link against a system-wide FFmpeg.
+unset(FFMPEG_INCLUDE_DIR CACHE)
+unset(AVCODEC_LIB CACHE)
+unset(AVFORMAT_LIB CACHE)
+unset(AVFILTER_LIB CACHE)
+unset(AVUTIL_LIB CACHE)
+unset(SWSCALE_LIB CACHE)
+unset(SWRESAMPLE_LIB CACHE)
+
 find_path(FFMPEG_INCLUDE_DIR libavcodec/avcodec.h
     HINTS "${FFMPEG_ROOT}/include" NO_DEFAULT_PATH)
 find_library(AVCODEC_LIB    avcodec    HINTS "${FFMPEG_ROOT}/bin" "${FFMPEG_ROOT}/lib" NO_DEFAULT_PATH)
@@ -66,6 +76,7 @@ set(PLAYER_RUNTIME_SOURCES
     ${PLAYER_RUNTIME_DIR}/src/player_record.c
     ${PLAYER_RUNTIME_DIR}/src/packet_queue.c
     ${PLAYER_RUNTIME_DIR}/src/frame_queue.c
+    ${PLAYER_RUNTIME_DIR}/src/frame_slot.c
     ${PLAYER_RUNTIME_DIR}/src/decoder.c
     ${PLAYER_RUNTIME_DIR}/src/clock.c
     ${PLAYER_RUNTIME_DIR}/src/player_hwaccel.c

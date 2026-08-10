@@ -24,6 +24,7 @@
 #include <libswscale/swscale.h>
 
 #include "player_stats.h"
+#include "frame_slot.h"
 
 
 #define MAX_QUEUE_SIZE (15 * 1024 * 1024)
@@ -349,6 +350,7 @@ struct Player {
   /* Thread management */
   FFPThread *read_tid;
   FFPThread *process_tid;
+  FrameSlot frame_slot;
 
   /* Input format */
   const AVInputFormat *iformat;

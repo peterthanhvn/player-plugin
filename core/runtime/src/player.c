@@ -409,6 +409,11 @@ Player *player_create(void) {
   if (!is)
     return NULL;
 
+  if (frame_slot_init(&is->frame_slot) < 0) {
+    av_free(is);
+    return NULL;
+  }
+
   /* Apply defaults */
   is->config.audio_volume = 100;
   is->config.sync_mode = PLAYER_SYNC_VIDEO_MASTER;
@@ -437,6 +442,7 @@ Player *player_create(void) {
 
   is->vfilter_mutex = ffp_mutex_create();
   if (!is->vfilter_mutex) {
+    frame_slot_destroy(&is->frame_slot);
     av_free(is);
     return NULL;
   }
@@ -445,6 +451,7 @@ Player *player_create(void) {
   is->rec_mutex = ffp_mutex_create();
   if (!is->rec_mutex) {
     ffp_mutex_destroy(is->vfilter_mutex);
+    frame_slot_destroy(&is->frame_slot);
     av_free(is);
     return NULL;
   }
@@ -486,9 +493,23 @@ void player_destroy(Player *player) {
     player->rec_mutex = NULL;
   }
 
+  frame_slot_destroy(&player->frame_slot);
+
   av_free(player->filename);
   av_free(player);
   av_log(NULL, AV_LOG_INFO, "Player destroyed\n");
+}
+
+int player_acquire_frame(Player *player, uint64_t last_seq,
+                         PlayerFrame **out) {
+  if (!out)
+    return 0;
+  *out = NULL;
+  return player ? frame_slot_acquire(&player->frame_slot, last_seq, out) : 0;
+}
+
+uint64_t player_latest_seq(Player *player) {
+  return player ? frame_slot_seq(&player->frame_slot) : 0;
 }
 
 void player_set_log_level(int level) { av_log_set_level(level); }
@@ -817,7 +838,7 @@ int player_get_frame(Player *player, PlayerFrameRef *frame_ref) {
 
 /* Release frame reference. Currently a no-op since frames are managed
  * by the internal frame queue. Provided for API symmetry and future use. */
-void player_frame_release(Player *player, PlayerFrameRef *frame_ref) {
+void player_frame_ref_release(Player *player, PlayerFrameRef *frame_ref) {
   (void)player;
   if (frame_ref) {
     memset(frame_ref, 0, sizeof(PlayerFrameRef));
