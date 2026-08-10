@@ -62,9 +62,7 @@ target_link_libraries(ffmpeg INTERFACE
     ${SWSCALE_LIB} ${SWRESAMPLE_LIB})
 
 # ============================================================================
-# Ported production core — compiled separately until the FrameSlot/Qt adapter
-# is complete. Keeping this target isolated lets us verify that the copied core
-# remains buildable while the existing QML player continues to run.
+# Player core — the only production implementation
 # ============================================================================
 
 set(PLAYER_RUNTIME_DIR ${CMAKE_CURRENT_SOURCE_DIR}/core/runtime)
@@ -96,46 +94,46 @@ target_include_directories(player
 target_link_libraries(player PRIVATE ffmpeg ws2_32 bcrypt dxguid)
 
 # ============================================================================
-# core — thư viện chia sẻ, C ABI thuần
-# ============================================================================
-
-# ============================================================================
-# tests — biên dịch thẳng file nguồn (pq_*/frame_slot_* không được export)
+# Tests
 # ============================================================================
 
 enable_testing()
 
-# Helper: mỗi test là một exe nhỏ, PLAYER_STATIC để PLAYER_API rỗng
-function(add_core_test name)
-    add_executable(${name} tests/${name}.c ${ARGN})
-    target_compile_definitions(${name} PRIVATE PLAYER_STATIC)
-    target_include_directories(${name} PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR}/core
-        ${CMAKE_CURRENT_SOURCE_DIR}/tests)
-    target_link_libraries(${name} PRIVATE ffmpeg)
-    add_test(NAME ${name} COMMAND ${name})
-    set_tests_properties(${name} PROPERTIES TIMEOUT 30)
-endfunction()
-
-add_core_test(test_thread_compat)
-add_core_test(test_packet_queue core/packet_queue.c)
-add_core_test(test_pix_fmt_map core/pix_fmt_map.c)
-add_core_test(test_frame_slot core/frame_slot.c core/pix_fmt_map.c)
-add_core_test(test_hw_decoder core/hw_decoder.c)
-target_link_libraries(test_hw_decoder PRIVATE dxguid)
-
-add_executable(test_runtime_frame_slot
-    tests/test_runtime_frame_slot.c
+add_executable(test_frame_slot
+    tests/test_frame_slot.c
     core/runtime/src/frame_slot.c
     core/runtime/src/player_compat.c)
-target_compile_definitions(test_runtime_frame_slot PRIVATE PLAYER_STATIC)
-target_include_directories(test_runtime_frame_slot PRIVATE
+target_compile_definitions(test_frame_slot PRIVATE PLAYER_STATIC)
+target_include_directories(test_frame_slot PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/core/runtime/include
     ${CMAKE_CURRENT_SOURCE_DIR}/core/runtime/src
     ${CMAKE_CURRENT_SOURCE_DIR}/tests)
-target_link_libraries(test_runtime_frame_slot PRIVATE ffmpeg)
-add_test(NAME test_runtime_frame_slot COMMAND test_runtime_frame_slot)
-set_tests_properties(test_runtime_frame_slot PROPERTIES TIMEOUT 30)
+target_link_libraries(test_frame_slot PRIVATE ffmpeg)
+add_test(NAME test_frame_slot COMMAND test_frame_slot)
+
+add_executable(test_packet_queue
+    tests/test_packet_queue.c
+    core/runtime/src/packet_queue.c
+    core/runtime/src/player_compat.c)
+target_compile_definitions(test_packet_queue PRIVATE PLAYER_STATIC)
+target_include_directories(test_packet_queue PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/core/runtime/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/core/runtime/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+target_link_libraries(test_packet_queue PRIVATE ffmpeg)
+add_test(NAME test_packet_queue COMMAND test_packet_queue)
+
+add_executable(test_player_lifecycle tests/test_player_lifecycle.c)
+target_include_directories(test_player_lifecycle PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+target_link_libraries(test_player_lifecycle PRIVATE player)
+add_test(NAME test_player_lifecycle
+    COMMAND ${CMAKE_COMMAND} -E env
+        "PATH=${CMAKE_BINARY_DIR}/qml/Player;${FFMPEG_ROOT}/bin;C:/msys64/mingw64/bin;$ENV{PATH}"
+        $<TARGET_FILE:test_player_lifecycle>)
+
+set_tests_properties(test_frame_slot test_packet_queue test_player_lifecycle
+    PROPERTIES TIMEOUT 30)
 
 # ============================================================================
 # tools

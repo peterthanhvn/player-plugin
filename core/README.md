@@ -1,43 +1,50 @@
-# Core architecture
+# Player core
 
-The core exposes a small C ABI through `player.h`. FFmpeg and platform-specific
-types must remain private to the implementation modules.
+`core/runtime` is the single production implementation of the player. There is
+no legacy/alternate core in this repository.
 
-## Modules
-
-- `player.c`: player lifecycle, RTSP demux, read/decode threads and public API.
-- `hw_decoder.c`: D3D11VA device creation, backend fallback, decoder opening and
-  hardware-frame normalization. This is the only core module that includes
-  D3D11 headers.
-- `packet_queue.c`: bounded packet handoff from the read thread to the decode
-  thread.
-- `frame_slot.c`: reference-counted latest-frame publication to renderers.
-- `pix_fmt_map.c`: maps FFmpeg pixel formats to the public renderer formats.
-- `thread_compat.h`: the minimal Win32 synchronization/thread abstraction used
-  by the C core.
-
-## Dependency direction
+## Layout
 
 ```text
-player.h                    public, no FFmpeg/platform types
-   ↑
-player.c                    orchestration and C API
-   ├── hw_decoder.c         D3D11VA + software fallback
-   ├── packet_queue.c       packet ownership
-   ├── frame_slot.c         frame ownership
-   └── pix_fmt_map.c        format normalization
+core/runtime/
+├── include/
+│   └── player.h              Public C ABI; no Qt dependency
+└── src/
+    ├── player.c              Lifecycle, public API and configuration
+    ├── player_stream.c       Open/close, demux and stream selection
+    ├── player_threads.c      Decode, filter, PTS scheduling and delivery
+    ├── decoder.c             FFmpeg send/receive decode loop
+    ├── packet_queue.c        Compressed-packet ownership and backpressure
+    ├── frame_queue.c         PTS-ordered decoded-frame queues
+    ├── frame_slot.c/.h       Latest scheduled frame for VideoItem
+    ├── hw_decoder.c/.h       D3D11VA setup, fallback and frame transfer
+    ├── player_record.c       Packet remux recording
+    ├── player_source_client.c Custom client packet source adapter
+    ├── client.c/.h           Client transport
+    ├── player_compat.c/.h    Platform threads and synchronization
+    └── third_party/          Vendored implementation details
 ```
 
-`hw_decoder.h` is internal. UI/plugin code must query backend state only through
-the functions exported by `player.h`.
-
-## Hardware fallback
+## Video path
 
 ```text
-Qt D3D11 device → shared FFmpeg D3D11 device → software decoder
+source → packet_queue → decoder → video filter → frame_queue
+       → process_thread (PTS) → frame_slot → VideoItem → QRhi
 ```
 
-Only `d3d11va-qt` produces native frames that the renderer can consume without
-a CPU download. `d3d11va-shared` still decodes on hardware, then normalizes the
-frame through `av_hwframe_transfer_data()` because it belongs to another D3D11
-device.
+`process_thread` is the only FrameSlot publisher. Decode threads never publish
+frames directly.
+
+## Hardware decode ownership
+
+All D3D11VA code belongs to `hw_decoder.c`; other modules call the small
+interface declared by `hw_decoder.h`.
+
+```text
+d3d11va-qt → d3d11va-shared → software
+```
+
+- `d3d11va-qt` retains the native texture for QRhi rendering.
+- `d3d11va-shared` downloads into a CPU frame because its texture is owned by a
+  different D3D11 device.
+- software/unusual formats are normalized to I420 or NV12 in `video_thread`.
