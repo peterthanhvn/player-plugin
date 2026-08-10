@@ -26,7 +26,8 @@
   Thư mục Qt msvc2022_64. Bỏ trống thì tự dò trong C:\Qt.
 
 .PARAMETER FfmpegRoot
-  Thư mục FFmpeg có include/ và lib/. Mặc định C:/ffmpeg.
+  Thư mục FFmpeg có include/ và bin/*.lib. Mặc định dùng sibling
+  ../ffmpeg/install.
 
 .EXAMPLE
   .\build.ps1
@@ -44,12 +45,15 @@ param(
     [switch]$NoPlugin,
     [switch]$Test,
     [string]$QtRoot = "",
-    [string]$FfmpegRoot = "C:/ffmpeg"
+    [string]$FfmpegRoot = ""
 )
 
 $ErrorActionPreference = "Stop"
 $root  = $PSScriptRoot
 $build = Join-Path $root "build"
+if (-not $FfmpegRoot) {
+    $FfmpegRoot = Join-Path (Split-Path $root -Parent) "ffmpeg/install"
+}
 
 function Write-Step($msg) { Write-Host "==> $msg" -ForegroundColor Cyan }
 function Write-Note($msg) { Write-Host "    $msg" -ForegroundColor DarkGray }
@@ -66,9 +70,10 @@ if (-not (Test-Path (Join-Path $FfmpegRoot "include/libavcodec/avcodec.h"))) {
 }
 
 # Core build bằng MSVC nên cần import lib .lib, không dùng được .dll.a của MinGW.
-if (-not (Test-Path (Join-Path $FfmpegRoot "lib/avcodec.lib"))) {
+if (-not (Test-Path (Join-Path $FfmpegRoot "bin/avcodec.lib")) -and
+    -not (Test-Path (Join-Path $FfmpegRoot "lib/avcodec.lib"))) {
     Fail @"
-$FfmpegRoot/lib thiếu avcodec.lib.
+$FfmpegRoot thiếu bin/avcodec.lib hoặc lib/avcodec.lib.
 Bản FFmpeg này có vẻ chỉ kèm .dll.a (dạng MinGW). Project build bằng MSVC nên
 cần bản shared có kèm .lib — tải bản 'shared' từ gyan.dev hoặc BtbN.
 "@

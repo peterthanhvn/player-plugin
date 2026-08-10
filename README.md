@@ -5,8 +5,8 @@ handle đếm tham chiếu; consumer tự upload lên GPU. Không còn đường
 
 ## Build
 
-Yêu cầu: MSVC 2022 x64, CMake ≥ 3.21, FFmpeg (shared, có file `.lib` của MSVC)
-tại `C:/ffmpeg`.
+Yêu cầu: MSVC 2022 x64, CMake ≥ 3.21. FFmpeg 7 mặc định được lấy từ sibling
+`../ffmpeg/install`.
 
 ```powershell
 .\build.ps1                 # core + plugin QML, Release
@@ -39,7 +39,8 @@ Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
 hoặc gọi thẳng cmake, đúng những gì `build.ps1` làm:
 
 ```powershell
-cmake -G "Visual Studio 17 2022" -A x64 -S . -B build -DFFMPEG_ROOT=C:/ffmpeg
+cmake -G "Visual Studio 17 2022" -A x64 -S . -B build `
+      -DFFMPEG_ROOT=../ffmpeg/install
 cmake --build build --config Release --parallel
 ```
 
@@ -55,7 +56,7 @@ ctest --test-dir build -C Release --output-on-failure
 ## Kiểm chứng nhanh, không cần Qt
 
 ```powershell
-$env:PATH = "C:\ffmpeg\bin;$env:PATH"
+$env:PATH = "..\ffmpeg\install\bin;$env:PATH"
 .\build\Release\probe_frame.exe <url-hoặc-file> out.ppm
 ```
 
@@ -79,7 +80,7 @@ Cần thêm Qt 6.7.3 msvc2022_64 lúc cấu hình:
 
 ```powershell
 cmake -G "Visual Studio 17 2022" -A x64 -S . -B build `
-      -DFFMPEG_ROOT=C:/ffmpeg `
+      -DFFMPEG_ROOT=../ffmpeg/install `
       -DCMAKE_PREFIX_PATH=C:/Qt/6.7.3/msvc2022_64
 cmake --build build --config Release --parallel
 ```

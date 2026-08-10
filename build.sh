@@ -24,7 +24,7 @@ CLEAN=0
 RUN_TESTS=0
 NO_PLUGIN=0
 QT_ROOT=""
-FFMPEG_ROOT="C:/ffmpeg"
+FFMPEG_ROOT="$ROOT/../ffmpeg/install"
 
 # ---------------------------------------------------------------------------
 
@@ -75,9 +75,11 @@ ffmpeg_unix="$(cygpath -u "$FFMPEG_ROOT" 2>/dev/null || printf '%s' "$FFMPEG_ROO
     fail "Không thấy header FFmpeg ở $FFMPEG_ROOT/include. Dùng --ffmpeg-root <đường dẫn>."
 
 # Core build bằng MSVC nên cần import lib .lib, không dùng được .dll.a của MinGW.
-[ -f "$ffmpeg_unix/lib/avcodec.lib" ] || fail "$FFMPEG_ROOT/lib thiếu avcodec.lib.
-Bản FFmpeg này có vẻ chỉ kèm .dll.a (dạng MinGW). Project build bằng MSVC nên cần
-bản shared có kèm .lib — tải bản 'shared' từ gyan.dev hoặc BtbN."
+if [ ! -f "$ffmpeg_unix/bin/avcodec.lib" ] && \
+   [ ! -f "$ffmpeg_unix/lib/avcodec.lib" ]; then
+    fail "$FFMPEG_ROOT thiếu bin/avcodec.lib hoặc lib/avcodec.lib.
+Project build bằng MSVC nên cần import library .lib."
+fi
 
 note "FFmpeg: $FFMPEG_ROOT"
 

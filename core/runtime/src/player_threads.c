@@ -94,13 +94,11 @@ int configure_video_filters(AVFilterGraph *graph, Player *is,
   graph->nb_threads = is->config.filter_nbthreads;
 
   snprintf(buffersrc_args, sizeof(buffersrc_args),
-           "video_size=%dx%d:pix_fmt=%d:time_base=%d/%d:pixel_aspect=%d/%d:"
-           "colorspace=%d:range=%d",
+           "video_size=%dx%d:pix_fmt=%d:time_base=%d/%d:pixel_aspect=%d/%d",
            frame->width, frame->height, frame->format,
            is->video_st->time_base.num, is->video_st->time_base.den,
            codecpar->sample_aspect_ratio.num,
-           FFMAX(codecpar->sample_aspect_ratio.den, 1), frame->colorspace,
-           frame->color_range);
+           FFMAX(codecpar->sample_aspect_ratio.den, 1));
   if (fr.num && fr.den)
     av_strlcatf(buffersrc_args, sizeof(buffersrc_args), ":frame_rate=%d/%d",
                 fr.num, fr.den);
@@ -110,6 +108,8 @@ int configure_video_filters(AVFilterGraph *graph, Player *is,
            buffersrc_args, NULL, graph)) < 0)
     goto fail;
   par->hw_frames_ctx = frame->hw_frames_ctx;
+  par->color_space = frame->colorspace;
+  par->color_range = frame->color_range;
   ret = av_buffersrc_parameters_set(filt_src, par);
   if (ret < 0)
     goto fail;
