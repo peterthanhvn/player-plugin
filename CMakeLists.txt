@@ -52,6 +52,39 @@ target_link_libraries(ffmpeg INTERFACE
     ${SWSCALE_LIB} ${SWRESAMPLE_LIB})
 
 # ============================================================================
+# Ported production core — compiled separately until the FrameSlot/Qt adapter
+# is complete. Keeping this target isolated lets us verify that the copied core
+# remains buildable while the existing QML player continues to run.
+# ============================================================================
+
+set(PLAYER_RUNTIME_DIR ${CMAKE_CURRENT_SOURCE_DIR}/core/runtime)
+set(PLAYER_RUNTIME_SOURCES
+    ${PLAYER_RUNTIME_DIR}/src/player.c
+    ${PLAYER_RUNTIME_DIR}/src/player_threads.c
+    ${PLAYER_RUNTIME_DIR}/src/player_stream.c
+    ${PLAYER_RUNTIME_DIR}/src/player_stats.c
+    ${PLAYER_RUNTIME_DIR}/src/player_record.c
+    ${PLAYER_RUNTIME_DIR}/src/packet_queue.c
+    ${PLAYER_RUNTIME_DIR}/src/frame_queue.c
+    ${PLAYER_RUNTIME_DIR}/src/decoder.c
+    ${PLAYER_RUNTIME_DIR}/src/clock.c
+    ${PLAYER_RUNTIME_DIR}/src/player_hwaccel.c
+    ${PLAYER_RUNTIME_DIR}/src/player_compat.c
+    ${PLAYER_RUNTIME_DIR}/src/describe_info.c
+    ${PLAYER_RUNTIME_DIR}/src/client.c
+    ${PLAYER_RUNTIME_DIR}/src/player_url.c
+    ${PLAYER_RUNTIME_DIR}/src/player_source_client.c
+    ${PLAYER_RUNTIME_DIR}/src/third_party/cJSON.c)
+
+add_library(player_runtime_port STATIC ${PLAYER_RUNTIME_SOURCES})
+target_compile_definitions(player_runtime_port PRIVATE
+    PLAYER_STATIC _CRT_SECURE_NO_WARNINGS)
+target_include_directories(player_runtime_port
+    PUBLIC ${PLAYER_RUNTIME_DIR}/include
+    PRIVATE ${PLAYER_RUNTIME_DIR}/src)
+target_link_libraries(player_runtime_port PRIVATE ffmpeg ws2_32 bcrypt)
+
+# ============================================================================
 # core — thư viện chia sẻ, C ABI thuần
 # ============================================================================
 
