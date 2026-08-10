@@ -3,6 +3,8 @@ project(player_sample VERSION 2.0.0 LANGUAGES C CXX)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 if(NOT MSVC)
     message(FATAL_ERROR
@@ -14,17 +16,23 @@ endif()
 # FFmpeg — dùng import lib .lib của MSVC
 # ============================================================================
 
-set(FFMPEG_ROOT "C:/ffmpeg" CACHE PATH "FFmpeg install prefix (có include/ và lib/)")
+get_filename_component(PLAYER_THIRDPARTY_DIR
+    "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
+set(FFMPEG_ROOT "${PLAYER_THIRDPARTY_DIR}/ffmpeg/install" CACHE PATH
+    "FFmpeg 7 install prefix (contains include/ and bin/*.lib)")
 
 find_path(FFMPEG_INCLUDE_DIR libavcodec/avcodec.h
     HINTS "${FFMPEG_ROOT}/include" NO_DEFAULT_PATH)
-find_library(AVCODEC_LIB  avcodec  HINTS "${FFMPEG_ROOT}/lib" NO_DEFAULT_PATH)
-find_library(AVFORMAT_LIB avformat HINTS "${FFMPEG_ROOT}/lib" NO_DEFAULT_PATH)
-find_library(AVUTIL_LIB   avutil   HINTS "${FFMPEG_ROOT}/lib" NO_DEFAULT_PATH)
-find_library(SWSCALE_LIB  swscale  HINTS "${FFMPEG_ROOT}/lib" NO_DEFAULT_PATH)
+find_library(AVCODEC_LIB    avcodec    HINTS "${FFMPEG_ROOT}/bin" "${FFMPEG_ROOT}/lib" NO_DEFAULT_PATH)
+find_library(AVFORMAT_LIB   avformat   HINTS "${FFMPEG_ROOT}/bin" "${FFMPEG_ROOT}/lib" NO_DEFAULT_PATH)
+find_library(AVFILTER_LIB   avfilter   HINTS "${FFMPEG_ROOT}/bin" "${FFMPEG_ROOT}/lib" NO_DEFAULT_PATH)
+find_library(AVUTIL_LIB     avutil     HINTS "${FFMPEG_ROOT}/bin" "${FFMPEG_ROOT}/lib" NO_DEFAULT_PATH)
+find_library(SWSCALE_LIB    swscale    HINTS "${FFMPEG_ROOT}/bin" "${FFMPEG_ROOT}/lib" NO_DEFAULT_PATH)
+find_library(SWRESAMPLE_LIB swresample HINTS "${FFMPEG_ROOT}/bin" "${FFMPEG_ROOT}/lib" NO_DEFAULT_PATH)
 
 if(NOT FFMPEG_INCLUDE_DIR OR NOT AVCODEC_LIB OR NOT AVFORMAT_LIB
-   OR NOT AVUTIL_LIB OR NOT SWSCALE_LIB)
+   OR NOT AVFILTER_LIB OR NOT AVUTIL_LIB OR NOT SWSCALE_LIB
+   OR NOT SWRESAMPLE_LIB)
     message(FATAL_ERROR
         "Không tìm thấy FFmpeg. Truyền -DFFMPEG_ROOT=<path> trỏ tới thư mục có "
         "include/ và lib/ (cần các file .lib của MSVC, không phải .dll.a).\n"
@@ -40,7 +48,8 @@ message(STATUS "FFmpeg include: ${FFMPEG_INCLUDE_DIR}")
 add_library(ffmpeg INTERFACE)
 target_include_directories(ffmpeg INTERFACE ${FFMPEG_INCLUDE_DIR})
 target_link_libraries(ffmpeg INTERFACE
-    ${AVCODEC_LIB} ${AVFORMAT_LIB} ${AVUTIL_LIB} ${SWSCALE_LIB})
+    ${AVCODEC_LIB} ${AVFORMAT_LIB} ${AVFILTER_LIB} ${AVUTIL_LIB}
+    ${SWSCALE_LIB} ${SWRESAMPLE_LIB})
 
 # ============================================================================
 # core — thư viện chia sẻ, C ABI thuần

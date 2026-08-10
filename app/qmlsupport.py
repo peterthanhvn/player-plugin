@@ -54,8 +54,16 @@ def install_message_handler() -> None:
 
 
 def add_dll_directories() -> None:
-    ffmpeg_bin = Path(os.environ.get("FFMPEG_BIN", r"C:\ffmpeg\bin"))
-    for d in (ROOT / "build" / "Release", PLUGIN_DIR, ffmpeg_bin):
+    # FFmpeg 7 is the sibling submodule used by the iVMS checkout. Its DLLs
+    # are copied next to the QML plugin at build time, while dependencies such
+    # as OpenSSL and libxml2 remain in the MSYS2 runtime directory.
+    sibling_ffmpeg_bin = ROOT.parent / "ffmpeg" / "install" / "bin"
+    configured_runtime = os.environ.get("FFMPEG_BIN")
+    runtime_bin = (Path(configured_runtime) if configured_runtime
+                   else Path(r"C:\msys64\mingw64\bin"))
+
+    for d in (ROOT / "build" / "Release", PLUGIN_DIR,
+              sibling_ffmpeg_bin, runtime_bin):
         if d.is_dir():
             os.add_dll_directory(str(d))
 
