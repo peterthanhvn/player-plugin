@@ -272,7 +272,7 @@ int stream_component_open(Player *is, int stream_index) {
   // avctx->err_recognition |= AV_EF_CAREFUL;
 
   if (avctx->codec_type == AVMEDIA_TYPE_VIDEO) {
-    if ((ret = player_create_hwaccel(is, avctx)) < 0) {
+    if ((ret = hw_decoder_configure(is, avctx, codec)) < 0) {
       av_log(NULL, AV_LOG_WARNING, "Creating HW Accel failed\n");
       /* continue without HW accel */
     }

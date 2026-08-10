@@ -79,7 +79,7 @@ set(PLAYER_RUNTIME_SOURCES
     ${PLAYER_RUNTIME_DIR}/src/frame_slot.c
     ${PLAYER_RUNTIME_DIR}/src/decoder.c
     ${PLAYER_RUNTIME_DIR}/src/clock.c
-    ${PLAYER_RUNTIME_DIR}/src/player_hwaccel.c
+    ${PLAYER_RUNTIME_DIR}/src/hw_decoder.c
     ${PLAYER_RUNTIME_DIR}/src/player_compat.c
     ${PLAYER_RUNTIME_DIR}/src/describe_info.c
     ${PLAYER_RUNTIME_DIR}/src/client.c

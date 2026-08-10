@@ -1,4 +1,5 @@
 #include "player_internal.h"
+#include "hw_decoder.h"
 
 #include <libavutil/error.h>
 #include <libavutil/pixdesc.h>
@@ -99,14 +100,15 @@ static int acquire_shared_device(AVBufferRef **output) {
 }
 #endif
 
-int player_create_hwaccel(Player *is, AVCodecContext *avctx) {
+int hw_decoder_configure(Player *is, AVCodecContext *avctx,
+                         const AVCodec *codec) {
   if (!is->config.hwaccel)
     return 0;
 
   enum AVHWDeviceType type = av_hwdevice_find_type_by_name(is->config.hwaccel);
   if (type == AV_HWDEVICE_TYPE_NONE)
     return AVERROR(ENOTSUP);
-  int result = find_hw_format(avctx->codec, type, &is->hw_pixel_format);
+  int result = find_hw_format(codec, type, &is->hw_pixel_format);
   if (result < 0)
     return result;
 
@@ -146,8 +148,8 @@ int player_create_hwaccel(Player *is, AVCodecContext *avctx) {
   return 0;
 }
 
-int player_resolve_hw_frame(Player *is, AVFrame *decoded,
-                            AVFrame **resolved) {
+int hw_decoder_resolve_frame(Player *is, AVFrame *decoded,
+                             AVFrame **resolved) {
   *resolved = decoded;
   if (player_get_decode_backend(is) != PLAYER_DECODE_D3D11VA_SHARED ||
       decoded->format != is->hw_pixel_format)
@@ -165,4 +167,60 @@ int player_resolve_hw_frame(Player *is, AVFrame *decoded,
   av_frame_copy_props(is->hw_transfer_frame, decoded);
   *resolved = is->hw_transfer_frame;
   return 0;
+}
+
+void player_set_hardware_decode(Player *player, int enabled) {
+  if (!player)
+    return;
+  av_freep(&player->config.hwaccel);
+  if (enabled)
+    player->config.hwaccel = av_strdup("d3d11va");
+}
+
+void player_set_d3d11_device(Player *player, void *device) {
+  if (player)
+    player->external_d3d11_device = device;
+}
+
+void player_set_performance_log(Player *player, int enabled) {
+  if (player)
+    player->performance_log = enabled != 0;
+}
+
+PlayerDecodeBackend player_get_decode_backend(Player *player) {
+  if (!player)
+    return PLAYER_DECODE_SOFTWARE;
+  ffp_mutex_lock(player->hw_mutex);
+  PlayerDecodeBackend backend = player->active_decode_backend;
+  ffp_mutex_unlock(player->hw_mutex);
+  return backend;
+}
+
+int player_is_hardware_decode_active(Player *player) {
+  return player_get_decode_backend(player) != PLAYER_DECODE_SOFTWARE;
+}
+
+const char *player_decode_backend_name(PlayerDecodeBackend backend) {
+  switch (backend) {
+  case PLAYER_DECODE_D3D11VA_QT: return "d3d11va-qt";
+  case PLAYER_DECODE_D3D11VA_SHARED: return "d3d11va-shared";
+  default: return "software";
+  }
+}
+
+size_t player_get_fallback_reason(Player *player, char *buffer,
+                                  size_t buffer_size) {
+  if (!buffer || buffer_size == 0)
+    return 0;
+  buffer[0] = '\0';
+  if (!player)
+    return 0;
+  ffp_mutex_lock(player->hw_mutex);
+  size_t length = strlen(player->hw_fallback_reason);
+  if (length >= buffer_size)
+    length = buffer_size - 1;
+  memcpy(buffer, player->hw_fallback_reason, length);
+  buffer[length] = '\0';
+  ffp_mutex_unlock(player->hw_mutex);
+  return length;
 }

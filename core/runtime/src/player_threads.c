@@ -579,7 +579,7 @@ static int get_video_frame(Player *is, AVFrame *frame) {
 
   if (got_picture) {
     AVFrame *resolved = NULL;
-    int resolve_ret = player_resolve_hw_frame(is, frame, &resolved);
+    int resolve_ret = hw_decoder_resolve_frame(is, frame, &resolved);
     if (resolve_ret < 0)
       return resolve_ret;
     if (resolved != frame) {

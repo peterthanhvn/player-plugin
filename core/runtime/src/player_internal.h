@@ -26,6 +26,7 @@
 
 #include "player_stats.h"
 #include "frame_slot.h"
+#include "hw_decoder.h"
 
 
 #define MAX_QUEUE_SIZE (15 * 1024 * 1024)
@@ -611,8 +612,6 @@ int stream_has_enough_packets(AVStream *st, int stream_id, PacketQueue *queue);
 int is_realtime(AVFormatContext *s);
 
 /* Hardware Acceleration */
-int player_create_hwaccel(Player *is, AVCodecContext *avctx);
-int player_resolve_hw_frame(Player *is, AVFrame *decoded, AVFrame **resolved);
 
 /* Stream functions */
 void stream_cycle_channel(Player *is, int codec_type);

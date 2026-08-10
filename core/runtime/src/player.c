@@ -531,62 +531,6 @@ uint64_t player_latest_seq(Player *player) {
   return player ? frame_slot_seq(&player->frame_slot) : 0;
 }
 
-void player_set_hardware_decode(Player *player, int enabled) {
-  if (!player)
-    return;
-  av_freep(&player->config.hwaccel);
-  if (enabled)
-    player->config.hwaccel = av_strdup("d3d11va");
-}
-
-void player_set_d3d11_device(Player *player, void *device) {
-  if (player)
-    player->external_d3d11_device = device;
-}
-
-void player_set_performance_log(Player *player, int enabled) {
-  if (player)
-    player->performance_log = enabled != 0;
-}
-
-PlayerDecodeBackend player_get_decode_backend(Player *player) {
-  if (!player)
-    return PLAYER_DECODE_SOFTWARE;
-  ffp_mutex_lock(player->hw_mutex);
-  PlayerDecodeBackend backend = player->active_decode_backend;
-  ffp_mutex_unlock(player->hw_mutex);
-  return backend;
-}
-
-int player_is_hardware_decode_active(Player *player) {
-  return player_get_decode_backend(player) != PLAYER_DECODE_SOFTWARE;
-}
-
-const char *player_decode_backend_name(PlayerDecodeBackend backend) {
-  switch (backend) {
-  case PLAYER_DECODE_D3D11VA_QT: return "d3d11va-qt";
-  case PLAYER_DECODE_D3D11VA_SHARED: return "d3d11va-shared";
-  default: return "software";
-  }
-}
-
-size_t player_get_fallback_reason(Player *player, char *buffer,
-                                  size_t buffer_size) {
-  if (!buffer || buffer_size == 0)
-    return 0;
-  buffer[0] = '\0';
-  if (!player)
-    return 0;
-  ffp_mutex_lock(player->hw_mutex);
-  size_t length = strlen(player->hw_fallback_reason);
-  if (length >= buffer_size)
-    length = buffer_size - 1;
-  memcpy(buffer, player->hw_fallback_reason, length);
-  buffer[length] = '\0';
-  ffp_mutex_unlock(player->hw_mutex);
-  return length;
-}
-
 void player_set_log_level(int level) { av_log_set_level(level); }
 
 /* ============================================================================
