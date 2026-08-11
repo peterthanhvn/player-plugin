@@ -910,7 +910,12 @@ static int process_thread(void *arg) {
              is->videoq.nb_packets,
              is->filename ? is->filename : "?");
 
-    av_usleep((int64_t)(remaining * 1000000.0));
+    /* video_refresh may return exactly zero around a due frame.  Passing zero
+       to av_usleep turns this per-player scheduler into a busy yield loop
+       (observed at 12k-29k calls/s).  A 1 ms floor is far below a 30 fps frame
+       interval while bounding scheduler wake-ups to at most ~1000/s. */
+    const int64_t sleep_us = FFMAX((int64_t)(remaining * 1000000.0), 1000);
+    av_usleep((unsigned int)sleep_us);
 
     int64_t actual_ms = (av_gettime_relative() - start) / 1000;
     if (actual_ms > 60)
