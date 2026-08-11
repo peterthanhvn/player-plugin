@@ -13,10 +13,12 @@ import sys
 from pathlib import Path
 
 from PySide6.QtCore import QtMsgType, qInstallMessageHandler
+import PySide6
 
 ROOT = Path(__file__).resolve().parent.parent
 QML_IMPORT_DIR = ROOT / "build" / "qml"
 PLUGIN_DIR = QML_IMPORT_DIR / "Player"
+_DLL_DIR_HANDLES = []
 
 _MSG_PREFIX = {
     QtMsgType.QtDebugMsg:    "qt.debug",
@@ -62,10 +64,11 @@ def add_dll_directories() -> None:
     runtime_bin = (Path(configured_runtime) if configured_runtime
                    else Path(r"C:\msys64\mingw64\bin"))
 
-    for d in (ROOT / "build" / "Release", PLUGIN_DIR,
+    pyside_dir = Path(PySide6.__file__).resolve().parent
+    for d in (ROOT / "build" / "Release", PLUGIN_DIR, pyside_dir,
               sibling_ffmpeg_bin, runtime_bin):
         if d.is_dir():
-            os.add_dll_directory(str(d))
+            _DLL_DIR_HANDLES.append(os.add_dll_directory(str(d)))
 
 
 def preload_plugin() -> None:

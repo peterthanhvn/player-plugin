@@ -16,10 +16,13 @@ from PySide6.QtGui import QAction
 from PySide6.QtQuickWidgets import QQuickWidget
 from PySide6.QtWidgets import (
     QApplication,
+    QLabel,
     QMainWindow,
     QMessageBox,
     QSplitter,
+    QSlider,
     QToolBar,
+    QToolButton,
 )
 
 from bridge import GridBridge
@@ -118,6 +121,7 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(splitter)
 
         self._build_toolbar()
+        self.bridge.focusedAudioChanged.connect(self._sync_audio_controls)
 
     def _build_toolbar(self) -> None:
         bar = QToolBar()
@@ -131,6 +135,51 @@ class MainWindow(QMainWindow):
         clear = QAction("Xoá hết", self)
         clear.triggered.connect(self.bridge.clearRequested.emit)
         bar.addAction(clear)
+
+        bar.addSeparator()
+
+        self.audio_button = QToolButton(self)
+        self.audio_button.setText("Audio off")
+        self.audio_button.setCheckable(True)
+        self.audio_button.setEnabled(False)
+        self.audio_button.toggled.connect(
+            self.bridge.setFocusedAudioActive.emit
+        )
+        bar.addWidget(self.audio_button)
+
+        self.volume_slider = QSlider(Qt.Orientation.Horizontal, self)
+        self.volume_slider.setRange(0, 100)
+        self.volume_slider.setValue(50)
+        self.volume_slider.setSingleStep(5)
+        self.volume_slider.setPageStep(10)
+        self.volume_slider.setFixedWidth(180)
+        self.volume_slider.setEnabled(False)
+        self.volume_slider.setToolTip("Volume camera đang focus")
+        self.volume_slider.valueChanged.connect(
+            self.bridge.setFocusedVolume.emit
+        )
+        bar.addWidget(self.volume_slider)
+
+        self.audio_label = QLabel("Chưa chọn camera", self)
+        self.audio_label.setMinimumWidth(180)
+        bar.addWidget(self.audio_label)
+
+    def _sync_audio_controls(
+        self, has_audio: bool, active: bool, volume: int, camera_name: str
+    ) -> None:
+        self.audio_button.blockSignals(True)
+        self.volume_slider.blockSignals(True)
+        self.audio_button.setEnabled(has_audio)
+        self.volume_slider.setEnabled(has_audio)
+        self.audio_button.setChecked(active if has_audio else False)
+        self.audio_button.setText("Audio on" if active and has_audio else "Audio off")
+        self.volume_slider.setValue(volume if has_audio else 0)
+        self.audio_label.setText(
+            f"{camera_name} — {volume}%" if has_audio else
+            (f"{camera_name} — không có audio" if camera_name else "Chưa chọn camera")
+        )
+        self.volume_slider.blockSignals(False)
+        self.audio_button.blockSignals(False)
 
     def _add_selected(self) -> None:
         cams = self.tree.selected_cameras()

@@ -26,6 +26,12 @@ class VideoItem : public QQuickItem {
   Q_PROPERTY(double position READ position NOTIFY playbackPositionChanged)
   Q_PROPERTY(double duration READ duration NOTIFY playbackPositionChanged)
   Q_PROPERTY(bool seekable READ seekable NOTIFY playbackPositionChanged)
+  Q_PROPERTY(bool hasAudio READ hasAudio NOTIFY audioInfoChanged)
+  Q_PROPERTY(int audioSampleRate READ audioSampleRate NOTIFY audioInfoChanged)
+  Q_PROPERTY(int audioChannels READ audioChannels NOTIFY audioInfoChanged)
+  Q_PROPERTY(bool audioActive READ audioActive WRITE setAudioActive NOTIFY audioActiveChanged)
+  Q_PROPERTY(int volume READ volume WRITE setVolume NOTIFY volumeChanged)
+  Q_PROPERTY(bool muted READ muted WRITE setMuted NOTIFY mutedChanged)
   Q_PROPERTY(FillMode fillMode READ fillMode WRITE setFillMode NOTIFY fillModeChanged)
   Q_PROPERTY(int maxRenderFps READ maxRenderFps WRITE setMaxRenderFps NOTIFY maxRenderFpsChanged)
 
@@ -58,6 +64,15 @@ public:
   double position() const { return m_position; }
   double duration() const { return m_duration; }
   bool seekable() const { return m_seekable; }
+  bool hasAudio() const { return m_handle.hasAudio(); }
+  int audioSampleRate() const { return m_handle.audioSampleRate(); }
+  int audioChannels() const { return m_handle.audioChannels(); }
+  bool audioActive() const;
+  void setAudioActive(bool active);
+  int volume() const { return m_volume; }
+  void setVolume(int volume);
+  bool muted() const { return m_muted; }
+  void setMuted(bool muted);
 
   FillMode fillMode() const { return m_fillMode; }
   void     setFillMode(FillMode m);
@@ -76,6 +91,10 @@ signals:
   void decodeBackendChanged();
   void frameGeometryChanged();
   void playbackPositionChanged();
+  void audioInfoChanged();
+  void audioActiveChanged();
+  void volumeChanged();
+  void mutedChanged();
   void fillModeChanged();
   void maxRenderFpsChanged();
 
@@ -95,6 +114,8 @@ private:
   PlayerOpenRequest m_openRequest;
   bool         m_hardwareDecode = false;
   bool         m_performanceLog = false;
+  int          m_volume = 50;
+  bool         m_muted = false;
   FillMode     m_fillMode     = PreserveAspectFit;
   int          m_maxRenderFps = 30;
 

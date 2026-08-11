@@ -1,7 +1,7 @@
 # GuiPrivate KHÔNG phải component tìm được — không có Qt6GuiPrivateConfig.cmake.
 # Target Qt6::GuiPrivate được định nghĩa sẵn bên trong Qt6GuiConfig.cmake, nên
 # chỉ cần tìm Gui rồi link thẳng vào target đó.
-find_package(Qt6 6.7.3 EXACT REQUIRED COMPONENTS Quick Gui ShaderTools)
+find_package(Qt6 6.7.3 EXACT REQUIRED COMPONENTS Quick Gui Multimedia ShaderTools)
 
 qt_standard_project_setup(REQUIRES 6.5)
 
@@ -23,6 +23,7 @@ qt_add_qml_module(playerqml
         videogeometry.h
         softwarevideonode.h softwarevideonode.cpp
         playerhandle.h  playerhandle.cpp
+        audiooutput.h   audiooutput.cpp
         renderclock.h   renderclock.cpp
 )
 
@@ -43,7 +44,7 @@ qt_add_shaders(playerqml "playerqml_shaders"
 
 # `player` được link để yuvmaterial.h include được player.h (PlayerPixFmt,
 # PlayerFrameInfo). Plugin không hề biết FFmpeg tồn tại.
-target_link_libraries(playerqml PRIVATE Qt6::Quick Qt6::Gui Qt6::GuiPrivate
+target_link_libraries(playerqml PRIVATE Qt6::Quick Qt6::Gui Qt6::GuiPrivate Qt6::Multimedia
                                         player ffmpeg)
 
 # OUTPUT_DIRECTORY chỉ quyết định chỗ đặt qmldir/qmltypes; DLL vẫn rơi vào thư

@@ -7,6 +7,7 @@
 #include <memory>
 
 #include "player.h"
+#include "audiooutput.h"
 
 struct PlayerOpenRequest {
   QString          url;
@@ -41,6 +42,13 @@ public:
 
   /* Lấy con trỏ dùng được trên render thread. Có thể là nullptr. */
   std::shared_ptr<Player> player() const;
+  std::shared_ptr<AudioBridge> audioBridge() const;
+  bool audioSpec(int *freq, int *channels, int *format,
+                 int *bytesPerSecond) const;
+  bool isRealtime() const;
+  bool hasAudio() const { return m_hasAudio; }
+  int audioSampleRate() const { return m_audioSampleRate; }
+  int audioChannels() const { return m_audioChannels; }
 
   PlayerState state() const { return m_state; }
   QString     errorString() const { return m_error; }
@@ -54,14 +62,18 @@ public:
 signals:
   void stateChanged(PlayerState state);
   void decodeBackendChanged();
+  void audioInfoChanged();
 
 private:
-  void publish(const std::shared_ptr<Player> &p);
+  void publish(const std::shared_ptr<Player> &p,
+               const std::shared_ptr<AudioBridge> &audioBridge = {});
   void setState(PlayerState st, const QString &err);
   void updateDecodeStatus(const std::shared_ptr<Player> &p);
+  void updateAudioStatus(const std::shared_ptr<Player> &p);
 
   mutable QMutex          m_mutex; /* chỉ bảo vệ chính con trỏ */
   std::shared_ptr<Player> m_player;
+  std::shared_ptr<AudioBridge> m_audioBridge;
 
   quint64     m_generation = 0; /* bỏ qua kết quả của lần mở đã cũ */
   PlayerState m_state      = PLAYER_STATE_IDLE;
@@ -71,4 +83,7 @@ private:
   bool        m_hardwareDecode = false;
   void       *m_d3d11Device = nullptr;
   bool        m_performanceLog = false;
+  bool        m_hasAudio = false;
+  int         m_audioSampleRate = 0;
+  int         m_audioChannels = 0;
 };

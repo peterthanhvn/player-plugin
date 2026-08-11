@@ -13,3 +13,6 @@ from PySide6.QtCore import QObject, Signal
 class GridBridge(QObject):
     camerasDropped = Signal(list)
     clearRequested = Signal()
+    focusedAudioChanged = Signal(bool, bool, int, str)
+    setFocusedAudioActive = Signal(bool)
+    setFocusedVolume = Signal(int)

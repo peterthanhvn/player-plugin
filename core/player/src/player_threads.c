@@ -342,60 +342,60 @@ static void deliver_video_frame(Player *is, Frame *vp) {
   frame_slot_publish(&is->frame_slot, vp->frame, vp->pts, vp->duration,
                      player_get_duration(is));
 
-  if (is->video_callback) {
-    PlayerVideoFrame frame;
-    PlayerFrameRef frame_ref;
-    frame.data[0] = vp->frame->data[0];
-    frame.data[1] = vp->frame->data[1];
-    frame.data[2] = vp->frame->data[2];
-    frame.data[3] = vp->frame->data[3];
-    frame.linesize[0] = vp->frame->linesize[0];
-    frame.linesize[1] = vp->frame->linesize[1];
-    frame.linesize[2] = vp->frame->linesize[2];
-    frame.linesize[3] = vp->frame->linesize[3];
-    frame.width = vp->width;
-    frame.height = vp->height;
-    frame.format = vp->format;
-    frame.pts = vp->pts;
-    frame.duration = vp->duration;
-    frame.pos = vp->pos;
+  // if (is->video_callback) {
+  //   PlayerVideoFrame frame;
+  //   PlayerFrameRef frame_ref;
+  //   frame.data[0] = vp->frame->data[0];
+  //   frame.data[1] = vp->frame->data[1];
+  //   frame.data[2] = vp->frame->data[2];
+  //   frame.data[3] = vp->frame->data[3];
+  //   frame.linesize[0] = vp->frame->linesize[0];
+  //   frame.linesize[1] = vp->frame->linesize[1];
+  //   frame.linesize[2] = vp->frame->linesize[2];
+  //   frame.linesize[3] = vp->frame->linesize[3];
+  //   frame.width = vp->width;
+  //   frame.height = vp->height;
+  //   frame.format = vp->format;
+  //   frame.pts = vp->pts;
+  //   frame.duration = vp->duration;
+  //   frame.pos = vp->pos;
 
-    frame_ref.data[0] = vp->frame->data[0];
-    frame_ref.data[1] = vp->frame->data[1];
-    frame_ref.data[2] = vp->frame->data[2];
-    frame_ref.data[3] = vp->frame->data[3];
-    frame_ref.linesize[0] = vp->frame->linesize[0];
-    frame_ref.linesize[1] = vp->frame->linesize[1];
-    frame_ref.linesize[2] = vp->frame->linesize[2];
-    frame_ref.linesize[3] = vp->frame->linesize[3];
-    frame_ref.width = vp->width;
-    frame_ref.height = vp->height;
-    frame_ref.format = vp->format;
-    frame_ref.pts = vp->pts;
-    frame_ref.duration = vp->duration;
-    frame_ref.total_duration = player_get_duration(is); /* media length (0/neg if live) */
-    frame_ref.valid = 1;
+  //   frame_ref.data[0] = vp->frame->data[0];
+  //   frame_ref.data[1] = vp->frame->data[1];
+  //   frame_ref.data[2] = vp->frame->data[2];
+  //   frame_ref.data[3] = vp->frame->data[3];
+  //   frame_ref.linesize[0] = vp->frame->linesize[0];
+  //   frame_ref.linesize[1] = vp->frame->linesize[1];
+  //   frame_ref.linesize[2] = vp->frame->linesize[2];
+  //   frame_ref.linesize[3] = vp->frame->linesize[3];
+  //   frame_ref.width = vp->width;
+  //   frame_ref.height = vp->height;
+  //   frame_ref.format = vp->format;
+  //   frame_ref.pts = vp->pts;
+  //   frame_ref.duration = vp->duration;
+  //   frame_ref.total_duration = player_get_duration(is); /* media length (0/neg if live) */
+  //   frame_ref.valid = 1;
 
-    if (vp->enqueue_ts > 0) {
-      int64_t pipeline_ms = (av_gettime_relative() - vp->enqueue_ts) / 1000;
-      if (pipeline_ms > 700 || atomic_load(&is->stats.displayed) % 30 == 0)
-        av_log(NULL, AV_LOG_DEBUG,
-               "[LAT] url=%-40.40s enqueue→display=%lldms pictq=%d vq=%d\n",
-               is->filename ? is->filename : "?",
-               (long long)pipeline_ms, is->pictq.size, is->videoq.nb_packets);
-    }
+  //   if (vp->enqueue_ts > 0) {
+  //     int64_t pipeline_ms = (av_gettime_relative() - vp->enqueue_ts) / 1000;
+  //     if (pipeline_ms > 700 || atomic_load(&is->stats.displayed) % 30 == 0)
+  //       av_log(NULL, AV_LOG_DEBUG,
+  //              "[LAT] url=%-40.40s enqueue→display=%lldms pictq=%d vq=%d\n",
+  //              is->filename ? is->filename : "?",
+  //              (long long)pipeline_ms, is->pictq.size, is->videoq.nb_packets);
+  //   }
 
-    int64_t cb_t0 = av_gettime_relative();
-    is->video_callback(is->video_callback_data, &frame_ref);
-    int64_t cb_ms = (av_gettime_relative() - cb_t0) / 1000;
-    if (cb_ms > 20) {
-      av_log(NULL, AV_LOG_DEBUG,
-             "[CB] url=%-40.40s callback=%lldms pictq=%d vq=%d\n",
-             is->filename ? is->filename : "?",
-             (long long)cb_ms, is->pictq.size, is->videoq.nb_packets);
-    }
-    stats_displayed(&is->stats);
-  }
+  //   int64_t cb_t0 = av_gettime_relative();
+  //   is->video_callback(is->video_callback_data, &frame_ref);
+  //   int64_t cb_ms = (av_gettime_relative() - cb_t0) / 1000;
+  //   if (cb_ms > 20) {
+  //     av_log(NULL, AV_LOG_DEBUG,
+  //            "[CB] url=%-40.40s callback=%lldms pictq=%d vq=%d\n",
+  //            is->filename ? is->filename : "?",
+  //            (long long)cb_ms, is->pictq.size, is->videoq.nb_packets);
+  //   }
+  //   stats_displayed(&is->stats);
+  // }
 }
 
 void video_refresh(Player *is, double *remaining_time) {

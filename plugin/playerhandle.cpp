@@ -21,11 +21,18 @@ QThreadPool *ioPool() {
 /* Deleter dùng chung: đẩy player_close + player_destroy sang pool thay vì hủy
  * tại chỗ. Nhờ vậy tham chiếu cuối cùng rơi ở luồng nào — GUI hay render —
  * cũng không chặn luồng đó vài giây vì network timeout. */
-void scheduleDestroy(Player *p) {
+void audioCallback(void *userData, const PlayerAudioFrame *frame) {
+  if (auto *bridge = static_cast<AudioBridge *>(userData))
+    bridge->push(frame);
+}
+
+void scheduleDestroy(Player *p, std::shared_ptr<AudioBridge> bridge) {
   if (!p)
     return;
-  ioPool()->start([p] {
+  ioPool()->start([p, bridge = std::move(bridge)] {
+    bridge->detach();
     player_stop(p);
+    player_set_audio_callback(p, nullptr, nullptr);
     player_destroy(p);
   });
 }
@@ -46,9 +53,28 @@ std::shared_ptr<Player> PlayerHandle::player() const {
   return m_player; /* copy shared_ptr dưới khoá, rồi dùng ngoài khoá */
 }
 
-void PlayerHandle::publish(const std::shared_ptr<Player> &p) {
+std::shared_ptr<AudioBridge> PlayerHandle::audioBridge() const {
+  QMutexLocker lock(&m_mutex);
+  return m_audioBridge;
+}
+
+bool PlayerHandle::audioSpec(int *freq, int *channels, int *format,
+                             int *bytesPerSecond) const {
+  auto p = player();
+  return p && player_get_audio_spec(p.get(), freq, channels, format,
+                                    bytesPerSecond) == 0;
+}
+
+bool PlayerHandle::isRealtime() const {
+  auto p = player();
+  return p && player_is_realtime(p.get()) != 0;
+}
+
+void PlayerHandle::publish(const std::shared_ptr<Player> &p,
+                           const std::shared_ptr<AudioBridge> &audioBridge) {
   QMutexLocker lock(&m_mutex);
   m_player = p;
+  m_audioBridge = audioBridge;
 }
 
 void PlayerHandle::setState(PlayerState st, const QString &err) {
@@ -76,11 +102,26 @@ void PlayerHandle::updateDecodeStatus(const std::shared_ptr<Player> &p) {
   emit decodeBackendChanged();
 }
 
+void PlayerHandle::updateAudioStatus(const std::shared_ptr<Player> &p) {
+  int freq = 0, channels = 0, format = 0, bytesPerSecond = 0;
+  const bool hasAudio = p && player_get_audio_spec(
+      p.get(), &freq, &channels, &format, &bytesPerSecond) == 0 &&
+      freq > 0 && channels > 0;
+  if (hasAudio == m_hasAudio && freq == m_audioSampleRate &&
+      channels == m_audioChannels)
+    return;
+  m_hasAudio = hasAudio;
+  m_audioSampleRate = hasAudio ? freq : 0;
+  m_audioChannels = hasAudio ? channels : 0;
+  emit audioInfoChanged();
+}
+
 void PlayerHandle::open(const PlayerOpenRequest &request) {
   const quint64 gen = ++m_generation;
 
   /* Thả player cũ trước: deleter đẩy player_close sang pool, không chặn ở đây. */
   publish(nullptr);
+  updateAudioStatus(nullptr);
 
   if (request.url.isEmpty()) {
     updateDecodeStatus(nullptr);
@@ -105,6 +146,9 @@ void PlayerHandle::open(const PlayerOpenRequest &request) {
     if (!raw)
       return;
 
+    auto audioBridge = std::make_shared<AudioBridge>();
+    player_set_audio_callback(raw, audioCallback, audioBridge.get());
+
     player_set_hardware_decode(raw, hardwareDecode ? 1 : 0);
     player_set_d3d11_device(raw, d3d11Device);
     player_set_performance_log(raw, performanceLog ? 1 : 0);
@@ -115,19 +159,24 @@ void PlayerHandle::open(const PlayerOpenRequest &request) {
     player_get_error(raw, err, sizeof(err));
     const PlayerState st = player_get_state(raw);
 
-    std::shared_ptr<Player> p(raw, scheduleDestroy);
+    std::shared_ptr<Player> p(
+        raw, [audioBridge](Player *player) {
+          scheduleDestroy(player, audioBridge);
+        });
+    audioBridge->setPlayer(p);
     if (rc < 0)
       p.reset(); /* mở lỗi: bỏ đi, nhưng vẫn qua deleter để dọn đúng cách */
 
     QMetaObject::invokeMethod(
         qApp,
-        [self, p, gen, st, e = QString::fromUtf8(err)] {
+        [self, p, audioBridge, gen, st, e = QString::fromUtf8(err)] {
           /* Người dùng có thể đã đổi url lần nữa trong lúc ta đang mở; kết quả
            * cũ phải bị bỏ, nếu không nó sẽ ghi đè lên lần mở mới hơn. */
           if (!self || self->m_generation != gen)
             return;
-          self->publish(p);
+          self->publish(p, p ? audioBridge : nullptr);
           self->updateDecodeStatus(p);
+          self->updateAudioStatus(p);
           self->setState(st, e);
         },
         Qt::QueuedConnection);
@@ -141,6 +190,7 @@ void PlayerHandle::pollState() {
 
   const PlayerState st = player_get_state(p.get());
   updateDecodeStatus(p);
+  updateAudioStatus(p);
   if (st == m_state)
     return;
 

@@ -1,5 +1,5 @@
 {
-  "hardwareDecode": true,
+  "hardwareDecode": false,
   "performanceLog": false,
   "cameras": [
     {
@@ -23,10 +23,60 @@
       }
     },
     {
-      "name": "Live Client index 0",
+      "name": "42.115.57.72",
+      "group": "Live",
+      "sourceConfig": {
+        "url": "rtsp://admin:abcd1234@42.115.57.72:554/Streaming/Channels/201/",
+        "seekTime": 0.0,
+        "source": "PLAYER_SOURCE_AVFORMAT",
+        "urlSource": "URL_SOURCE_LIVE"
+      }
+    },
+    {
+      "name": "test_4k60_h265main_16mbps_2min",
+      "group": "Client Source",
+      "sourceConfig": {
+        "url": "ahihi://192.168.1.145:9003?id=e63c679a-efbe-4ed1-b649-e62552e1b966&index=0",
+        "seekTime": 0.0,
+        "source": "PLAYER_SOURCE_CLIENT",
+        "urlSource": "URL_SOURCE_AUTO"
+      }
+    },
+    {
+      "name": "test_4k60_h264high_16mbps_2min",
+      "group": "Client Source",
+      "sourceConfig": {
+        "url": "ahihi://192.168.1.145:9003?id=20167de8-928f-4c63-a5ce-a9c03f0f524e&index=0",
+        "seekTime": 0.0,
+        "source": "PLAYER_SOURCE_CLIENT",
+        "urlSource": "URL_SOURCE_AUTO"
+      }
+    },
+    {
+      "name": "test_4k30_h265main_16mbps_2min",
+      "group": "Client Source",
+      "sourceConfig": {
+        "url": "ahihi://192.168.1.145:9003?id=a76760c2-e960-4f05-8dd4-7e1fdc164549&index=0",
+        "seekTime": 0.0,
+        "source": "PLAYER_SOURCE_CLIENT",
+        "urlSource": "URL_SOURCE_AUTO"
+      }
+    },
+    {
+      "name": "test_4k30_h264high_16mbps_2min",
       "group": "Client Source",
       "sourceConfig": {
         "url": "ahihi://192.168.1.145:9003?id=01fc7241-12a1-4b72-9196-dd27cd6244b8&index=0",
+        "seekTime": 0.0,
+        "source": "PLAYER_SOURCE_CLIENT",
+        "urlSource": "URL_SOURCE_AUTO"
+      }
+    },
+    {
+      "name": "Live Client index 0",
+      "group": "Client Source",
+      "sourceConfig": {
+        "url": "ahihi://192.168.1.112:9003?id=cf5acdb8-c478-46cf-a72e-a81d5f206219&index=0",
         "seekTime": 0.0,
         "source": "PLAYER_SOURCE_CLIENT",
         "urlSource": "URL_SOURCE_AUTO"

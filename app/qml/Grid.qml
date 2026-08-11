@@ -13,6 +13,8 @@ Rectangle {
 
     property int  maxRenderFps: 20
     property int  zoomedIndex: -1
+    property int  focusedIndex: -1
+    property bool audioEnabledByUser: true
     property bool dragHighlight: false
 
     readonly property int count: cameras.count
@@ -44,18 +46,64 @@ Rectangle {
             root.zoomedIndex = -1
         else if (root.zoomedIndex > index)
             root.zoomedIndex -= 1   // các ô sau dồn lên, chỉ số phóng to trôi theo
+        if (root.focusedIndex === index)
+            root.focusedIndex = -1
+        else if (root.focusedIndex > index)
+            root.focusedIndex -= 1
         cameras.remove(index)
+        publishFocusedAudio()
     }
 
     function clearAll() {
         root.zoomedIndex = -1
+        root.focusedIndex = -1
         cameras.clear()
+        publishFocusedAudio()
+    }
+
+    function focusedCell() {
+        return root.focusedIndex >= 0 ? cells.itemAt(root.focusedIndex) : null
+    }
+
+    function publishFocusedAudio() {
+        var cell = focusedCell()
+        bridge.focusedAudioChanged(
+            cell ? cell.hasAudio : false,
+            cell ? cell.audioActive : false,
+            cell ? cell.audioVolume : 0,
+            cell ? cell.cameraName : "")
+    }
+
+    function focusCamera(index) {
+        var previous = focusedCell()
+        if (previous && root.focusedIndex !== index && previous.audioActive)
+            previous.setAudioActive(false)
+        root.focusedIndex = index
+        var cell = focusedCell()
+        if (cell && cell.hasAudio && root.audioEnabledByUser && !cell.audioActive)
+            cell.setAudioActive(true)
+        publishFocusedAudio()
     }
 
     Connections {
         target: bridge
         function onCamerasDropped(list) { root.addCameras(list) }
         function onClearRequested()     { root.clearAll() }
+        function onSetFocusedAudioActive(active) {
+            root.audioEnabledByUser = active
+            var cell = root.focusedCell()
+            if (cell && cell.hasAudio) {
+                cell.setAudioActive(active)
+                root.publishFocusedAudio()
+            }
+        }
+        function onSetFocusedVolume(volume) {
+            var cell = root.focusedCell()
+            if (cell && cell.hasAudio) {
+                cell.setAudioVolume(volume)
+                root.publishFocusedAudio()
+            }
+        }
     }
 
     Text {
@@ -67,6 +115,7 @@ Rectangle {
     }
 
     Repeater {
+        id: cells
         model: cameras
 
         CameraCell {
@@ -75,6 +124,7 @@ Rectangle {
             performanceLog: model.performanceLog
             sourceConfig: model.sourceConfig
             zoomed: root.zoomedIndex === index
+            focused: root.focusedIndex === index
 
             // Ô đang phóng to chiếm toàn khung và nằm trên cùng.
             z:      zoomed ? 1 : 0
@@ -90,6 +140,7 @@ Rectangle {
 
             onCloseRequested: root.removeCamera(index)
             onZoomToggled: root.zoomedIndex = (root.zoomedIndex === index ? -1 : index)
+            onFocusRequested: root.focusCamera(index)
         }
     }
 

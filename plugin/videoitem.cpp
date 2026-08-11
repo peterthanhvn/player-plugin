@@ -33,18 +33,61 @@ VideoItem::VideoItem(QQuickItem *parent) : QQuickItem(parent) {
   setFlag(ItemHasContents, true);
 
   connect(&m_handle, &PlayerHandle::stateChanged, this,
-          [this](PlayerState) {
+          [this](PlayerState playerState) {
+    if (playerState == PLAYER_STATE_EOF ||
+        playerState == PLAYER_STATE_ERROR ||
+        playerState == PLAYER_STATE_STOPPED ||
+        playerState == PLAYER_STATE_IDLE)
+      AudioOutputManager::instance()->deactivate(&m_handle);
     emit stateChanged(state());
     refreshSourceInfo();
   });
   connect(&m_handle, &PlayerHandle::decodeBackendChanged, this,
           &VideoItem::decodeBackendChanged);
+  connect(&m_handle, &PlayerHandle::audioInfoChanged, this, [this] {
+    emit audioInfoChanged();
+    AudioOutputManager::instance()->refresh(&m_handle);
+  });
+  connect(AudioOutputManager::instance(),
+          &AudioOutputManager::activeHandleChanged, this,
+          &VideoItem::audioActiveChanged);
 
   RenderClock::instance()->registerItem(this, m_maxRenderFps);
 }
 
 VideoItem::~VideoItem() {
+  AudioOutputManager::instance()->deactivate(&m_handle);
   RenderClock::instance()->unregisterItem(this);
+}
+
+bool VideoItem::audioActive() const {
+  return AudioOutputManager::instance()->isActive(&m_handle);
+}
+
+void VideoItem::setAudioActive(bool active) {
+  if (active == audioActive())
+    return;
+  if (active)
+    AudioOutputManager::instance()->activate(&m_handle, m_volume, m_muted);
+  else
+    AudioOutputManager::instance()->deactivate(&m_handle);
+}
+
+void VideoItem::setVolume(int volume) {
+  volume = qBound(0, volume, 100);
+  if (m_volume == volume)
+    return;
+  m_volume = volume;
+  AudioOutputManager::instance()->setVolume(&m_handle, volume);
+  emit volumeChanged();
+}
+
+void VideoItem::setMuted(bool muted) {
+  if (m_muted == muted)
+    return;
+  m_muted = muted;
+  AudioOutputManager::instance()->setMuted(&m_handle, muted);
+  emit mutedChanged();
 }
 
 VideoItem::State VideoItem::state() const {

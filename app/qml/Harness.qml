@@ -15,11 +15,16 @@ Rectangle {
         anchors.fill: parent
         anchors.margins: 12
         sourceConfig: root.sourceConfig
+        audioActive: hasAudio
 
         onPlaybackPositionChanged: {
             root.playbackPosition = position
             root.playbackDuration = duration
             root.playbackSeekable = seekable
+        }
+        onAudioInfoChanged: {
+            console.log("VideoItem audio:", hasAudio,
+                        audioSampleRate, audioChannels)
         }
     }
 
@@ -35,6 +40,10 @@ Rectangle {
                                            + (root.playbackDuration > 0
                                               ? "  " + root.playbackPosition.toFixed(1)
                                                 + " / " + root.playbackDuration.toFixed(1) + " s"
+                                              : "")
+                                           + (video.hasAudio
+                                              ? "  audio " + video.audioSampleRate
+                                                + "Hz/" + video.audioChannels + "ch"
                                               : "")
             case VideoItem.Ended:   return "Stream ended"
             case VideoItem.Error:   return "Error: " + video.errorString

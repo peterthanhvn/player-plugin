@@ -15,16 +15,24 @@ Rectangle {
     property bool   hardwareDecode: false
     property bool   performanceLog: false
     property bool   zoomed: false
+    property bool   focused: false
+    readonly property bool hasAudio: video.hasAudio
+    readonly property bool audioActive: video.audioActive
+    readonly property int  audioVolume: video.volume
     property real   playbackPosition: 0.0
     property real   playbackDuration: -1.0
     property bool   playbackSeekable: false
 
     signal closeRequested()
     signal zoomToggled()
+    signal focusRequested()
+
+    function setAudioActive(active) { video.audioActive = active }
+    function setAudioVolume(value) { video.volume = value }
 
     color: "#000"
-    border.width: 1
-    border.color: zoomed ? "#4a9" : "#333"
+    border.width: focused ? 3 : 1
+    border.color: focused ? "#f4b942" : (zoomed ? "#4a9" : "#333")
 
     VideoItem {
         id: video
@@ -47,11 +55,20 @@ Rectangle {
             cell.playbackDuration = duration
             cell.playbackSeekable = seekable
         }
+        onAudioInfoChanged: {
+            console.log("VideoItem audio:", cell.cameraName, hasAudio,
+                        audioSampleRate, audioChannels)
+            if (cell.focused)
+                cell.focusRequested()
+        }
+        onAudioActiveChanged: if (cell.focused) cell.focusRequested()
+        onVolumeChanged: if (cell.focused) cell.focusRequested()
     }
 
     MouseArea {
         anchors.fill: parent
-        onClicked: cell.zoomToggled()
+        onClicked: cell.focusRequested()
+        onDoubleClicked: cell.zoomToggled()
     }
 
     // Nền mờ để chữ đọc được trên mọi nội dung video.

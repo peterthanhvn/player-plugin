@@ -227,11 +227,11 @@ static void on_client_data(void *user_data, int32_t stream_index, int64_t pts,
   {
     static int64_t last_qlog = 0;
     int64_t now = av_gettime_relative();
-    if (now - last_qlog >= 10000) {
+    if (now - last_qlog >= 2000000) {
       last_qlog = now;
       int64_t tmp = av_gettime();
       int64_t age_ms = (av_gettime() - recv_ts) / 1000;
-      av_log(NULL, AV_LOG_DEBUG,
+      av_log(NULL, AV_LOG_ERROR,
              "[PKT] videoq=%d pkts/%dKB  audioq=%d pkts/%dKB  pictq=%d/%d  "
              "live_edge_seen=%d is->live_edge=%d recv_ts=%lld age=%lldms tmp =%lld\n",
              is->videoq.nb_packets, (int)(is->videoq.size / 1024),
