@@ -271,7 +271,7 @@ If you have run out of energy or time for your project, put a note at the top of
 # Reusable PySide6 QML plugin
 
 The build scripts install a relocatable runtime SDK to
-`dist/player-plugin`. The demo application consumes this installed SDK rather
+`../player-plugin`. The demo application consumes this installed SDK rather
 than loading binaries from the CMake build tree.
 
 ```powershell
@@ -283,7 +283,7 @@ Manual packaging uses the standard CMake install step:
 
 ```powershell
 cmake --build build --config Release
-cmake --install build --config Release --prefix dist\player-plugin
+cmake --install build --config Release --prefix ..\player-plugin
 ```
 
 Another PySide6 application can vendor that directory and bootstrap it before

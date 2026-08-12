@@ -17,10 +17,12 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SDK_PYTHON_DIR = ROOT / "dist" / "player-plugin" / "python"
+PLAYER_PLUGIN_DIR = ROOT.parent / "player-plugin"
+SDK_PYTHON_DIR = PLAYER_PLUGIN_DIR / "python"
 if not SDK_PYTHON_DIR.is_dir():
     raise RuntimeError(
-        f"Player SDK is not installed at {SDK_PYTHON_DIR}. Run .\\build.ps1 first."
+        f"Player SDK is not installed at {PLAYER_PLUGIN_DIR}. "
+        "Copy/install the complete player-plugin package next to player-sample."
     )
 sys.path.insert(0, str(SDK_PYTHON_DIR))
 

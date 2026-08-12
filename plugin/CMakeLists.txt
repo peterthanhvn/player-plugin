@@ -1,7 +1,19 @@
-# GuiPrivate KHÔNG phải component tìm được — không có Qt6GuiPrivateConfig.cmake.
-# Target Qt6::GuiPrivate được định nghĩa sẵn bên trong Qt6GuiConfig.cmake, nên
-# chỉ cần tìm Gui rồi link thẳng vào target đó.
-find_package(Qt6 6.7.3 EXACT REQUIRED COMPONENTS Quick Gui Multimedia ShaderTools)
+# KHÔNG ghim version: plugin phải build được với đúng bản Qt mà PySide6 mang theo,
+# và bản đó thay đổi theo requirements.txt. build.ps1 mới là chỗ kiểm tra khớp —
+# nó so Qt SDK với qVersion() của PySide6 rồi mới cấu hình.
+find_package(Qt6 6.7 REQUIRED COMPONENTS Quick Gui Multimedia ShaderTools)
+
+# Ở 6.7.3, GuiPrivate KHÔNG phải component tìm được riêng — không có
+# Qt6GuiPrivateConfig.cmake; target Qt6::GuiPrivate được định nghĩa sẵn bên
+# trong Qt6GuiConfig.cmake ngay khi find_package ở trên chạy xong.
+# Từ khoảng 6.8+ (xác nhận trên 6.11.1), Qt tách GuiPrivate ra thành package
+# CMake riêng (Qt6GuiPrivateConfig.cmake) — target không còn tự nhiên xuất
+# hiện nữa, phải find_package thêm một lần. Kiểm tra TARGET trước khi gọi để
+# một dòng CMakeLists.txt này chạy được trên cả hai: nếu Gui đã tạo sẵn target
+# thì bỏ qua, chưa có thì tìm gói riêng.
+if(NOT TARGET Qt6::GuiPrivate)
+  find_package(Qt6 REQUIRED COMPONENTS GuiPrivate)
+endif()
 
 qt_standard_project_setup(REQUIRES 6.5)
 

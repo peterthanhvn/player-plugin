@@ -8,7 +8,9 @@
 #   ./build.sh                  core + plugin QML, Release
 #   ./build.sh --clean --test   xoá build cũ, build xong chạy luôn ctest
 #   ./build.sh --no-plugin      chỉ core, không cần cài Qt
-#   ./build.sh --qt-root /d/Qt/6.7.3/msvc2022_64 --ffmpeg-root /d/ffmpeg
+#   ./build.sh --qt-root /c/Qt/6.11.1/msvc2022_64 --ffmpeg-root /d/ffmpeg
+#   ./build.sh --qt-root /c/Qt/6.11.1/msvc2022_64 \
+#       --build-dir build-qt611 --install-prefix ../player-plugin-qt611
 #
 # Kiểm tra quan trọng nhất: Qt SDK dùng để build phải TRÙNG version với Qt mà
 # PySide6 mang theo. Lệch version thì plugin vẫn build được nhưng sẽ crash hoặc
@@ -18,6 +20,10 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BUILD="$ROOT/build"
+# App dùng SDK độc lập nằm cùng cấp với source repository:
+#   lib_3rdparty/player-sample
+#   lib_3rdparty/player-plugin
+INSTALL_PREFIX="$ROOT/../player-plugin"
 
 CONFIG="Release"
 CLEAN=0
@@ -55,6 +61,8 @@ while [ $# -gt 0 ]; do
         --config)       CONFIG="${2:?--config cần Debug hoặc Release}"; shift ;;
         --qt-root)      QT_ROOT="${2:?--qt-root cần đường dẫn}"; shift ;;
         --ffmpeg-root)  FFMPEG_ROOT="${2:?--ffmpeg-root cần đường dẫn}"; shift ;;
+        --build-dir)    BUILD="${2:?--build-dir cần đường dẫn}"; shift ;;
+        --install-prefix) INSTALL_PREFIX="${2:?--install-prefix cần đường dẫn}"; shift ;;
         -h|--help)      usage ;;
         *)              fail "tham số lạ: $1  (dùng --help)" ;;
     esac
@@ -62,6 +70,14 @@ while [ $# -gt 0 ]; do
 done
 
 FFMPEG_ROOT="$(to_win "$FFMPEG_ROOT")"
+case "$BUILD" in
+    /*|?:/*) ;;
+    *) BUILD="$ROOT/$BUILD" ;;
+esac
+case "$INSTALL_PREFIX" in
+    /*|?:/*) ;;
+    *) INSTALL_PREFIX="$ROOT/$INSTALL_PREFIX" ;;
+esac
 
 # ---------------------------------------------------------------------------
 # FFmpeg
@@ -90,13 +106,20 @@ note "FFmpeg: $FFMPEG_ROOT"
 if [ "$NO_PLUGIN" -eq 0 ]; then
     step "Kiểm tra Qt"
 
+    pyside_qt="$(python -c 'from PySide6.QtCore import qVersion; print(qVersion())' 2>/dev/null || true)"
+
     if [ -z "$QT_ROOT" ]; then
-        # Dò các bản Qt 6 có kit msvc2022_64, ưu tiên bản mới nhất.
-        # sort -V để 6.10.0 xếp trên 6.9.0, khác hẳn sort thường.
+        # Ưu tiên kit khớp PySide6 vì artifact đó có thể chạy demo ngay. Nếu
+        # không có thì chọn Qt mới nhất (hiện hỗ trợ cả Qt 6.11.1) để vẫn build
+        # được SDK; bootstrap sẽ kiểm tra ABI lúc chạy.
+        if [ -n "$pyside_qt" ] && \
+           [ -d "/c/Qt/$pyside_qt/msvc2022_64/lib/cmake/Qt6" ]; then
+            QT_ROOT="/c/Qt/$pyside_qt/msvc2022_64"
+        fi
         for d in $(ls -1 /c/Qt 2>/dev/null | grep -E '^6\.[0-9]+\.[0-9]+$' | sort -Vr); do
+            [ -n "$QT_ROOT" ] && break
             if [ -d "/c/Qt/$d/msvc2022_64/lib/cmake/Qt6" ]; then
                 QT_ROOT="/c/Qt/$d/msvc2022_64"
-                break
             fi
         done
         [ -n "$QT_ROOT" ] || fail "Không tự dò được Qt trong C:/Qt.
@@ -116,19 +139,16 @@ Dùng --qt-root <đường dẫn tới .../msvc2022_64>, hoặc --no-plugin nế
     # Plugin nạp vào tiến trình Python sẽ dùng Qt DLL CỦA PySide6, không phải của
     # SDK. Hai bên lệch version là hỏng chắc chắn, mà lúc chạy chỉ thấy "The
     # specified module could not be found" hoặc crash im lặng.
-    pyside_qt="$(python -c 'from PySide6.QtCore import qVersion; print(qVersion())' 2>/dev/null || true)"
-
     if [ -z "$pyside_qt" ]; then
-        note "Không hỏi được version Qt của PySide6 (chưa cài?) — bỏ qua bước đối chiếu."
+        warn "Không hỏi được version Qt của PySide6. SDK vẫn được build nhưng chưa thể chạy demo."
     elif [ "$pyside_qt" != "$QT_VERSION" ]; then
-        fail "Qt SDK ($QT_VERSION) KHÁC Qt của PySide6 ($pyside_qt).
+        warn "Qt SDK ($QT_VERSION) khác Qt của PySide6 ($pyside_qt).
 
-Plugin build bằng SDK nhưng lúc chạy dùng Qt DLL của PySide6, nên lệch version là
-crash hoặc không nạp được — và thông báo lỗi sẽ không nói ra nguyên nhân.
+Build vẫn tiếp tục và package sẽ ghi qtVersion=$QT_VERSION. KHÔNG chạy app bằng
+PySide6 $pyside_qt vì plugin dùng Qt private ABI.
 
-Chọn một trong hai:
-  - Cài Qt $pyside_qt qua Qt Maintenance Tool rồi trỏ --qt-root tới kit msvc2022_64 của nó.
-  - Hoặc cài PySide6 đúng version $QT_VERSION :  pip install \"PySide6==$QT_VERSION\""
+Để chạy package vừa build, cài đúng runtime:
+  pip install \"PySide6==$QT_VERSION\""
     else
         note "PySide6 dùng Qt $pyside_qt — khớp."
     fi
@@ -166,7 +186,7 @@ cmake --build "$(to_win "$BUILD")" --config "$CONFIG" --parallel || fail "cmake 
 if [ "$NO_PLUGIN" -eq 0 ]; then
     step "Cài Player QML SDK"
     cmake --install "$(to_win "$BUILD")" --config "$CONFIG" \
-        --prefix "$(to_win "$ROOT/dist/player-plugin")" || fail "cmake install thất bại"
+        --prefix "$(to_win "$INSTALL_PREFIX")" || fail "cmake install thất bại"
 fi
 
 # ---------------------------------------------------------------------------
@@ -175,6 +195,20 @@ fi
 
 if [ "$RUN_TESTS" -eq 1 ]; then
     step "Chạy test"
+    # Các test link động với player.dll và FFmpeg. Đưa đúng output/config và
+    # FFmpeg bin vào PATH để chạy được cả từ Git Bash sạch, không phụ thuộc PATH
+    # của máy phát triển.
+    build_runtime_unix="$(cygpath -u "$(to_win "$BUILD")/$CONFIG" 2>/dev/null || printf '%s/%s' "$BUILD" "$CONFIG")"
+    ffmpeg_bin_unix="$(cygpath -u "$FFMPEG_ROOT/bin" 2>/dev/null || printf '%s/bin' "$ffmpeg_unix")"
+    if [ "$NO_PLUGIN" -eq 0 ]; then
+        # Package QML chứa cả các dependency gián tiếp của FFmpeg (OpenSSL,
+        # libxml2, zlib...). Đặt nó trước FFmpeg bin để tránh lấy nhầm DLL khác
+        # version từ PATH hệ thống.
+        plugin_runtime_unix="$(cygpath -u "$(to_win "$INSTALL_PREFIX")/qml/Player" 2>/dev/null || printf '%s/qml/Player' "$INSTALL_PREFIX")"
+        export PATH="$build_runtime_unix:$plugin_runtime_unix:$ffmpeg_bin_unix:$PATH"
+    else
+        export PATH="$build_runtime_unix:$ffmpeg_bin_unix:$PATH"
+    fi
     ctest --test-dir "$(to_win "$BUILD")" -C "$CONFIG" --output-on-failure ||
         fail "có test thất bại"
 fi
@@ -185,16 +219,16 @@ fi
 
 echo
 step "Xong"
-note "core:        build/$CONFIG/player.dll"
-note "probe_frame: build/$CONFIG/probe_frame.exe"
+note "core:        $(to_win "$BUILD")/$CONFIG/player.dll"
+note "probe_frame: $(to_win "$BUILD")/$CONFIG/probe_frame.exe"
 
 if [ "$NO_PLUGIN" -eq 0 ]; then
-    note "plugin SDK:  dist/player-plugin/qml/Player/playerqml.dll"
+    note "plugin SDK:  $(to_win "$INSTALL_PREFIX")/qml/Player/playerqml.dll"
 
     # player.dll và FFmpeg được CMake chép sang cạnh plugin — thiếu thì lúc chạy
     # Qt chỉ báo "module could not be found" mà không nói thiếu cái gì.
     for f in playerqml.dll qmldir player.dll avcodec-61.dll; do
-        [ -f "$ROOT/dist/player-plugin/qml/Player/$f" ] || warn "thiếu $f trong plugin SDK"
+        [ -f "$INSTALL_PREFIX/qml/Player/$f" ] || warn "thiếu $f trong plugin SDK"
     done
 fi
 

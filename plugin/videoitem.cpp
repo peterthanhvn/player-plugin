@@ -5,12 +5,16 @@
 #include "videogeometry.h"
 #include "videonode.h"
 
+#include <QLoggingCategory>
 #include <QMetaObject>
 #include <QPointer>
 #include <QQuickWindow>
 #include <QSGRendererInterface>
+#include <QtMath>
 
 namespace {
+
+Q_LOGGING_CATEGORY(lcVideoItemStub, "player.videoitem.stub")
 
 PlayerSourceType parsePlayerSource(const QVariant &value) {
   const int source = value.toInt();
@@ -40,6 +44,7 @@ VideoItem::VideoItem(QQuickItem *parent) : QQuickItem(parent) {
         playerState == PLAYER_STATE_IDLE)
       AudioOutputManager::instance()->deactivate(&m_handle);
     emit stateChanged(state());
+    emit playerStateChanged(int(playerState));
     refreshSourceInfo();
   });
   connect(&m_handle, &PlayerHandle::decodeBackendChanged, this,
@@ -118,6 +123,7 @@ void VideoItem::refreshSourceInfo() {
   m_sourceWidth  = w;
   m_sourceHeight = h;
   m_fps          = f;
+  updateContentBounds();   /* Auto phụ thuộc kích thước nguồn */
   emit frameGeometryChanged();
 }
 
@@ -197,12 +203,91 @@ void VideoItem::setPerformanceLog(bool enabled) {
   emit performanceLogChanged();
 }
 
-void VideoItem::setFillMode(FillMode m) {
-  if (m_fillMode == m)
+qreal VideoItem::targetAspect() const {
+  switch (m_aspectRatioMode) {
+  case Auto:
+    /* Chưa có frame thì chưa biết tỉ lệ nguồn. Dùng 16:9 để khớp giá trị khởi tạo
+     * _original_frame_aspect của FrameModel bên iVMS — nếu không, ô sẽ nhảy tỉ lệ
+     * một nhịp ngay khi frame đầu về. */
+    if (m_sourceWidth > 0 && m_sourceHeight > 0)
+      return qreal(m_sourceWidth) / m_sourceHeight;
+    return 16.0 / 9.0;
+  case Ratio16x9: return 16.0 / 9.0;
+  case Ratio4x3:  return 4.0 / 3.0;
+  default:        return -1.0; /* Fit: kéo đầy ô */
+  }
+}
+
+QRectF VideoItem::contentRect() const {
+  const qreal w = width(), h = height();
+  if (w <= 0 || h <= 0)
+    return QRectF();
+
+  const qreal aspect = targetAspect();
+  if (aspect <= 0)
+    return QRectF(0, 0, w, h);
+
+  if (w / h > aspect) {
+    const qreal cw = h * aspect;
+    return QRectF((w - cw) / 2, 0, cw, h);
+  }
+  const qreal ch = w / aspect;
+  return QRectF(0, (h - ch) / 2, w, ch);
+}
+
+void VideoItem::setAspectRatioMode(int mode) {
+  if (mode < Fit || mode > Ratio4x3)
+    mode = Fit;
+  if (m_aspectRatioMode == mode)
     return;
-  m_fillMode = m;
-  emit fillModeChanged();
+  m_aspectRatioMode = mode;
+  emit aspectRatioModeChanged();
+  updateContentBounds();
   update();
+}
+
+void VideoItem::setStatsEnabled(bool enabled) {
+  if (m_statsEnabled == enabled)
+    return;
+  m_statsEnabled = enabled;
+  emit statsEnabledChanged();
+  qCInfo(lcVideoItemStub) << "statsEnabled" << enabled << "(stub: core not wired)";
+}
+
+void VideoItem::setStatsIntervalMs(int ms) {
+  ms = qBound(100, ms, 60000);
+  if (m_statsIntervalMs == ms)
+    return;
+  m_statsIntervalMs = ms;
+  emit statsIntervalMsChanged();
+}
+
+void VideoItem::setSpeed(double speed) {
+  speed = qBound(0.5, speed, 2.0);
+  if (qFuzzyCompare(m_speed, speed))
+    return;
+  m_speed = speed;
+  emit speedChanged();
+  qCInfo(lcVideoItemStub) << "setSpeed" << speed << "(stub: core not wired)";
+}
+
+bool VideoItem::startRecording(const QString &path) {
+  qCInfo(lcVideoItemStub) << "startRecording" << path << "(stub: core not wired)";
+  return false;
+}
+
+QString VideoItem::stopRecording() {
+  qCInfo(lcVideoItemStub) << "stopRecording (stub: core not wired)";
+  return QString();
+}
+
+void VideoItem::togglePlay() {
+  qCInfo(lcVideoItemStub) << "togglePlay (stub: core not wired)";
+}
+
+void VideoItem::switchStream(const QVariantMap &config) {
+  /* Không phải stub thuần: forward thẳng để phase 1 đổi được luồng main/sub. */
+  setSourceConfig(config);
 }
 
 void VideoItem::setMaxRenderFps(int fps) {
@@ -269,6 +354,25 @@ void VideoItem::publishFramePosition(
   m_pendingPositionVersion.fetch_add(1, std::memory_order_release);
 }
 
+void VideoItem::updateContentBounds() {
+  const QRectF r = contentRect();
+  if (r.isEmpty())
+    return;
+
+  /* floor cho gốc, ceil cho kích thước — y hệt FrameModel.paint bên iVMS, nếu
+   * không overlay sẽ lệch 1px so với bản cũ. */
+  const int x = int(qFloor(r.x()));
+  const int y = int(qFloor(r.y()));
+  const int w = int(qCeil(r.width()));
+  const int h = int(qCeil(r.height()));
+
+  if (x == m_contentX && y == m_contentY && w == m_contentW && h == m_contentH)
+    return;
+
+  m_contentX = x; m_contentY = y; m_contentW = w; m_contentH = h;
+  emit contentBoundsChanged(x, y, w, h);
+}
+
 bool VideoItem::maybeUpdate(qint64) {
   m_handle.pollState();
   consumePendingPosition();
@@ -289,8 +393,10 @@ bool VideoItem::maybeUpdate(qint64) {
 
 void VideoItem::geometryChange(const QRectF &newGeom, const QRectF &oldGeom) {
   QQuickItem::geometryChange(newGeom, oldGeom);
-  if (newGeom.size() != oldGeom.size())
+  if (newGeom.size() != oldGeom.size()) {
+    updateContentBounds();
     update();
+  }
 }
 
 QSGNode *VideoItem::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
@@ -334,6 +440,16 @@ QSGNode *VideoItem::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
    * every full-resolution decode frame merely to shrink it in the fragment
    * shader. createTextureFromImage() uploads only the tile-sized BGRA image
    * when Qt Quick uses a GPU, and remains a CPU image for its software API. */
+  /* Fit  -> kéo đầy ô (có thể méo)
+   * Auto -> letterbox theo tỉ lệ nguồn
+   * 16:9 / 4:3 -> nhét khung hình vào hình chữ nhật đã ép tỉ lệ, không giữ tỉ lệ nguồn
+   *               (đúng hành vi FrameModel.paint bên iVMS: scale x và y độc lập) */
+  const bool    keepAspect = (m_aspectRatioMode == Auto);
+  const QRectF  drawRect =
+      (m_aspectRatioMode == Ratio16x9 || m_aspectRatioMode == Ratio4x3)
+          ? contentRect()
+          : boundingRect();
+
   const bool cpuYuvFrame = info.format == PLAYER_PIX_I420 ||
                            info.format == PLAYER_PIX_NV12;
   if (cpuYuvFrame) {
@@ -342,8 +458,7 @@ QSGNode *VideoItem::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
       delete old;
       node = new SoftwareVideoNode(window());
     }
-    if (!node->setFrame(info, boundingRect(),
-                        m_fillMode == PreserveAspectFit, dpr)) {
+    if (!node->setFrame(info, drawRect, keepAspect, dpr)) {
       player_frame_release(frame);
       return node;
     }
@@ -366,9 +481,7 @@ QSGNode *VideoItem::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
   if (!node)
     node = new VideoNode(info.format);
 
-  node->setRect(boundingRect(), QSize(info.width, info.height),
-                m_fillMode == PreserveAspectFit,
-                dpr);
+  node->setRect(drawRect, QSize(info.width, info.height), keepAspect, dpr);
   node->setFrame(frame, info);
 
   m_shownSeq.store(info.seq);

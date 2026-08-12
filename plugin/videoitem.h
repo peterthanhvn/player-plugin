@@ -32,17 +32,24 @@ class VideoItem : public QQuickItem {
   Q_PROPERTY(bool audioActive READ audioActive WRITE setAudioActive NOTIFY audioActiveChanged)
   Q_PROPERTY(int volume READ volume WRITE setVolume NOTIFY volumeChanged)
   Q_PROPERTY(bool muted READ muted WRITE setMuted NOTIFY mutedChanged)
-  Q_PROPERTY(FillMode fillMode READ fillMode WRITE setFillMode NOTIFY fillModeChanged)
+  Q_PROPERTY(int aspectRatioMode READ aspectRatioMode WRITE setAspectRatioMode NOTIFY aspectRatioModeChanged)
   Q_PROPERTY(int maxRenderFps READ maxRenderFps WRITE setMaxRenderFps NOTIFY maxRenderFpsChanged)
   Q_PROPERTY(double softwareDecodeBudgetUnits READ softwareDecodeBudgetUnits
              WRITE setSoftwareDecodeBudgetUnits NOTIFY softwareDecodeBudgetUnitsChanged)
+  Q_PROPERTY(int playerState READ playerState NOTIFY playerStateChanged)
+  Q_PROPERTY(bool statsEnabled READ statsEnabled WRITE setStatsEnabled NOTIFY statsEnabledChanged)
+  Q_PROPERTY(int statsIntervalMs READ statsIntervalMs WRITE setStatsIntervalMs NOTIFY statsIntervalMsChanged)
+  Q_PROPERTY(bool recording READ recording NOTIFY recordingChanged)
+  Q_PROPERTY(double speed READ speed WRITE setSpeed NOTIFY speedChanged)
+  Q_PROPERTY(QVariantMap networkQuality READ networkQuality NOTIFY networkQualityChanged)
 
 public:
   enum State { Idle, Opening, Playing, Ended, Error };
   Q_ENUM(State)
 
-  enum FillMode { PreserveAspectFit, Stretch };
-  Q_ENUM(FillMode)
+  /* Khớp 1:1 với src/common/model/aspect_ratio_mode.py của iVMS. */
+  enum AspectRatioMode { Fit = 0, Auto = 1, Ratio16x9 = 2, Ratio4x3 = 3 };
+  Q_ENUM(AspectRatioMode)
 
   explicit VideoItem(QQuickItem *parent = nullptr);
   ~VideoItem() override;
@@ -76,13 +83,34 @@ public:
   bool muted() const { return m_muted; }
   void setMuted(bool muted);
 
-  FillMode fillMode() const { return m_fillMode; }
-  void     setFillMode(FillMode m);
+  int  aspectRatioMode() const { return m_aspectRatioMode; }
+  void setAspectRatioMode(int mode);
 
   int  maxRenderFps() const { return m_maxRenderFps; }
   void setMaxRenderFps(int fps);
   double softwareDecodeBudgetUnits() const { return m_softwareDecodeBudgetUnits; }
   void setSoftwareDecodeBudgetUnits(double units);
+
+  /* Giá trị thô của PlayerState (player.h). Việc map sang CameraState của iVMS là
+   * logic nghiệp vụ, nằm ở Python — plugin không nên biết. */
+  int playerState() const { return int(m_handle.state()); }
+
+  bool statsEnabled() const { return m_statsEnabled; }
+  void setStatsEnabled(bool enabled);
+  int  statsIntervalMs() const { return m_statsIntervalMs; }
+  void setStatsIntervalMs(int ms);
+  bool recording() const { return m_recording; }
+  double speed() const { return m_speed; }
+  void setSpeed(double speed);
+  QVariantMap networkQuality() const { return m_networkQuality; }
+
+  /* STUB — chưa nối core. Xem docs/superpowers/specs/2026-08-12-videoitem-integration-design.md §6.3 */
+  Q_INVOKABLE bool startRecording(const QString &path);
+  Q_INVOKABLE QString stopRecording();
+  Q_INVOKABLE void togglePlay();
+  /* Ngoại lệ: forward thẳng sang setSourceConfig (đổi luồng có chớp hình).
+   * Logic seamless để phase sau. */
+  Q_INVOKABLE void switchStream(const QVariantMap &config);
 
   /* RenderClock gọi trên GUI thread. Trả true nếu đã yêu cầu vẽ lại. */
   bool maybeUpdate(qint64 nowMs);
@@ -99,9 +127,22 @@ signals:
   void audioActiveChanged();
   void volumeChanged();
   void mutedChanged();
-  void fillModeChanged();
+  void aspectRatioModeChanged();
   void maxRenderFpsChanged();
   void softwareDecodeBudgetUnitsChanged();
+  /* Signal THƯỜNG, cố ý không phải NOTIFY của property nào: khi một signal làm
+   * NOTIFY, QML chỉ expose handler theo tên PROPERTY (on<Property>Changed), nên
+   * onContentBoundsChanged sẽ biến mất. Giữ 4 tham số để khớp chữ ký mà
+   * GridItemCamera.qml bên iVMS đang bind. */
+  void contentBoundsChanged(int x, int y, int width, int height);
+  void playerStateChanged(int playerState);
+  void statsEnabledChanged();
+  void statsIntervalMsChanged();
+  void recordingChanged();
+  void speedChanged();
+  void networkQualityChanged();
+  /* Signal thường, không phải NOTIFY của property nào — iVMS bind onStatsUpdated. */
+  void statsUpdated(const QVariantMap &stats);
 
 protected:
   QSGNode *updatePaintNode(QSGNode *old, UpdatePaintNodeData *) override;
@@ -114,6 +155,18 @@ private:
   void publishFramePosition(const PlayerFrameInfo &info,
                             const std::shared_ptr<Player> &player);
 
+  qreal  targetAspect() const;
+  QRectF contentRect() const;
+  void   updateContentBounds();
+
+  int m_contentX = 0, m_contentY = 0, m_contentW = 0, m_contentH = 0;
+
+  bool m_statsEnabled = false;
+  int  m_statsIntervalMs = 1000;
+  bool m_recording = false;
+  double m_speed = 1.0;
+  QVariantMap m_networkQuality;
+
   PlayerHandle m_handle;
   QVariantMap       m_sourceConfig;
   PlayerOpenRequest m_openRequest;
@@ -122,7 +175,8 @@ private:
   bool         m_performanceLog = false;
   int          m_volume = 50;
   bool         m_muted = false;
-  FillMode     m_fillMode     = PreserveAspectFit;
+  /* Auto = giữ tỉ lệ nguồn, tương đương PreserveAspectFit cũ -> demo không đổi hành vi. */
+  int          m_aspectRatioMode = Auto;
   int          m_maxRenderFps = 30;
   double       m_softwareDecodeBudgetUnits = 32.0;
 
