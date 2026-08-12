@@ -268,3 +268,47 @@ For open source projects, say how it is licensed.
 
 ## Project status
 If you have run out of energy or time for your project, put a note at the top of the README saying that development has slowed down or stopped completely. Someone may choose to fork your project or volunteer to step in as a maintainer or owner, allowing your project to keep going. You can also make an explicit request for maintainers.
+# Reusable PySide6 QML plugin
+
+The build scripts install a relocatable runtime SDK to
+`dist/player-plugin`. The demo application consumes this installed SDK rather
+than loading binaries from the CMake build tree.
+
+```powershell
+.\build.ps1
+python .\app\main.py
+```
+
+Manual packaging uses the standard CMake install step:
+
+```powershell
+cmake --build build --config Release
+cmake --install build --config Release --prefix dist\player-plugin
+```
+
+Another PySide6 application can vendor that directory and bootstrap it before
+creating a QML engine:
+
+```python
+import sys
+from pathlib import Path
+
+sdk = Path("third_party/player-plugin")
+sys.path.insert(0, str(sdk / "python"))
+
+from player_plugin import install
+
+runtime = install()
+engine.addImportPath(str(runtime.qml_import_path))
+```
+
+QML then uses the native extension normally:
+
+```qml
+import Player 1.0
+
+VideoItem { }
+```
+
+The package is Windows x64 and requires the exact Qt version recorded in
+`player-plugin.json`, because the renderer links against Qt GUI private APIs.

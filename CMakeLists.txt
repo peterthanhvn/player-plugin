@@ -1,6 +1,8 @@
 cmake_minimum_required(VERSION 3.21)
 project(player_sample VERSION 2.0.0 LANGUAGES C CXX)
 
+include(GNUInstallDirs)
+
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_STANDARD 17)
@@ -20,6 +22,8 @@ get_filename_component(PLAYER_THIRDPARTY_DIR
     "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
 set(FFMPEG_ROOT "${PLAYER_THIRDPARTY_DIR}/ffmpeg/install" CACHE PATH
     "FFmpeg 7 install prefix (contains include/ and bin/*.lib)")
+set(PLAYER_RUNTIME_ROOT "C:/msys64/mingw64/bin" CACHE PATH
+    "Directory containing FFmpeg's non-system runtime dependencies")
 
 # These values depend on FFMPEG_ROOT. Clear stale find_* cache entries so a
 # moved submodule can never silently link against a system-wide FFmpeg.
@@ -166,3 +170,11 @@ option(BUILD_QML_PLUGIN "Build the Qt/QML VideoItem plugin" ON)
 if(BUILD_QML_PLUGIN)
     add_subdirectory(plugin)
 endif()
+
+install(DIRECTORY python/player_plugin
+    DESTINATION python
+    FILES_MATCHING PATTERN "*.py"
+    PATTERN "__pycache__" EXCLUDE)
+install(DIRECTORY sdk/examples DESTINATION .
+    PATTERN "__pycache__" EXCLUDE)
+install(FILES sdk/README.md DESTINATION .)

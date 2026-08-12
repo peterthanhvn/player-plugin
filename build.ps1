@@ -185,6 +185,13 @@ Write-Step "Build ($Config)"
 & cmake --build $build --config $Config --parallel
 if ($LASTEXITCODE -ne 0) { Fail "cmake build thất bại" }
 
+if (-not $NoPlugin) {
+    Write-Step "Cài Player QML SDK"
+    $sdk = Join-Path $root "dist\player-plugin"
+    & cmake --install $build --config $Config --prefix $sdk
+    if ($LASTEXITCODE -ne 0) { Fail "cmake install thất bại" }
+}
+
 # ---------------------------------------------------------------------------
 # Test
 # ---------------------------------------------------------------------------
@@ -205,12 +212,12 @@ Write-Note "core:        $build\$Config\player.dll"
 Write-Note "probe_frame: $build\$Config\probe_frame.exe"
 
 if (-not $NoPlugin) {
-    $pluginDir = Join-Path $build "qml\Player"
-    Write-Note "plugin QML:  $pluginDir\playerqml.dll"
+    $pluginDir = Join-Path $root "dist\player-plugin\qml\Player"
+    Write-Note "plugin SDK:  $pluginDir\playerqml.dll"
 
     # player.dll và FFmpeg được CMake chép sang cạnh plugin — thiếu thì lúc chạy
     # Qt chỉ báo "module could not be found" mà không nói thiếu cái gì.
-    foreach ($f in @("playerqml.dll", "qmldir", "player.dll", "avcodec-60.dll")) {
+    foreach ($f in @("playerqml.dll", "qmldir", "player.dll", "avcodec-61.dll")) {
         if (-not (Test-Path (Join-Path $pluginDir $f))) {
             Write-Host "    CẢNH BÁO: thiếu $f trong $pluginDir" -ForegroundColor Yellow
         }

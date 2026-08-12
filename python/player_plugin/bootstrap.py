@@ -1,0 +1,108 @@
+from __future__ import annotations
+
+import ctypes
+import json
+import os
+import platform
+from dataclasses import dataclass
+from pathlib import Path
+
+import PySide6
+from PySide6.QtCore import qVersion
+
+_DLL_DIRECTORY_HANDLES: list[object] = []
+_PLUGIN_HANDLE: object | None = None
+_RUNTIME: PlayerRuntime | None = None
+
+
+@dataclass(frozen=True)
+class PlayerRuntime:
+    root: Path
+    qml_import_path: Path
+    module_path: Path
+    package_version: str
+    qt_version: str
+
+
+def _package_root() -> Path:
+    return Path(__file__).resolve().parents[2]
+
+
+def qml_import_path() -> Path:
+    return _package_root() / "qml"
+
+
+def _metadata(root: Path) -> dict[str, str]:
+    path = root / "player-plugin.json"
+    if not path.is_file():
+        raise RuntimeError(f"Player plugin metadata is missing: {path}")
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise RuntimeError(f"Invalid Player plugin metadata: {path}: {exc}") from exc
+
+
+def install() -> PlayerRuntime:
+    """Prepare the native module before a QML engine imports ``Player``."""
+    global _PLUGIN_HANDLE, _RUNTIME
+    if _RUNTIME is not None:
+        return _RUNTIME
+    if os.name != "nt" or platform.machine().lower() not in {"amd64", "x86_64"}:
+        raise RuntimeError("Player QML plugin supports Windows x64 only")
+
+    root = _package_root()
+    module = root / "qml" / "Player"
+    plugin = module / "playerqml.dll"
+    if not plugin.is_file() or not (module / "qmldir").is_file():
+        raise RuntimeError(
+            f"Player QML module is incomplete under {module}; run cmake --install first"
+        )
+
+    metadata = _metadata(root)
+    expected_qt = str(metadata.get("qtVersion", ""))
+    actual_qt = qVersion()
+    if expected_qt and actual_qt != expected_qt:
+        raise RuntimeError(
+            f"Player plugin requires Qt {expected_qt}, but PySide6 provides Qt "
+            f"{actual_qt}. Install the matching PySide6 build."
+        )
+
+    if not _DLL_DIRECTORY_HANDLES:
+        pyside_runtime = Path(PySide6.__file__).resolve().parent
+        _DLL_DIRECTORY_HANDLES.append(os.add_dll_directory(str(pyside_runtime)))
+        _DLL_DIRECTORY_HANDLES.append(os.add_dll_directory(str(module)))
+    if _PLUGIN_HANDLE is None:
+        try:
+            _PLUGIN_HANDLE = ctypes.WinDLL(str(plugin))
+        except OSError as exc:
+            raise RuntimeError(
+                f"Cannot load {plugin}. A non-Qt runtime dependency is missing "
+                f"from {module}: {exc}"
+            ) from exc
+
+    _RUNTIME = PlayerRuntime(root, root / "qml", module,
+                             str(metadata.get("packageVersion", "unknown")),
+                             expected_qt or actual_qt)
+    return _RUNTIME
+
+
+def configure_engine(engine: object) -> PlayerRuntime:
+    """Install the plugin and add its import root to a QML engine.
+
+    Works with ``QQmlEngine``, ``QQmlApplicationEngine`` and the engine
+    returned by ``QQuickWidget.engine()``.
+    """
+    add_import_path = getattr(engine, "addImportPath", None)
+    if not callable(add_import_path):
+        raise TypeError("engine must provide addImportPath(path)")
+    runtime = install()
+    path = str(runtime.qml_import_path)
+    import_path_list = getattr(engine, "importPathList", None)
+    normalized_path = os.path.normcase(os.path.normpath(path))
+    configured_paths = (
+        {os.path.normcase(os.path.normpath(str(item))) for item in import_path_list()}
+        if callable(import_path_list) else set()
+    )
+    if normalized_path not in configured_paths:
+        add_import_path(path)
+    return runtime

@@ -80,7 +80,44 @@ endforeach()
 # thiếu cái gì.
 file(GLOB FFMPEG_RUNTIME_DLLS "${FFMPEG_ROOT}/bin/*.dll")
 
+set(PLAYER_SUPPORT_DLL_NAMES
+    libcrypto-3-x64.dll
+    libssl-3-x64.dll
+    libxml2-2.dll
+    libwinpthread-1.dll
+    libiconv-2.dll
+    liblzma-5.dll
+    zlib1.dll)
+set(PLAYER_SUPPORT_DLLS)
+foreach(_name IN LISTS PLAYER_SUPPORT_DLL_NAMES)
+    find_file(_runtime_dll NAMES ${_name}
+        HINTS "${FFMPEG_ROOT}/bin" "${PLAYER_RUNTIME_ROOT}"
+        NO_DEFAULT_PATH NO_CACHE)
+    if(NOT _runtime_dll)
+        message(FATAL_ERROR
+            "Missing runtime dependency ${_name}. Set PLAYER_RUNTIME_ROOT to "
+            "the directory containing FFmpeg's support DLLs.")
+    endif()
+    list(APPEND PLAYER_SUPPORT_DLLS ${_runtime_dll})
+    unset(_runtime_dll)
+endforeach()
+
 add_custom_command(TARGET playerqml POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
             $<TARGET_FILE:player> ${FFMPEG_RUNTIME_DLLS} ${PLAYER_QML_DIR}
     COMMENT "Copying player.dll and the FFmpeg runtime next to the QML plugin")
+
+set(PLAYER_INSTALL_QML_DIR qml/Player)
+install(TARGETS player playerqml
+    RUNTIME DESTINATION ${PLAYER_INSTALL_QML_DIR}
+    LIBRARY DESTINATION ${PLAYER_INSTALL_QML_DIR})
+install(FILES
+    ${PLAYER_QML_DIR}/qmldir
+    ${PLAYER_QML_DIR}/playerqml.qmltypes
+    DESTINATION ${PLAYER_INSTALL_QML_DIR})
+install(FILES ${FFMPEG_RUNTIME_DLLS} ${PLAYER_SUPPORT_DLLS}
+    DESTINATION ${PLAYER_INSTALL_QML_DIR})
+
+file(GENERATE OUTPUT ${CMAKE_BINARY_DIR}/player-plugin.json CONTENT
+"{\n  \"packageVersion\": \"${PROJECT_VERSION}\",\n  \"qtVersion\": \"${Qt6_VERSION}\",\n  \"architecture\": \"x64\",\n  \"qmlUri\": \"Player\"\n}\n")
+install(FILES ${CMAKE_BINARY_DIR}/player-plugin.json DESTINATION .)

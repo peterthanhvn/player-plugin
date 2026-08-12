@@ -16,11 +16,20 @@ import sys
 import time
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parent.parent
+SDK_PYTHON_DIR = ROOT / "dist" / "player-plugin" / "python"
+if not SDK_PYTHON_DIR.is_dir():
+    raise RuntimeError(
+        f"Player SDK is not installed at {SDK_PYTHON_DIR}. Run .\\build.ps1 first."
+    )
+sys.path.insert(0, str(SDK_PYTHON_DIR))
+
 from PySide6.QtCore import QTimer, QUrl
 from PySide6.QtQuickWidgets import QQuickWidget
 from PySide6.QtWidgets import QApplication, QMainWindow
 
-from qmlsupport import QML_IMPORT_DIR, bootstrap
+from player_plugin import configure_engine
+from qmlsupport import configure_diagnostics
 from player_types import PlayerSourceType, URLSourceType
 
 # ============================================================================
@@ -128,7 +137,7 @@ def main() -> int:
               file=sys.stderr)
         return 2
 
-    bootstrap()
+    configure_diagnostics()
 
     app = QApplication(sys.argv[:1])
 
@@ -137,7 +146,7 @@ def main() -> int:
     win.resize(960, 540)
 
     view = QQuickWidget()
-    view.engine().addImportPath(str(QML_IMPORT_DIR))
+    configure_engine(view.engine())
     view.setResizeMode(QQuickWidget.ResizeMode.SizeRootObjectToView)
     qml_file = QML_FILE.parent / ("Grid.qml" if len(urls) > 1 else "Harness.qml")
     view.setSource(QUrl.fromLocalFile(str(qml_file)))

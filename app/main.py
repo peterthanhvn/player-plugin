@@ -10,6 +10,15 @@ from __future__ import annotations
 
 import json
 import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SDK_PYTHON_DIR = ROOT / "dist" / "player-plugin" / "python"
+if not SDK_PYTHON_DIR.is_dir():
+    raise RuntimeError(
+        f"Player SDK is not installed at {SDK_PYTHON_DIR}. Run .\\build.ps1 first."
+    )
+sys.path.insert(0, str(SDK_PYTHON_DIR))
 
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QAction
@@ -27,7 +36,8 @@ from PySide6.QtWidgets import (
 
 from bridge import GridBridge
 from camera_tree import CAMERA_MIME, CameraTree, load_cameras
-from qmlsupport import QML_IMPORT_DIR, ROOT, bootstrap
+from player_plugin import configure_engine
+from qmlsupport import configure_diagnostics
 
 QML_FILE = ROOT / "app" / "qml" / "Grid.qml"
 CAMERAS_FILE = ROOT / "app" / "cameras.json"
@@ -104,7 +114,7 @@ class MainWindow(QMainWindow):
         # setContextProperty phải chạy TRƯỚC setSource, vì Grid.qml tham chiếu
         # `bridge` ngay lúc dựng cây đối tượng.
         self.view.rootContext().setContextProperty("bridge", self.bridge)
-        self.view.engine().addImportPath(str(QML_IMPORT_DIR))
+        configure_engine(self.view.engine())
         self.view.setResizeMode(QQuickWidget.ResizeMode.SizeRootObjectToView)
         self.view.setSource(QUrl.fromLocalFile(str(QML_FILE)))
 
@@ -201,7 +211,7 @@ class MainWindow(QMainWindow):
 
 
 def main() -> int:
-    bootstrap()
+    configure_diagnostics()
     app = QApplication(sys.argv[:1])
 
     cameras = load_cameras(CAMERAS_FILE)
