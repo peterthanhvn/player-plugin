@@ -16,6 +16,8 @@ int frame_queue_init(FrameQueue *f, PacketQueue *pktq, int max_size,
   }
   if (!(f->cond = ffp_cond_create())) {
     av_log(NULL, AV_LOG_FATAL, "ffp_cond_create(): %s\n", ffp_get_error());
+    ffp_mutex_destroy(f->mutex);
+    f->mutex = NULL;
     return AVERROR(ENOMEM);
   }
   f->pktq = pktq;
@@ -28,6 +30,8 @@ int frame_queue_init(FrameQueue *f, PacketQueue *pktq, int max_size,
 }
 
 void frame_queue_destroy(FrameQueue *f) {
+  if (!f)
+    return;
   int i;
   for (i = 0; i < f->max_size; i++) {
     Frame *vp = &f->queue[i];
@@ -38,6 +42,7 @@ void frame_queue_destroy(FrameQueue *f) {
     ffp_mutex_destroy(f->mutex);
   if (f->cond)
     ffp_cond_destroy(f->cond);
+  memset(f, 0, sizeof(*f));
 }
 
 void frame_queue_signal(FrameQueue *f) {

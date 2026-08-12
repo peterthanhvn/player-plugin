@@ -34,6 +34,8 @@ class VideoItem : public QQuickItem {
   Q_PROPERTY(bool muted READ muted WRITE setMuted NOTIFY mutedChanged)
   Q_PROPERTY(FillMode fillMode READ fillMode WRITE setFillMode NOTIFY fillModeChanged)
   Q_PROPERTY(int maxRenderFps READ maxRenderFps WRITE setMaxRenderFps NOTIFY maxRenderFpsChanged)
+  Q_PROPERTY(double softwareDecodeBudgetUnits READ softwareDecodeBudgetUnits
+             WRITE setSoftwareDecodeBudgetUnits NOTIFY softwareDecodeBudgetUnitsChanged)
 
 public:
   enum State { Idle, Opening, Playing, Ended, Error };
@@ -79,6 +81,8 @@ public:
 
   int  maxRenderFps() const { return m_maxRenderFps; }
   void setMaxRenderFps(int fps);
+  double softwareDecodeBudgetUnits() const { return m_softwareDecodeBudgetUnits; }
+  void setSoftwareDecodeBudgetUnits(double units);
 
   /* RenderClock gọi trên GUI thread. Trả true nếu đã yêu cầu vẽ lại. */
   bool maybeUpdate(qint64 nowMs);
@@ -97,6 +101,7 @@ signals:
   void mutedChanged();
   void fillModeChanged();
   void maxRenderFpsChanged();
+  void softwareDecodeBudgetUnitsChanged();
 
 protected:
   QSGNode *updatePaintNode(QSGNode *old, UpdatePaintNodeData *) override;
@@ -113,11 +118,13 @@ private:
   QVariantMap       m_sourceConfig;
   PlayerOpenRequest m_openRequest;
   bool         m_hardwareDecode = false;
+  PlayerDecodeMode m_decodeMode = PLAYER_DECODE_MODE_SOFTWARE_ONLY;
   bool         m_performanceLog = false;
   int          m_volume = 50;
   bool         m_muted = false;
   FillMode     m_fillMode     = PreserveAspectFit;
   int          m_maxRenderFps = 30;
+  double       m_softwareDecodeBudgetUnits = 32.0;
 
   int    m_sourceWidth = 0, m_sourceHeight = 0;
   double m_fps = 0.0;

@@ -440,6 +440,7 @@ Player *player_create(void) {
   is->config.framedrop = -1;
   is->config.autorotate = 1;
   is->config.decoder_threads = 0;
+  is->config.decode_mode = PLAYER_DECODE_MODE_SOFTWARE_ONLY;
 
   /* Source defaults */
   is->url_source = URL_SOURCE_AUTO;

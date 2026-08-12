@@ -13,13 +13,14 @@ HwDecoder *hw_decoder_create(void);
 void hw_decoder_destroy(HwDecoder *hw);
 
 void hw_decoder_set_enabled(HwDecoder *hw, int enabled);
+void hw_decoder_set_mode(HwDecoder *hw, PlayerDecodeMode mode);
 void hw_decoder_set_d3d11_device(HwDecoder *hw, void *device);
 
 /* Attach the best available D3D11VA device to a codec context that was
  * prepared by player_stream.c. The production core remains responsible for
  * codec options and avcodec_open2(). */
 int hw_decoder_configure(HwDecoder *hw, AVCodecContext *avctx,
-                         const AVCodec *codec);
+                         const AVCodec *codec, double fps);
 void hw_decoder_close(HwDecoder *hw);
 
 int hw_decoder_resolve_frame(HwDecoder *hw, AVFrame *frame,

@@ -8,7 +8,7 @@ from pathlib import Path
 from PySide6.QtCore import QMimeData, Qt
 from PySide6.QtWidgets import QTreeWidget, QTreeWidgetItem
 
-from player_types import PlayerSourceType, URLSourceType, enum_value
+from player_types import PlayerDecodeMode, PlayerSourceType, URLSourceType, enum_value
 
 CAMERA_MIME = "application/x-camera-list"
 
@@ -29,7 +29,18 @@ def load_cameras(path: Path) -> list[dict]:
         return []
 
     # Global default applies to every camera. A camera may override it locally.
-    default_hardware_decode = bool(data.get("hardwareDecode", False))
+    legacy_hw = bool(data.get("hardwareDecode", False))
+    default_decode_mode = str(data.get(
+        "decodeMode", "AUTO" if legacy_hw else "SOFTWARE_ONLY")).upper()
+    if default_decode_mode not in {"AUTO", "HARDWARE_ONLY", "SOFTWARE_ONLY"}:
+        default_decode_mode = "SOFTWARE_ONLY"
+    scheduler = {
+        "softwareDecodeBudgetUnits": max(0.25, float(data.get(
+            "softwareDecodeBudgetUnits", data.get("softwareDecodeConcurrency", 32)))),
+        "hardwareDecodeBudgetMPixelsPerSecond": max(
+            0.0, float(data.get("hardwareDecodeBudgetMPixelsPerSecond", 1000))),
+        "softwareCodecThreadCount": max(1, int(data.get("softwareCodecThreadCount", 1))),
+    }
     default_performance_log = bool(data.get("performanceLog", False))
     cams = []
     for entry in data.get("cameras", []):
@@ -51,9 +62,16 @@ def load_cameras(path: Path) -> list[dict]:
                     URLSourceType,
                     source_config.get("urlSource", URLSourceType.URL_SOURCE_AUTO),
                     URLSourceType.URL_SOURCE_AUTO),
+                "decodeMode": PlayerDecodeMode(enum_value(
+                    PlayerDecodeMode,
+                    "PLAYER_DECODE_MODE_" + str(source_config.get(
+                        "decodeMode", entry.get("decodeMode", default_decode_mode)))
+                        .upper().removeprefix("PLAYER_DECODE_MODE_"),
+                    PlayerDecodeMode.PLAYER_DECODE_MODE_SOFTWARE_ONLY)).name
+                    .removeprefix("PLAYER_DECODE_MODE_"),
+                **scheduler,
             },
-            "hardwareDecode": bool(entry.get(
-                "hardwareDecode", default_hardware_decode)),
+            "hardwareDecode": bool(entry.get("hardwareDecode", legacy_hw)),
             "performanceLog": bool(entry.get(
                 "performanceLog", default_performance_log)),
         })

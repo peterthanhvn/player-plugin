@@ -274,14 +274,22 @@ int stream_component_open(Player *is, int stream_index) {
   if (avctx->codec_type == AVMEDIA_TYPE_VIDEO) {
     int wants_d3d11va = is->config.hwaccel &&
                         !strcmp(is->config.hwaccel, "d3d11va");
-    hw_decoder_set_enabled(is->hw_decoder, wants_d3d11va);
+    hw_decoder_set_mode(is->hw_decoder,
+                        wants_d3d11va ? is->config.decode_mode
+                                         : PLAYER_DECODE_MODE_SOFTWARE_ONLY);
     if (is->config.hwaccel && !wants_d3d11va)
       av_log(NULL, AV_LOG_WARNING,
              "Unsupported hwaccel '%s' in the QRhi pipeline; using software\n",
              is->config.hwaccel);
-    if ((ret = hw_decoder_configure(is->hw_decoder, avctx, codec)) < 0) {
+    AVRational guessed_rate =
+        av_guess_frame_rate(ic, ic->streams[stream_index], NULL);
+    double admission_fps = guessed_rate.den ? av_q2d(guessed_rate) : 0.0;
+    if ((ret = hw_decoder_configure(is->hw_decoder, avctx, codec,
+                                    admission_fps)) < 0) {
       av_log(NULL, AV_LOG_WARNING, "Creating HW Accel failed\n");
-      /* continue without HW accel */
+      if (is->config.decode_mode == PLAYER_DECODE_MODE_HARDWARE_ONLY)
+        goto fail;
+      /* AUTO continues without HW accel. */
     }
   }
 
@@ -387,6 +395,14 @@ int stream_component_open(Player *is, int stream_index) {
     if ((ret = decoder_init(&is->viddec, avctx, &is->videoq,
                             is->continue_read_thread)) < 0)
       goto fail;
+    is->viddec.hw_decoder = is->hw_decoder;
+    AVRational software_rate =
+        av_guess_frame_rate(ic, ic->streams[stream_index], NULL);
+    double software_fps = software_rate.den ? av_q2d(software_rate) : 0.0;
+    if (software_fps <= 0.0)
+      software_fps = 30.0;
+    is->viddec.software_weight = decode_scheduler_software_weight(
+        avctx->width, avctx->height, software_fps);
     if ((ret = decoder_start(&is->viddec, video_thread, "video_decoder", is)) <
         0)
       goto out;
@@ -409,6 +425,8 @@ int stream_component_open(Player *is, int stream_index) {
   goto out;
 
 fail:
+  if (avctx && avctx->codec_type == AVMEDIA_TYPE_VIDEO)
+    hw_decoder_close(is->hw_decoder);
   avcodec_free_context(&avctx);
 out:
   av_channel_layout_uninit(&ch_layout);
@@ -936,6 +954,13 @@ static void stream_close(Player *is) {
   packet_queue_abort(&is->audioq);
   packet_queue_abort(&is->subtitleq);
 
+  /* A software video decoder may be asleep in the global weighted gate rather
+   * than in its packet queue.  Setting videoq.abort_request is the predicate
+   * that makes it leave, but the scheduler condition must also be signalled;
+   * otherwise closing this cell relies on an unrelated decoder releasing a
+   * slot and can stall forever when no such release occurs. */
+  decode_scheduler_wake_all();
+
   if (is->continue_read_thread)
     ffp_cond_broadcast(is->continue_read_thread);
 
@@ -970,8 +995,12 @@ static void stream_close(Player *is) {
   frame_queue_destroy(&is->pictq);
   frame_queue_destroy(&is->sampq);
   frame_queue_destroy(&is->subpq);
-  ffp_cond_destroy(is->continue_read_thread);
-  ffp_mutex_destroy(is->wait_mutex);
+  if (is->continue_read_thread)
+    ffp_cond_destroy(is->continue_read_thread);
+  is->continue_read_thread = NULL;
+  if (is->wait_mutex)
+    ffp_mutex_destroy(is->wait_mutex);
+  is->wait_mutex = NULL;
   sws_freeContext(is->img_convert_ctx);
   sws_freeContext(is->sub_convert_ctx);
   av_free(is->filename);
@@ -1037,8 +1066,11 @@ int player_open(Player *player, const char *url, double seek_time,
   player->last_read_time = 0;
 
   player->filename = av_strdup(url);
-  if (!player->filename)
+  if (!player->filename) {
+    player_report_error(player, AVERROR(ENOMEM),
+                        "player_open: could not copy URL");
     return AVERROR(ENOMEM);
+  }
   player->source_type = source;
   player->url_source = url_source;
   stats_reset(&player->stats);
@@ -1128,7 +1160,8 @@ int player_open(Player *player, const char *url, double seek_time,
 
 fail:
   stream_close(player);
-  player_set_state(player, PLAYER_STATE_STOPPED);
+  player_report_error(player, AVERROR(ENOMEM),
+                      "player_open: failed to initialize playback resources");
   return -1;
 }
 

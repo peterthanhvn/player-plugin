@@ -27,6 +27,12 @@ class URLSourceType(IntEnum):
     URL_SOURCE_VIDEOPLAYBACK = 2
 
 
+class PlayerDecodeMode(IntEnum):
+    PLAYER_DECODE_MODE_AUTO = 0
+    PLAYER_DECODE_MODE_HARDWARE_ONLY = 1
+    PLAYER_DECODE_MODE_SOFTWARE_ONLY = 2
+
+
 def enum_value(enum_type: type[IntEnum], value, default: IntEnum) -> int:
     """Validate an external integer and return a QVariant-friendly int."""
     try:

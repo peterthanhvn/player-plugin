@@ -1,5 +1,8 @@
 {
-  "hardwareDecode": false,
+  "decodeMode": "AUTO",
+  "softwareDecodeBudgetUnits": 48,
+  "hardwareDecodeBudgetMPixelsPerSecond": 1000,
+  "softwareCodecThreadCount": 1,
   "performanceLog": false,
   "cameras": [
     {

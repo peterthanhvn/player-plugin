@@ -38,7 +38,6 @@ Rectangle {
         id: video
         anchors.fill: parent
         anchors.margins: 1
-        hardwareDecode: cell.hardwareDecode
         performanceLog: cell.performanceLog
         sourceConfig: cell.sourceConfig
 

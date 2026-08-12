@@ -132,6 +132,22 @@ void VideoItem::setSourceConfig(const QVariantMap &config) {
       QStringLiteral("source"), PLAYER_SOURCE_AVFORMAT));
   m_openRequest.urlSource = parseUrlSource(config.value(
       QStringLiteral("urlSource"), URL_SOURCE_AUTO));
+  const QString mode = config.value(QStringLiteral("decodeMode"),
+                                    QStringLiteral("SOFTWARE_ONLY"))
+                           .toString().trimmed().toUpper();
+  m_decodeMode = mode == QStringLiteral("HARDWARE_ONLY")
+                     ? PLAYER_DECODE_MODE_HARDWARE_ONLY
+                     : mode == QStringLiteral("AUTO")
+                           ? PLAYER_DECODE_MODE_AUTO
+                           : PLAYER_DECODE_MODE_SOFTWARE_ONLY;
+  m_hardwareDecode = m_decodeMode != PLAYER_DECODE_MODE_SOFTWARE_ONLY;
+  m_handle.setDecodeMode(m_decodeMode);
+  m_handle.setDecodeScheduler(
+      qMax(0.25, config.value(QStringLiteral("softwareDecodeBudgetUnits"), 32.0).toDouble()),
+      qMax(0.0, config.value(QStringLiteral("hardwareDecodeBudgetMPixelsPerSecond"), 1000.0).toDouble()),
+      qMax(1, config.value(QStringLiteral("softwareCodecThreadCount"), 1).toInt()));
+  setSoftwareDecodeBudgetUnits(qMax(
+      0.25, config.value(QStringLiteral("softwareDecodeBudgetUnits"), 32.0).toDouble()));
   m_shownSeq.store(0);
   m_positionSeq = 0;
   m_pendingPositionSeq.store(0);
@@ -196,6 +212,16 @@ void VideoItem::setMaxRenderFps(int fps) {
   m_maxRenderFps = fps;
   RenderClock::instance()->setMaxFps(this, fps);
   emit maxRenderFpsChanged();
+}
+
+void VideoItem::setSoftwareDecodeBudgetUnits(double units) {
+  units = qMax(0.25, units);
+  if (qFuzzyCompare(m_softwareDecodeBudgetUnits, units))
+    return;
+  m_softwareDecodeBudgetUnits = units;
+  m_handle.setSoftwareDecodeBudget(units);
+  player_set_software_decode_budget(units);
+  emit softwareDecodeBudgetUnitsChanged();
 }
 
 /*

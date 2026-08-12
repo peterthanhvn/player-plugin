@@ -37,6 +37,12 @@ public:
   /* Mở url mới (rỗng = đóng). Trả về ngay; kết quả báo qua stateChanged. */
   void open(const PlayerOpenRequest &request);
   void setHardwareDecode(bool enabled) { m_hardwareDecode = enabled; }
+  void setDecodeMode(PlayerDecodeMode mode) { m_decodeMode = mode; }
+  void setDecodeScheduler(double swBudget, double budget, int softwareThreads) {
+    m_swBudget = swBudget; m_hwBudget = budget;
+    m_softwareThreads = softwareThreads;
+  }
+  void setSoftwareDecodeBudget(double units) { m_swBudget = units; }
   void setD3D11Device(void *device) { m_d3d11Device = device; }
   void setPerformanceLog(bool enabled) { m_performanceLog = enabled; }
 
@@ -81,6 +87,10 @@ private:
   QString     m_decodeBackend = QStringLiteral("software");
   QString     m_fallbackReason;
   bool        m_hardwareDecode = false;
+  PlayerDecodeMode m_decodeMode = PLAYER_DECODE_MODE_SOFTWARE_ONLY;
+  double m_swBudget = 32.0;
+  int m_softwareThreads = 1;
+  double m_hwBudget = 1000.0;
   void       *m_d3d11Device = nullptr;
   bool        m_performanceLog = false;
   bool        m_hasAudio = false;

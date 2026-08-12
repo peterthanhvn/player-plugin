@@ -17,7 +17,7 @@
 #define HW_REASON_SIZE 192
 
 struct HwDecoder {
-  int requested;
+  PlayerDecodeMode mode;
   void *external_d3d11_device;
 
   AVBufferRef *device_ctx;
@@ -28,6 +28,7 @@ struct HwDecoder {
   PlayerDecodeBackend configured_backend;
   int format_rejected;
   int fallback_logged;
+  double admission_cost;
 
   char reason[HW_REASON_SIZE];
   FFPMutex *mutex;
@@ -139,6 +140,15 @@ static enum AVPixelFormat select_format(AVCodecContext *context,
   }
 
   hw->format_rejected = 1;
+  if (hw->admission_cost > 0.0) {
+    decode_scheduler_release_hardware(hw->admission_cost);
+    hw->admission_cost = 0.0;
+  }
+  if (hw->mode == PLAYER_DECODE_MODE_HARDWARE_ONLY) {
+    set_status(hw, PLAYER_DECODE_SOFTWARE,
+               "D3D11VA runtime format unavailable; software fallback disabled");
+    return AV_PIX_FMT_NONE;
+  }
   set_status(hw, PLAYER_DECODE_SOFTWARE,
              "D3D11VA runtime format unavailable; using software decode");
   for (const enum AVPixelFormat *format = formats;
@@ -151,6 +161,10 @@ static enum AVPixelFormat select_format(AVCodecContext *context,
 }
 
 static void release_session(HwDecoder *hw) {
+  if (hw->admission_cost > 0.0) {
+    decode_scheduler_release_hardware(hw->admission_cost);
+    hw->admission_cost = 0.0;
+  }
   av_frame_free(&hw->transfer_frame);
   av_buffer_unref(&hw->device_ctx);
   hw->pixel_format = AV_PIX_FMT_NONE;
@@ -183,7 +197,11 @@ void hw_decoder_destroy(HwDecoder *hw) {
 
 void hw_decoder_set_enabled(HwDecoder *hw, int enabled) {
   if (hw)
-    hw->requested = enabled != 0;
+    hw->mode = enabled ? PLAYER_DECODE_MODE_AUTO : PLAYER_DECODE_MODE_SOFTWARE_ONLY;
+}
+
+void hw_decoder_set_mode(HwDecoder *hw, PlayerDecodeMode mode) {
+  if (hw) hw->mode = mode;
 }
 
 void hw_decoder_set_d3d11_device(HwDecoder *hw, void *device) {
@@ -192,15 +210,26 @@ void hw_decoder_set_d3d11_device(HwDecoder *hw, void *device) {
 }
 
 int hw_decoder_configure(HwDecoder *hw, AVCodecContext *context,
-                         const AVCodec *codec) {
+                         const AVCodec *codec, double fps) {
   if (!hw || !context || !codec)
     return AVERROR(EINVAL);
   release_session(hw);
-  if (!hw->requested)
+  if (hw->mode == PLAYER_DECODE_MODE_SOFTWARE_ONLY)
     return 0;
+  if (fps <= 0.0) fps = 30.0;
+  double cost = (double)context->width * context->height * fps / 1000000.0;
+  if (!decode_scheduler_reserve_hardware(cost)) {
+    set_status(hw, PLAYER_DECODE_SOFTWARE,
+               "hardware decode admission budget exceeded; using software decode");
+    if (hw->mode == PLAYER_DECODE_MODE_HARDWARE_ONLY)
+      return AVERROR(ENOSPC);
+    return 0;
+  }
+  hw->admission_cost = cost;
   if (!codec_supports_d3d11va(codec, &hw->pixel_format)) {
     set_status(hw, PLAYER_DECODE_SOFTWARE,
                "decoder does not support D3D11VA; using software decode");
+    release_session(hw);
     return AVERROR(ENOTSUP);
   }
 
@@ -219,18 +248,24 @@ int hw_decoder_configure(HwDecoder *hw, AVCodecContext *context,
     else
       set_failure(hw, PLAYER_DECODE_D3D11VA_SHARED, "setup", result);
   }
-  if (!hw->device_ctx)
+  if (!hw->device_ctx) {
+    release_session(hw);
     return result;
+  }
 
   context->opaque = hw;
   context->get_format = select_format;
   context->hw_device_ctx = av_buffer_ref(hw->device_ctx);
-  if (!context->hw_device_ctx)
+  if (!context->hw_device_ctx) {
+    release_session(hw);
     return AVERROR(ENOMEM);
+  }
 
   hw->transfer_frame = av_frame_alloc();
-  if (!hw->transfer_frame)
+  if (!hw->transfer_frame) {
+    release_session(hw);
     return AVERROR(ENOMEM);
+  }
   return 0;
 }
 
@@ -297,10 +332,30 @@ size_t hw_decoder_fallback_reason(HwDecoder *hw, char *buffer,
 void player_set_hardware_decode(Player *player, int enabled) {
   if (!player)
     return;
+  player->config.decode_mode = enabled ? PLAYER_DECODE_MODE_AUTO
+                                       : PLAYER_DECODE_MODE_SOFTWARE_ONLY;
   hw_decoder_set_enabled(player->hw_decoder, enabled);
   av_freep(&player->config.hwaccel);
   if (enabled)
     player->config.hwaccel = av_strdup("d3d11va");
+}
+
+void player_set_decode_mode(Player *player, PlayerDecodeMode mode) {
+  if (!player || mode < PLAYER_DECODE_MODE_AUTO ||
+      mode > PLAYER_DECODE_MODE_SOFTWARE_ONLY) return;
+  player->config.decode_mode = mode;
+  hw_decoder_set_mode(player->hw_decoder, mode);
+  av_freep(&player->config.hwaccel);
+  if (mode != PLAYER_DECODE_MODE_SOFTWARE_ONLY)
+    player->config.hwaccel = av_strdup("d3d11va");
+}
+
+void player_configure_decode_scheduler(double sw, double budget) {
+  decode_scheduler_configure(sw, budget);
+}
+
+void player_set_software_decode_budget(double budget_units) {
+  decode_scheduler_configure(budget_units, -1.0);
 }
 
 void player_set_d3d11_device(Player *player, void *device) {

@@ -136,20 +136,42 @@ void PlayerHandle::open(const PlayerOpenRequest &request) {
   const PlayerSourceType source = request.source;
   const URLSourceType    urlSource = request.urlSource;
   const bool             hardwareDecode = m_hardwareDecode;
+  const PlayerDecodeMode decodeMode = m_decodeMode;
+  const double swBudget = m_swBudget;
+  const int softwareThreads = m_softwareThreads;
+  const double hwBudget = m_hwBudget;
   void                  *d3d11Device = m_d3d11Device;
   const bool             performanceLog = m_performanceLog;
   QPointer<PlayerHandle> self(this);
 
   ioPool()->start([self, urlUtf8, seekTime, source, urlSource, gen,
-                   hardwareDecode, d3d11Device, performanceLog] {
+                   hardwareDecode, decodeMode, swBudget,
+                   softwareThreads, hwBudget,
+                   d3d11Device, performanceLog] {
     Player *raw = player_create();
-    if (!raw)
+    if (!raw) {
+      QMetaObject::invokeMethod(
+          qApp,
+          [self, gen] {
+            if (self && self->m_generation == gen)
+              self->setState(PLAYER_STATE_ERROR,
+                             QStringLiteral("player_create failed"));
+          },
+          Qt::QueuedConnection);
       return;
+    }
 
     auto audioBridge = std::make_shared<AudioBridge>();
     player_set_audio_callback(raw, audioCallback, audioBridge.get());
 
-    player_set_hardware_decode(raw, hardwareDecode ? 1 : 0);
+    (void)hardwareDecode;
+    player_configure_decode_scheduler(swBudget, hwBudget);
+    player_set_decode_mode(raw, decodeMode);
+    if (decodeMode == PLAYER_DECODE_MODE_SOFTWARE_ONLY ||
+        decodeMode == PLAYER_DECODE_MODE_AUTO) {
+      QByteArray threads = QByteArray::number(softwareThreads);
+      player_set_opt(raw, "decoder_threads", threads.constData());
+    }
     player_set_d3d11_device(raw, d3d11Device);
     player_set_performance_log(raw, performanceLog ? 1 : 0);
     const int rc = player_open(raw, urlUtf8.constData(), seekTime,

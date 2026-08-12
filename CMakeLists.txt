@@ -76,6 +76,7 @@ set(PLAYER_CORE_SOURCES
     ${PLAYER_CORE_DIR}/src/frame_queue.c
     ${PLAYER_CORE_DIR}/src/frame_slot.c
     ${PLAYER_CORE_DIR}/src/decoder.c
+    ${PLAYER_CORE_DIR}/src/decode_scheduler.c
     ${PLAYER_CORE_DIR}/src/clock.c
     ${PLAYER_CORE_DIR}/src/hw_decoder.c
     ${PLAYER_CORE_DIR}/src/player_compat.c
@@ -126,6 +127,7 @@ add_test(NAME test_packet_queue COMMAND test_packet_queue)
 add_executable(test_hw_decoder
     tests/test_hw_decoder.c
     core/player/src/hw_decoder.c
+    core/player/src/decode_scheduler.c
     core/player/src/player_compat.c)
 target_compile_definitions(test_hw_decoder PRIVATE PLAYER_STATIC)
 target_include_directories(test_hw_decoder PRIVATE

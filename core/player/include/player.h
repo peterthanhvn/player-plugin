@@ -93,6 +93,11 @@ typedef enum PlayerDecodeBackend {
   PLAYER_DECODE_D3D11VA_QT,
   PLAYER_DECODE_D3D11VA_SHARED
 } PlayerDecodeBackend;
+typedef enum PlayerDecodeMode {
+  PLAYER_DECODE_MODE_AUTO = 0,
+  PLAYER_DECODE_MODE_HARDWARE_ONLY,
+  PLAYER_DECODE_MODE_SOFTWARE_ONLY
+} PlayerDecodeMode;
 
 typedef struct PlayerFrame PlayerFrame;
 
@@ -283,6 +288,10 @@ PLAYER_API int player_set_opt(Player *player, const char *key,
 PLAYER_API void player_destroy(Player *player);
 
 PLAYER_API void player_set_hardware_decode(Player *player, int enabled);
+PLAYER_API void player_set_decode_mode(Player *player, PlayerDecodeMode mode);
+PLAYER_API void player_configure_decode_scheduler(
+    double software_budget_units, double hardware_mpixels_per_second);
+PLAYER_API void player_set_software_decode_budget(double budget_units);
 PLAYER_API void player_set_d3d11_device(Player *player, void *device);
 PLAYER_API void player_set_performance_log(Player *player, int enabled);
 PLAYER_API int player_is_hardware_decode_active(Player *player);

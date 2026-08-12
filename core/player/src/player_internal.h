@@ -27,6 +27,7 @@
 #include "player_stats.h"
 #include "frame_slot.h"
 #include "hw_decoder.h"
+#include "decode_scheduler.h"
 
 
 #define MAX_QUEUE_SIZE (15 * 1024 * 1024)
@@ -130,6 +131,7 @@ typedef struct PlayerConfig {
   int lowres;          /* Decoder lowres level 0-3 */
   int fast;            /* Allow non-spec-compliant optimizations */
   int decoder_threads; /* 0 = FFmpeg auto */
+  PlayerDecodeMode decode_mode;
   char *hwaccel;       /* av_strdup'd, NULL = disabled */
 
   /* Playback */
@@ -308,6 +310,8 @@ typedef struct Decoder {
   int64_t next_pts;
   AVRational next_pts_tb;
   FFPThread *decoder_tid;
+  HwDecoder *hw_decoder;
+  double software_weight;
 } Decoder;
 
 /* Decoder functions */

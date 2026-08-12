@@ -253,11 +253,15 @@ int packet_queue_init(PacketQueue *q) {
   q->mutex = ffp_mutex_create();
   if (!q->mutex) {
     av_log(NULL, AV_LOG_FATAL, "ffp_mutex_create(): %s\n", ffp_get_error());
+    av_fifo_freep2(&q->pkt_list);
     return AVERROR(ENOMEM);
   }
   q->cond = ffp_cond_create();
   if (!q->cond) {
     av_log(NULL, AV_LOG_FATAL, "ffp_cond_create(): %s\n", ffp_get_error());
+    ffp_mutex_destroy(q->mutex);
+    q->mutex = NULL;
+    av_fifo_freep2(&q->pkt_list);
     return AVERROR(ENOMEM);
   }
   q->abort_request = 1;
@@ -265,22 +269,32 @@ int packet_queue_init(PacketQueue *q) {
 }
 
 void packet_queue_flush(PacketQueue *q) {
+  if (!q || !q->mutex)
+    return;
   ffp_mutex_lock(q->mutex);
   packet_queue_flush_locked(q);
   ffp_mutex_unlock(q->mutex);
 }
 
 void packet_queue_destroy(PacketQueue *q) {
+  if (!q)
+    return;
   packet_queue_flush(q);
   av_fifo_freep2(&q->pkt_list);
-  ffp_mutex_destroy(q->mutex);
-  ffp_cond_destroy(q->cond);
+  if (q->mutex)
+    ffp_mutex_destroy(q->mutex);
+  if (q->cond)
+    ffp_cond_destroy(q->cond);
+  memset(q, 0, sizeof(*q));
 }
 
 void packet_queue_abort(PacketQueue *q) {
+  if (!q || !q->mutex)
+    return;
   ffp_mutex_lock(q->mutex);
   q->abort_request = 1;
-  ffp_cond_signal(q->cond);
+  if (q->cond)
+    ffp_cond_signal(q->cond);
   ffp_mutex_unlock(q->mutex);
 }
 
