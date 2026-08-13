@@ -41,6 +41,7 @@ class VideoItem : public QQuickItem {
   Q_PROPERTY(int statsIntervalMs READ statsIntervalMs WRITE setStatsIntervalMs NOTIFY statsIntervalMsChanged)
   Q_PROPERTY(bool recording READ recording NOTIFY recordingChanged)
   Q_PROPERTY(double speed READ speed WRITE setSpeed NOTIFY speedChanged)
+  Q_PROPERTY(bool paused READ paused NOTIFY pausedChanged)
   Q_PROPERTY(QVariantMap networkQuality READ networkQuality NOTIFY networkQualityChanged)
 
 public:
@@ -101,12 +102,16 @@ public:
   void setStatsIntervalMs(int ms);
   bool recording() const { return m_recording; }
   double speed() const { return m_speed; }
+  /* Doc thang tu core: trang thai pause thuoc ve Player, khong cache o day. */
+  bool paused() const;
   void setSpeed(double speed);
   QVariantMap networkQuality() const { return m_networkQuality; }
 
-  /* STUB — chưa nối core. Xem docs/superpowers/specs/2026-08-12-videoitem-integration-design.md §6.3 */
+  /* Da noi core: remux thuan (player_start_recording/stop). stopRecording tra
+   * ve duong dan file, chuoi rong = that bai. */
   Q_INVOKABLE bool startRecording(const QString &path);
   Q_INVOKABLE QString stopRecording();
+  /* Đã nối core: player_toggle_pause. Trạng thái đọc qua `paused`. */
   Q_INVOKABLE void togglePlay();
   /* Ngoại lệ: forward thẳng sang setSourceConfig (đổi luồng có chớp hình).
    * Logic seamless để phase sau. */
@@ -140,6 +145,7 @@ signals:
   void statsIntervalMsChanged();
   void recordingChanged();
   void speedChanged();
+  void pausedChanged();
   void networkQualityChanged();
   /* Signal thường, không phải NOTIFY của property nào — iVMS bind onStatsUpdated. */
   void statsUpdated(const QVariantMap &stats);
@@ -158,12 +164,16 @@ private:
   qreal  targetAspect() const;
   QRectF contentRect() const;
   void   updateContentBounds();
+  void   applySpeed();
 
   int m_contentX = 0, m_contentY = 0, m_contentW = 0, m_contentH = 0;
+  /* Chỉ để log mốc frame đầu; render thread ghi, và chỉ ghi một lần mỗi nguồn. */
+  bool m_firstFrameLogged = false;
 
   bool m_statsEnabled = false;
   int  m_statsIntervalMs = 1000;
   bool m_recording = false;
+  QString m_recordingPath;
   double m_speed = 1.0;
   QVariantMap m_networkQuality;
 

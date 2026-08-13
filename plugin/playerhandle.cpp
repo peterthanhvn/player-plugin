@@ -6,6 +6,12 @@
 
 namespace {
 
+struct StateCallbackContext {
+  QPointer<PlayerHandle> handle;
+  quint64 generation = 0;
+  Player *player = nullptr;
+};
+
 /* Pool riêng cho việc mở/đóng: chúng chặn hàng giây, không được để chúng chiếm
  * chỗ của QThreadPool::globalInstance() vốn dành cho việc ngắn. */
 QThreadPool *ioPool() {
@@ -25,18 +31,50 @@ void audioCallback(void *userData, const PlayerAudioFrame *frame) {
   if (auto *bridge = static_cast<AudioBridge *>(userData))
     bridge->push(frame);
 }
+} // namespace
 
-void scheduleDestroy(Player *p, std::shared_ptr<AudioBridge> bridge) {
+void PlayerHandle::coreStateCallback(void *userData, PlayerState state) {
+  auto *context = static_cast<StateCallbackContext *>(userData);
+  if (!context)
+    return;
+
+  QString error;
+  if (state == PLAYER_STATE_ERROR && context->player) {
+    char buf[256] = {0};
+    player_get_error(context->player, buf, sizeof(buf));
+    error = QString::fromUtf8(buf);
+  }
+
+  /* Callback chạy trên read/decode thread. Mọi QObject state và signal phải
+   * quay về GUI thread; generation loại callback còn xếp hàng của URL cũ. */
+  const QPointer<PlayerHandle> handle = context->handle;
+  const quint64 generation = context->generation;
+  QMetaObject::invokeMethod(
+      qApp,
+      [handle, generation, state, error] {
+        if (handle && handle->m_generation == generation)
+          handle->setState(state, error);
+      },
+      Qt::QueuedConnection);
+}
+
+namespace {
+
+void scheduleDestroy(Player *p, std::shared_ptr<AudioBridge> bridge,
+                     std::shared_ptr<StateCallbackContext> stateContext) {
   if (!p)
     return;
-  ioPool()->start([p, bridge = std::move(bridge)] {
+  ioPool()->start([p, bridge = std::move(bridge),
+                   stateContext = std::move(stateContext)] {
+    /* Context được giữ sống đến hết player_destroy. Dừng/join các thread trước
+     * rồi mới tháo callback để không ghi đồng thời với player_set_state(). */
     bridge->detach();
     player_stop(p);
+    player_set_state_callback(p, nullptr, nullptr);
     player_set_audio_callback(p, nullptr, nullptr);
     player_destroy(p);
   });
 }
-
 } // namespace
 
 PlayerHandle::PlayerHandle(QObject *parent) : QObject(parent) {}
@@ -102,6 +140,14 @@ void PlayerHandle::updateDecodeStatus(const std::shared_ptr<Player> &p) {
   emit decodeBackendChanged();
 }
 
+void PlayerHandle::refreshStatus() {
+  auto p = player();
+  if (!p)
+    return;
+  updateDecodeStatus(p);
+  updateAudioStatus(p);
+}
+
 void PlayerHandle::updateAudioStatus(const std::shared_ptr<Player> &p) {
   int freq = 0, channels = 0, format = 0, bytesPerSecond = 0;
   const bool hasAudio = p && player_get_audio_spec(
@@ -162,7 +208,13 @@ void PlayerHandle::open(const PlayerOpenRequest &request) {
     }
 
     auto audioBridge = std::make_shared<AudioBridge>();
+    auto stateContext = std::make_shared<StateCallbackContext>();
+    stateContext->handle = self;
+    stateContext->generation = gen;
+    stateContext->player = raw;
     player_set_audio_callback(raw, audioCallback, audioBridge.get());
+    player_set_state_callback(raw, PlayerHandle::coreStateCallback,
+                              stateContext.get());
 
     (void)hardwareDecode;
     player_configure_decode_scheduler(swBudget, hwBudget);
@@ -182,8 +234,8 @@ void PlayerHandle::open(const PlayerOpenRequest &request) {
     const PlayerState st = player_get_state(raw);
 
     std::shared_ptr<Player> p(
-        raw, [audioBridge](Player *player) {
-          scheduleDestroy(player, audioBridge);
+        raw, [audioBridge, stateContext](Player *player) {
+          scheduleDestroy(player, audioBridge, stateContext);
         });
     audioBridge->setPlayer(p);
     if (rc < 0)
@@ -203,22 +255,4 @@ void PlayerHandle::open(const PlayerOpenRequest &request) {
         },
         Qt::QueuedConnection);
   });
-}
-
-void PlayerHandle::pollState() {
-  auto p = player();
-  if (!p)
-    return;
-
-  const PlayerState st = player_get_state(p.get());
-  updateDecodeStatus(p);
-  updateAudioStatus(p);
-  if (st == m_state)
-    return;
-
-  char err[256] = {0};
-  if (st == PLAYER_STATE_ERROR)
-    player_get_error(p.get(), err, sizeof(err));
-
-  setState(st, QString::fromUtf8(err));
 }

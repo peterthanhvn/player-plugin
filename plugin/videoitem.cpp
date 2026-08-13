@@ -15,6 +15,7 @@
 namespace {
 
 Q_LOGGING_CATEGORY(lcVideoItemStub, "player.videoitem.stub")
+Q_LOGGING_CATEGORY(lcVideoItem, "player.videoitem")
 
 PlayerSourceType parsePlayerSource(const QVariant &value) {
   const int source = value.toInt();
@@ -45,6 +46,10 @@ VideoItem::VideoItem(QQuickItem *parent) : QQuickItem(parent) {
       AudioOutputManager::instance()->deactivate(&m_handle);
     emit stateChanged(state());
     emit playerStateChanged(int(playerState));
+    if (playerState == PLAYER_STATE_PLAYING) {
+      applySpeed();          /* player mới -> đặt lại tốc độ người dùng đã chọn */
+      emit pausedChanged();
+    }
     refreshSourceInfo();
   });
   connect(&m_handle, &PlayerHandle::decodeBackendChanged, this,
@@ -155,11 +160,20 @@ void VideoItem::setSourceConfig(const QVariantMap &config) {
   setSoftwareDecodeBudgetUnits(qMax(
       0.25, config.value(QStringLiteral("softwareDecodeBudgetUnits"), 32.0).toDouble()));
   m_shownSeq.store(0);
+  m_firstFrameLogged = false;
   m_positionSeq = 0;
   m_pendingPositionSeq.store(0);
   m_position = 0.0;
   m_duration = -1.0;
   m_seekable = false;
+  if (m_recording) {
+    /* Player cu bi thay -> ban ghi dang do khong con chu. Bao UI biet thay vi
+     * de co treo va nguoi dung tuong van dang ghi. */
+    m_recording = false;
+    m_recordingPath.clear();
+    emit recordingChanged();
+    qCWarning(lcVideoItem) << "recording dropped: source changed mid-recording";
+  }
   emit playbackPositionChanged();
   openCurrentSource();
   emit sourceConfigChanged();
@@ -181,6 +195,7 @@ void VideoItem::setHardwareDecode(bool enabled) {
   /* Changing pipeline requires reopening the decoder; opening stays off-GUI. */
   if (!m_openRequest.url.isEmpty()) {
     m_shownSeq.store(0);
+    m_firstFrameLogged = false;
     m_positionSeq = 0;
     m_pendingPositionSeq.store(0);
     m_position = 0.0;
@@ -268,21 +283,62 @@ void VideoItem::setSpeed(double speed) {
     return;
   m_speed = speed;
   emit speedChanged();
-  qCInfo(lcVideoItemStub) << "setSpeed" << speed << "(stub: core not wired)";
+  applySpeed();
+}
+
+void VideoItem::applySpeed() {
+  /* Mỗi lần đổi sourceConfig là một Player MỚI, mặc định tốc độ 1.0. Gọi lại ở
+   * đây và ở mốc vào PLAYING để tốc độ người dùng chọn không mất khi đổi luồng
+   * hay seek sang clip khác. */
+  if (auto p = m_handle.player())
+    player_set_speed(p.get(), m_speed);
 }
 
 bool VideoItem::startRecording(const QString &path) {
-  qCInfo(lcVideoItemStub) << "startRecording" << path << "(stub: core not wired)";
-  return false;
+  auto p = m_handle.player();
+  if (!p || path.isEmpty())
+    return false;
+
+  /* Remux thuan, khong encode lai — core bat dau o keyframe tiep theo de file
+   * doc doc lap duoc. Duong dan phai la UTF-8 vi core nhan const char*. */
+  const QByteArray utf8 = path.toUtf8();
+  if (player_start_recording(p.get(), utf8.constData()) != 0) {
+    qCWarning(lcVideoItem) << "startRecording failed" << path;
+    return false;
+  }
+  m_recordingPath = path;
+  m_recording = true;
+  emit recordingChanged();
+  qCInfo(lcVideoItem) << "recording started" << path;
+  return true;
 }
 
 QString VideoItem::stopRecording() {
-  qCInfo(lcVideoItemStub) << "stopRecording (stub: core not wired)";
-  return QString();
+  auto p = m_handle.player();
+  if (!p || !m_recording)
+    return QString();
+
+  const QString path = m_recordingPath;
+  const bool ok = player_stop_recording(p.get()) == 0;
+  m_recordingPath.clear();
+  m_recording = false;
+  emit recordingChanged();
+  qCInfo(lcVideoItem) << "recording stopped" << path << "ok" << ok;
+  /* Tra ve duong dan de UI hien ten file; rong = that bai. */
+  return ok ? path : QString();
 }
 
 void VideoItem::togglePlay() {
-  qCInfo(lcVideoItemStub) << "togglePlay (stub: core not wired)";
+  auto p = m_handle.player();
+  if (!p)
+    return;
+  player_toggle_pause(p.get());
+  emit pausedChanged();
+}
+
+bool VideoItem::paused() const {
+  auto p = m_handle.player();
+  return p && player_is_paused(p.get()) != 0;
 }
 
 void VideoItem::switchStream(const QVariantMap &config) {
@@ -374,7 +430,7 @@ void VideoItem::updateContentBounds() {
 }
 
 bool VideoItem::maybeUpdate(qint64) {
-  m_handle.pollState();
+  m_handle.refreshStatus();
   consumePendingPosition();
 
   if (!isVisible() || width() <= 0 || height() <= 0)
@@ -433,6 +489,17 @@ QSGNode *VideoItem::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
   PlayerFrameInfo info;
   player_frame_info(frame, &info);
   publishFramePosition(info, p);
+
+  /* Mốc chẩn đoán quan trọng nhất: chứng minh frame_slot publish được, tức pixel
+   * format KHÔNG rơi vào PLAYER_PIX_NONE. Không có dòng này thì ca "state=PLAYING
+   * nhưng màn hình đen" không phân biệt được với "chưa có frame nào về". */
+  if (!m_firstFrameLogged) {
+    m_firstFrameLogged = true;
+    qInfo("[VI_FIRST_FRAME] url=%s seq=%llu size=%dx%d fmt=%d backend=%s",
+          qPrintable(m_openRequest.url), (unsigned long long)info.seq,
+          info.width, info.height, int(info.format),
+          qPrintable(m_handle.decodeBackend()));
+  }
 
   const qreal dpr = window() ? window()->effectiveDevicePixelRatio() : 1.0;
 

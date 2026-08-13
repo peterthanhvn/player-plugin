@@ -61,9 +61,16 @@ public:
   QString     decodeBackend() const { return m_decodeBackend; }
   QString     fallbackReason() const { return m_fallbackReason; }
 
-  /* Đọc trạng thái hiện tại của core và phát signal nếu đổi.
-   * RenderClock gọi mỗi tick, trên GUI thread. */
-  void pollState();
+  /* Làm mới decodeBackend/fallbackReason và thông tin audio. RenderClock gọi mỗi
+   * tick, trên GUI thread.
+   *
+   * Trạng thái player đã đi bằng push (coreStateCallback), nhưng HAI thứ này thì
+   * không: player_open tạo read_thread rồi return ngay, còn audio_st/audio_tgt
+   * chỉ được điền khi read_thread chạy tới stream_component_open, và backend
+   * decode chỉ chốt sau vài frame đầu (d3d11va-qt -> d3d11va-shared -> software).
+   * Cập nhật một lần lúc mở xong là quá sớm — hasAudio sẽ kẹt ở false vĩnh viễn.
+   * Cả hai hàm bên dưới đều có chống phát thừa nên chỉ emit khi thực sự đổi. */
+  void refreshStatus();
 
 signals:
   void stateChanged(PlayerState state);
@@ -71,6 +78,7 @@ signals:
   void audioInfoChanged();
 
 private:
+  static void coreStateCallback(void *userData, PlayerState state);
   void publish(const std::shared_ptr<Player> &p,
                const std::shared_ptr<AudioBridge> &audioBridge = {});
   void setState(PlayerState st, const QString &err);
