@@ -16,3 +16,6 @@ class GridBridge(QObject):
     focusedAudioChanged = Signal(bool, bool, int, str)
     setFocusedAudioActive = Signal(bool)
     setFocusedVolume = Signal(int)
+    switchFocusedSource = Signal(str, "QVariantMap")
+    seekFocusedRelative = Signal(float)
+    reopenFocusedSource = Signal()

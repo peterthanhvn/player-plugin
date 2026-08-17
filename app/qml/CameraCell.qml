@@ -19,6 +19,8 @@ Rectangle {
     readonly property bool hasAudio: video.hasAudio
     readonly property bool audioActive: video.audioActive
     readonly property int  audioVolume: video.volume
+    readonly property var  playerInstanceId: video.playerInstanceId
+    readonly property var  sourceGeneration: video.sourceGeneration
     property real   playbackPosition: 0.0
     property real   playbackDuration: -1.0
     property bool   playbackSeekable: false
@@ -90,12 +92,18 @@ Rectangle {
             case VideoItem.Playing: return cell.cameraName + "  " +
                                            video.sourceWidth + "x" + video.sourceHeight +
                                            "  [" + video.decodeBackend + "]" +
+                                           "  P#" + video.playerInstanceId +
+                                           " G#" + video.sourceGeneration +
                                            (cell.playbackDuration > 0
                                             ? "  " + cell.playbackPosition.toFixed(1) +
                                               " / " + cell.playbackDuration.toFixed(1) + " s"
                                             : "")
-            case VideoItem.Ended:   return cell.cameraName + " — hết luồng"
-            case VideoItem.Error:   return cell.cameraName + " — MẤT TÍN HIỆU"
+            case VideoItem.Ended:   return cell.cameraName + " — hết luồng" +
+                                           "  P#" + video.playerInstanceId +
+                                           " G#" + video.sourceGeneration
+            case VideoItem.Error:   return cell.cameraName + " — MẤT TÍN HIỆU" +
+                                           "  P#" + video.playerInstanceId +
+                                           " G#" + video.sourceGeneration
             default:                return cell.cameraName
             }
         }

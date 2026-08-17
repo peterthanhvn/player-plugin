@@ -43,6 +43,8 @@ class VideoItem : public QQuickItem {
   Q_PROPERTY(double speed READ speed WRITE setSpeed NOTIFY speedChanged)
   Q_PROPERTY(bool paused READ paused NOTIFY pausedChanged)
   Q_PROPERTY(QVariantMap networkQuality READ networkQuality NOTIFY networkQualityChanged)
+  Q_PROPERTY(qulonglong playerInstanceId READ playerInstanceId NOTIFY diagnosticChanged)
+  Q_PROPERTY(qulonglong sourceGeneration READ sourceGeneration NOTIFY diagnosticChanged)
 
 public:
   enum State { Idle, Opening, Playing, Ended, Error };
@@ -106,6 +108,8 @@ public:
   bool paused() const;
   void setSpeed(double speed);
   QVariantMap networkQuality() const { return m_networkQuality; }
+  qulonglong playerInstanceId() const { return m_handle.playerInstanceId(); }
+  qulonglong sourceGeneration() const { return m_handle.sourceGeneration(); }
 
   /* Da noi core: remux thuan (player_start_recording/stop). stopRecording tra
    * ve duong dan file, chuoi rong = that bai. */
@@ -149,6 +153,7 @@ signals:
   void networkQualityChanged();
   /* Signal thường, không phải NOTIFY của property nào — iVMS bind onStatsUpdated. */
   void statsUpdated(const QVariantMap &stats);
+  void diagnosticChanged();
 
 protected:
   QSGNode *updatePaintNode(QSGNode *old, UpdatePaintNodeData *) override;
@@ -158,8 +163,7 @@ private:
   void refreshSourceInfo();
   void openCurrentSource();
   void consumePendingPosition();
-  void publishFramePosition(const PlayerFrameInfo &info,
-                            const std::shared_ptr<Player> &player);
+  void publishFramePosition(const PlayerFrameInfo &info, Player *player);
 
   qreal  targetAspect() const;
   QRectF contentRect() const;
@@ -169,6 +173,8 @@ private:
   int m_contentX = 0, m_contentY = 0, m_contentW = 0, m_contentH = 0;
   /* Chỉ để log mốc frame đầu; render thread ghi, và chỉ ghi một lần mỗi nguồn. */
   bool m_firstFrameLogged = false;
+  /* GUI thread ghi, render thread đọc: giữ hay xoá node khi mất lease. */
+  std::atomic<bool> m_keepLastFrame{false};
 
   bool m_statsEnabled = false;
   int  m_statsIntervalMs = 1000;

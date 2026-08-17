@@ -50,6 +50,15 @@ VideoItem::VideoItem(QQuickItem *parent) : QQuickItem(parent) {
       applySpeed();          /* player mới -> đặt lại tốc độ người dùng đã chọn */
       emit pausedChanged();
     }
+    if (playerState == PLAYER_STATE_IDLE ||
+        playerState == PLAYER_STATE_STOPPED ||
+        playerState == PLAYER_STATE_ERROR ||
+        playerState == PLAYER_STATE_EOF) {
+      /* Hết video: thôi giữ hình cuối, và ép vẽ lại — maybeUpdate đã tắt vì
+       * không còn lease nên không còn nhịp nào khác để xoá node. */
+      m_keepLastFrame.store(false);
+      update();
+    }
     refreshSourceInfo();
   });
   connect(&m_handle, &PlayerHandle::decodeBackendChanged, this,
@@ -58,6 +67,10 @@ VideoItem::VideoItem(QQuickItem *parent) : QQuickItem(parent) {
     emit audioInfoChanged();
     AudioOutputManager::instance()->refresh(&m_handle);
   });
+  connect(&m_handle, &PlayerHandle::diagnosticChanged, this,
+          &VideoItem::diagnosticChanged);
+  connect(&m_handle, &PlayerHandle::sourceSwitchStarted, this,
+          [this](quint64 cutoff) { m_shownSeq.store(cutoff); });
   connect(AudioOutputManager::instance(),
           &AudioOutputManager::activeHandleChanged, this,
           &VideoItem::audioActiveChanged);
@@ -113,13 +126,16 @@ VideoItem::State VideoItem::state() const {
 }
 
 void VideoItem::refreshSourceInfo() {
-  auto p = m_handle.player();
-  if (!p)
-    return;
-
-  const int    w = player_get_width(p.get());
-  const int    h = player_get_height(p.get());
-  const double f = player_get_fps(p.get());
+  int w = 0, h = 0;
+  double f = 0.0;
+  {
+    auto lease = m_handle.acquirePlayer();
+    if (!lease)
+      return;
+    w = player_get_width(lease.get());
+    h = player_get_height(lease.get());
+    f = player_get_fps(lease.get());
+  }
 
   if (w == m_sourceWidth && h == m_sourceHeight &&
       qFuzzyCompare(f + 1.0, m_fps + 1.0))
@@ -158,8 +174,10 @@ void VideoItem::setSourceConfig(const QVariantMap &config) {
       qMax(0.0, config.value(QStringLiteral("hardwareDecodeBudgetMPixelsPerSecond"), 1000.0).toDouble()),
       qMax(1, config.value(QStringLiteral("softwareCodecThreadCount"), 1).toInt()));
   setSoftwareDecodeBudgetUnits(qMax(
-      0.25, config.value(QStringLiteral("softwareDecodeBudgetUnits"), 32.0).toDouble()));
-  m_shownSeq.store(0);
+      0.25, config.value(QStringLiteral("softwareDecodeBudgetUnits"), 64.0).toDouble()));
+  /* Còn url nghĩa là đang ĐỔI nguồn chứ không phải đóng -> giữ hình cuối cho
+   * tới khi luồng mới có frame đầu, thay vì chớp trắng. */
+  m_keepLastFrame.store(!m_openRequest.url.isEmpty());
   m_firstFrameLogged = false;
   m_positionSeq = 0;
   m_pendingPositionSeq.store(0);
@@ -194,7 +212,7 @@ void VideoItem::setHardwareDecode(bool enabled) {
 
   /* Changing pipeline requires reopening the decoder; opening stays off-GUI. */
   if (!m_openRequest.url.isEmpty()) {
-    m_shownSeq.store(0);
+    m_keepLastFrame.store(true);
     m_firstFrameLogged = false;
     m_positionSeq = 0;
     m_pendingPositionSeq.store(0);
@@ -287,22 +305,27 @@ void VideoItem::setSpeed(double speed) {
 }
 
 void VideoItem::applySpeed() {
-  /* Mỗi lần đổi sourceConfig là một Player MỚI, mặc định tốc độ 1.0. Gọi lại ở
-   * đây và ở mốc vào PLAYING để tốc độ người dùng chọn không mất khi đổi luồng
-   * hay seek sang clip khác. */
-  if (auto p = m_handle.player())
-    player_set_speed(p.get(), m_speed);
+  /* Codec/clock được dựng lại khi full reopen dù instance Player được giữ.
+   * Áp lại lựa chọn của người dùng khi đổi luồng hoặc seek sang clip khác. */
+  auto lease = m_handle.acquirePlayer();
+  if (lease)
+    player_set_speed(lease.get(), m_speed);
 }
 
 bool VideoItem::startRecording(const QString &path) {
-  auto p = m_handle.player();
-  if (!p || path.isEmpty())
+  if (path.isEmpty())
     return false;
 
   /* Remux thuan, khong encode lai — core bat dau o keyframe tiep theo de file
    * doc doc lap duoc. Duong dan phai la UTF-8 vi core nhan const char*. */
   const QByteArray utf8 = path.toUtf8();
-  if (player_start_recording(p.get(), utf8.constData()) != 0) {
+  int result = -1;
+  {
+    auto lease = m_handle.acquirePlayer();
+    if (lease)
+      result = player_start_recording(lease.get(), utf8.constData());
+  }
+  if (result != 0) {
     qCWarning(lcVideoItem) << "startRecording failed" << path;
     return false;
   }
@@ -314,12 +337,15 @@ bool VideoItem::startRecording(const QString &path) {
 }
 
 QString VideoItem::stopRecording() {
-  auto p = m_handle.player();
-  if (!p || !m_recording)
+  if (!m_recording)
     return QString();
 
   const QString path = m_recordingPath;
-  const bool ok = player_stop_recording(p.get()) == 0;
+  bool ok = false;
+  {
+    auto lease = m_handle.acquirePlayer();
+    ok = lease && player_stop_recording(lease.get()) == 0;
+  }
   m_recordingPath.clear();
   m_recording = false;
   emit recordingChanged();
@@ -329,16 +355,18 @@ QString VideoItem::stopRecording() {
 }
 
 void VideoItem::togglePlay() {
-  auto p = m_handle.player();
-  if (!p)
-    return;
-  player_toggle_pause(p.get());
+  {
+    auto lease = m_handle.acquirePlayer();
+    if (!lease)
+      return;
+    player_toggle_pause(lease.get());
+  }
   emit pausedChanged();
 }
 
 bool VideoItem::paused() const {
-  auto p = m_handle.player();
-  return p && player_is_paused(p.get()) != 0;
+  auto lease = m_handle.acquirePlayer();
+  return lease && player_is_paused(lease.get()) != 0;
 }
 
 void VideoItem::switchStream(const QVariantMap &config) {
@@ -396,7 +424,7 @@ void VideoItem::consumePendingPosition() {
 }
 
 void VideoItem::publishFramePosition(
-    const PlayerFrameInfo &info, const std::shared_ptr<Player> &player) {
+    const PlayerFrameInfo &info, Player *player) {
   m_pendingPositionVersion.fetch_add(1, std::memory_order_acq_rel);
   m_pendingPosition.store(qIsFinite(info.pts) ? info.pts : 0.0,
                           std::memory_order_relaxed);
@@ -404,7 +432,7 @@ void VideoItem::publishFramePosition(
                               ? info.total_duration
                               : -1.0,
                           std::memory_order_relaxed);
-  m_pendingSeekable.store(player_is_seekable(player.get()) != 0,
+  m_pendingSeekable.store(player_is_seekable(player) != 0,
                           std::memory_order_relaxed);
   m_pendingPositionSeq.store(info.seq, std::memory_order_relaxed);
   m_pendingPositionVersion.fetch_add(1, std::memory_order_release);
@@ -436,12 +464,11 @@ bool VideoItem::maybeUpdate(qint64) {
   if (!isVisible() || width() <= 0 || height() <= 0)
     return false;
 
-  auto p = m_handle.player();
-  if (!p)
-    return false;
-
-  if (player_latest_seq(p.get()) == m_shownSeq.load())
-    return false;
+  {
+    auto lease = m_handle.acquirePlayer();
+    if (!lease || player_latest_seq(lease.get()) == m_shownSeq.load())
+      return false;
+  }
 
   update();
   return true;
@@ -474,21 +501,32 @@ QSGNode *VideoItem::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
     }, Qt::QueuedConnection);
   }
 
-  auto p = m_handle.player();
-  if (!p) {
+  auto lease = m_handle.acquirePlayer();
+  if (!lease) {
+    /* Không có lease gộp hai tình huống rất khác nhau:
+     *
+     *  - ĐANG ĐỔI NGUỒN: startPendingOpen() ẩn Player ngay trên GUI thread để
+     *    chặn reader, rồi setSourceConfig gọi update(). Xoá node ở đây làm ô
+     *    chớp trắng suốt từ lúc bấm đổi luồng tới khi frame đầu của luồng mới
+     *    về. Giữ node để đóng băng hình cuối.
+     *  - ĐÃ ĐÓNG hoặc LỖI: phải xoá, nếu không hình của camera đã tắt vẫn nằm đó.
+     *
+     * m_keepLastFrame do GUI thread đặt, render thread đọc -> atomic. */
+    if (m_keepLastFrame.load())
+      return old;
     delete old;
     return nullptr;
   }
 
   PlayerFrame *frame = nullptr;
-  if (!player_acquire_frame(p.get(), m_shownSeq.load(), &frame)) {
+  if (!player_acquire_frame(lease.get(), m_shownSeq.load(), &frame)) {
     /* Chưa có frame mới. Giữ nguyên node cũ để không nháy hình. */
     return old;
   }
 
   PlayerFrameInfo info;
   player_frame_info(frame, &info);
-  publishFramePosition(info, p);
+  publishFramePosition(info, lease.get());
 
   /* Mốc chẩn đoán quan trọng nhất: chứng minh frame_slot publish được, tức pixel
    * format KHÔNG rơi vào PLAYER_PIX_NONE. Không có dòng này thì ca "state=PLAYING

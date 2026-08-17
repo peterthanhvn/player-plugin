@@ -104,6 +104,42 @@ Rectangle {
                 root.publishFocusedAudio()
             }
         }
+        function onSwitchFocusedSource(name, config) {
+            if (root.focusedIndex < 0 || root.focusedIndex >= cameras.count)
+                return
+            /* setProperty giữ nguyên delegate/CameraCell/VideoItem; chỉ binding
+             * sourceConfig đổi. Đây chính là kịch bản kiểm tra Player persistent. */
+            cameras.setProperty(root.focusedIndex, "name", name)
+            cameras.setProperty(root.focusedIndex, "sourceConfig", config)
+        }
+        function onSeekFocusedRelative(offsetSeconds) {
+            var cell = root.focusedCell()
+            if (!cell || !cell.playbackSeekable)
+                return
+            var current = cameras.get(root.focusedIndex).sourceConfig
+            var next = ({})
+            for (var key in current)
+                next[key] = current[key]
+            next.seekTime = Math.max(0, cell.playbackPosition + offsetSeconds)
+            /* URL/pipeline giữ nguyên: PlayerHandle phải đi fast path và core
+             * player_open sẽ chuyển thành player_seek. */
+            cameras.setProperty(root.focusedIndex, "sourceConfig", next)
+        }
+        function onReopenFocusedSource() {
+            var cell = root.focusedCell()
+            if (!cell)
+                return
+            var current = cameras.get(root.focusedIndex).sourceConfig
+            var next = ({})
+            for (var key in current)
+                next[key] = current[key]
+            if (cell.playbackSeekable)
+                next.seekTime = cell.playbackPosition
+            /* Trường diagnostic bị VideoItem bỏ qua nhưng làm QVariantMap đổi,
+             * nhờ đó test được duplicate-URL fast path trên chính delegate. */
+            next._runtimeRequestNonce = Date.now()
+            cameras.setProperty(root.focusedIndex, "sourceConfig", next)
+        }
     }
 
     Text {

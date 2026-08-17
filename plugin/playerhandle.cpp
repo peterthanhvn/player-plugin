@@ -1,6 +1,7 @@
 #include "playerhandle.h"
 
 #include <QCoreApplication>
+#include <QDebug>
 #include <QPointer>
 #include <QThreadPool>
 
@@ -8,9 +9,11 @@ namespace {
 
 struct StateCallbackContext {
   QPointer<PlayerHandle> handle;
-  quint64 generation = 0;
+  std::shared_ptr<std::atomic<quint64>> generation;
   Player *player = nullptr;
 };
+
+std::atomic<quint64> nextPlayerInstanceId{1};
 
 /* Pool riêng cho việc mở/đóng: chúng chặn hàng giây, không được để chúng chiếm
  * chỗ của QThreadPool::globalInstance() vốn dành cho việc ngắn. */
@@ -48,7 +51,8 @@ void PlayerHandle::coreStateCallback(void *userData, PlayerState state) {
   /* Callback chạy trên read/decode thread. Mọi QObject state và signal phải
    * quay về GUI thread; generation loại callback còn xếp hàng của URL cũ. */
   const QPointer<PlayerHandle> handle = context->handle;
-  const quint64 generation = context->generation;
+  const quint64 generation = context->generation
+      ? context->generation->load(std::memory_order_acquire) : 0;
   QMetaObject::invokeMethod(
       qApp,
       [handle, generation, state, error] {
@@ -79,16 +83,37 @@ void scheduleDestroy(Player *p, std::shared_ptr<AudioBridge> bridge,
 
 PlayerHandle::PlayerHandle(QObject *parent) : QObject(parent) {}
 
+PlayerHandle::PlayerLease::PlayerLease(const PlayerHandle *owner)
+    : m_lock(owner->m_accessLock) {
+  m_lock->lockForRead();
+  m_locked = true;
+  QMutexLocker guard(&owner->m_mutex);
+  m_player = owner->m_player;
+}
+
+PlayerHandle::PlayerLease::PlayerLease(PlayerLease &&other) noexcept
+    : m_lock(std::move(other.m_lock)), m_player(std::move(other.m_player)),
+      m_locked(other.m_locked) {
+  other.m_locked = false;
+}
+
+PlayerHandle::PlayerLease::~PlayerLease() {
+  m_player.reset();
+  if (m_locked)
+    m_lock->unlock();
+}
+
 PlayerHandle::~PlayerHandle() {
   /* Chỉ thả tham chiếu. Deleter lo phần còn lại trên pool, nên destructor không
    * chặn — quan trọng khi đóng một lưới 40 camera cùng lúc. */
-  QMutexLocker lock(&m_mutex);
+  QWriteLocker access(m_accessLock.get());
+  QMutexLocker pointers(&m_mutex);
   m_player.reset();
+  m_ownedPlayer.reset();
 }
 
-std::shared_ptr<Player> PlayerHandle::player() const {
-  QMutexLocker lock(&m_mutex);
-  return m_player; /* copy shared_ptr dưới khoá, rồi dùng ngoài khoá */
+PlayerHandle::PlayerLease PlayerHandle::acquirePlayer() const {
+  return PlayerLease(this);
 }
 
 std::shared_ptr<AudioBridge> PlayerHandle::audioBridge() const {
@@ -98,14 +123,14 @@ std::shared_ptr<AudioBridge> PlayerHandle::audioBridge() const {
 
 bool PlayerHandle::audioSpec(int *freq, int *channels, int *format,
                              int *bytesPerSecond) const {
-  auto p = player();
-  return p && player_get_audio_spec(p.get(), freq, channels, format,
-                                    bytesPerSecond) == 0;
+  auto lease = acquirePlayer();
+  return lease && player_get_audio_spec(lease.get(), freq, channels, format,
+                                        bytesPerSecond) == 0;
 }
 
 bool PlayerHandle::isRealtime() const {
-  auto p = player();
-  return p && player_is_realtime(p.get()) != 0;
+  auto lease = acquirePlayer();
+  return lease && player_is_realtime(lease.get()) != 0;
 }
 
 void PlayerHandle::publish(const std::shared_ptr<Player> &p,
@@ -123,14 +148,14 @@ void PlayerHandle::setState(PlayerState st, const QString &err) {
   emit stateChanged(st);
 }
 
-void PlayerHandle::updateDecodeStatus(const std::shared_ptr<Player> &p) {
+void PlayerHandle::updateDecodeStatus(Player *player) {
   QString backend = QStringLiteral("software");
   QString reason;
-  if (p) {
+  if (player) {
     backend = QString::fromLatin1(
-        player_decode_backend_name(player_get_decode_backend(p.get())));
+        player_decode_backend_name(player_get_decode_backend(player)));
     char buf[192] = {0};
-    player_get_fallback_reason(p.get(), buf, sizeof(buf));
+    player_get_fallback_reason(player, buf, sizeof(buf));
     reason = QString::fromUtf8(buf);
   }
   if (backend == m_decodeBackend && reason == m_fallbackReason)
@@ -141,17 +166,43 @@ void PlayerHandle::updateDecodeStatus(const std::shared_ptr<Player> &p) {
 }
 
 void PlayerHandle::refreshStatus() {
-  auto p = player();
-  if (!p)
-    return;
-  updateDecodeStatus(p);
-  updateAudioStatus(p);
+  QString backend = QStringLiteral("software");
+  QString reason;
+  bool hasAudio = false;
+  int freq = 0, channels = 0, format = 0, bytesPerSecond = 0;
+  {
+    auto lease = acquirePlayer();
+    if (!lease)
+      return;
+    backend = QString::fromLatin1(player_decode_backend_name(
+        player_get_decode_backend(lease.get())));
+    char buf[192] = {0};
+    player_get_fallback_reason(lease.get(), buf, sizeof(buf));
+    reason = QString::fromUtf8(buf);
+    hasAudio = player_get_audio_spec(lease.get(), &freq, &channels, &format,
+                                     &bytesPerSecond) == 0 &&
+               freq > 0 && channels > 0;
+  }
+
+  /* Lease đã thả trước emit: slot QML có thể đổi source và lấy write lock. */
+  if (backend != m_decodeBackend || reason != m_fallbackReason) {
+    m_decodeBackend = backend;
+    m_fallbackReason = reason;
+    emit decodeBackendChanged();
+  }
+  if (hasAudio != m_hasAudio || freq != m_audioSampleRate ||
+      channels != m_audioChannels) {
+    m_hasAudio = hasAudio;
+    m_audioSampleRate = hasAudio ? freq : 0;
+    m_audioChannels = hasAudio ? channels : 0;
+    emit audioInfoChanged();
+  }
 }
 
-void PlayerHandle::updateAudioStatus(const std::shared_ptr<Player> &p) {
+void PlayerHandle::updateAudioStatus(Player *player) {
   int freq = 0, channels = 0, format = 0, bytesPerSecond = 0;
-  const bool hasAudio = p && player_get_audio_spec(
-      p.get(), &freq, &channels, &format, &bytesPerSecond) == 0 &&
+  const bool hasAudio = player && player_get_audio_spec(
+      player, &freq, &channels, &format, &bytesPerSecond) == 0 &&
       freq > 0 && channels > 0;
   if (hasAudio == m_hasAudio && freq == m_audioSampleRate &&
       channels == m_audioChannels)
@@ -163,96 +214,214 @@ void PlayerHandle::updateAudioStatus(const std::shared_ptr<Player> &p) {
 }
 
 void PlayerHandle::open(const PlayerOpenRequest &request) {
-  const quint64 gen = ++m_generation;
+  ++m_generation;
+  m_pendingRequest = request;
+  m_hasPendingOpen = true;
+  emit diagnosticChanged();
 
-  /* Thả player cũ trước: deleter đẩy player_close sang pool, không chặn ở đây. */
-  publish(nullptr);
-  updateAudioStatus(nullptr);
+  if (!request.url.isEmpty())
+    setState(m_ownedPlayer ? PLAYER_STATE_SWITCHING : PLAYER_STATE_OPENING,
+             QString());
 
-  if (request.url.isEmpty()) {
-    updateDecodeStatus(nullptr);
-    setState(PLAYER_STATE_IDLE, QString());
+  if (!m_openInProgress)
+    startPendingOpen();
+}
+
+void PlayerHandle::startPendingOpen() {
+  if (m_openInProgress || !m_hasPendingOpen)
     return;
+
+  const PlayerOpenRequest request = m_pendingRequest;
+  const quint64 gen = m_generation;
+  m_hasPendingOpen = false;
+  m_openInProgress = true;
+
+  std::shared_ptr<Player> persistentPlayer;
+  std::shared_ptr<AudioBridge> audioBridge;
+  std::shared_ptr<std::atomic<quint64>> callbackGeneration;
+  quint64 playerInstanceId = 0;
+  {
+    QWriteLocker access(m_accessLock.get());
+    QMutexLocker pointers(&m_mutex);
+    persistentPlayer = m_ownedPlayer;
+    audioBridge = m_audioBridge;
+    callbackGeneration = m_callbackGeneration;
+    playerInstanceId = m_playerInstanceId;
+    /* Writer đợi mọi PlayerLease hiện tại kết thúc rồi mới ẩn Player. Từ đây
+     * reader mới chỉ nhận nullptr cho tới khi operation hoàn tất. */
+    m_player.reset();
   }
+  updateAudioStatus(nullptr);
+  updateDecodeStatus(nullptr);
 
-  setState(PLAYER_STATE_OPENING, QString());
-
-  const QByteArray       urlUtf8 = request.url.toUtf8();
-  const double           seekTime = request.seekTime;
-  const PlayerSourceType source = request.source;
-  const URLSourceType    urlSource = request.urlSource;
-  const bool             hardwareDecode = m_hardwareDecode;
-  const PlayerDecodeMode decodeMode = m_decodeMode;
-  const double swBudget = m_swBudget;
-  const int softwareThreads = m_softwareThreads;
-  const double hwBudget = m_hwBudget;
-  void                  *d3d11Device = m_d3d11Device;
-  const bool             performanceLog = m_performanceLog;
+  RuntimeConfig config;
+  config.request = request;
+  config.decodeMode = m_decodeMode;
+  config.swBudget = m_swBudget;
+  config.softwareThreads = m_softwareThreads;
+  config.hwBudget = m_hwBudget;
+  config.d3d11Device = m_d3d11Device;
+  config.performanceLog = m_performanceLog;
+  const RuntimeConfig appliedConfig = m_appliedConfig;
+  const bool hasAppliedConfig = m_hasAppliedConfig;
   QPointer<PlayerHandle> self(this);
 
-  ioPool()->start([self, urlUtf8, seekTime, source, urlSource, gen,
-                   hardwareDecode, decodeMode, swBudget,
-                   softwareThreads, hwBudget,
-                   d3d11Device, performanceLog] {
-    Player *raw = player_create();
-    if (!raw) {
-      QMetaObject::invokeMethod(
-          qApp,
-          [self, gen] {
-            if (self && self->m_generation == gen)
-              self->setState(PLAYER_STATE_ERROR,
-                             QStringLiteral("player_create failed"));
-          },
-          Qt::QueuedConnection);
-      return;
+  ioPool()->start([
+      self, config, appliedConfig, hasAppliedConfig, gen,
+      persistentPlayer = std::move(persistentPlayer),
+      audioBridge = std::move(audioBridge),
+      callbackGeneration = std::move(callbackGeneration),
+      playerInstanceId]() mutable {
+    auto p = std::move(persistentPlayer);
+
+    if (!p) {
+      Player *raw = player_create();
+      if (raw) {
+        audioBridge = std::make_shared<AudioBridge>();
+        callbackGeneration =
+            std::make_shared<std::atomic<quint64>>(gen);
+        auto stateContext = std::make_shared<StateCallbackContext>();
+        stateContext->handle = self;
+        stateContext->generation = callbackGeneration;
+        stateContext->player = raw;
+        player_set_audio_callback(raw, audioCallback, audioBridge.get());
+        player_set_state_callback(raw, PlayerHandle::coreStateCallback,
+                                  stateContext.get());
+        p = std::shared_ptr<Player>(
+            raw, [audioBridge, stateContext](Player *player) {
+              scheduleDestroy(player, audioBridge, stateContext);
+            });
+        audioBridge->setPlayer(p);
+        playerInstanceId = nextPlayerInstanceId.fetch_add(1);
+      }
+    } else {
+      callbackGeneration->store(gen, std::memory_order_release);
     }
 
-    auto audioBridge = std::make_shared<AudioBridge>();
-    auto stateContext = std::make_shared<StateCallbackContext>();
-    stateContext->handle = self;
-    stateContext->generation = gen;
-    stateContext->player = raw;
-    player_set_audio_callback(raw, audioCallback, audioBridge.get());
-    player_set_state_callback(raw, PlayerHandle::coreStateCallback,
-                              stateContext.get());
+    int rc = -1;
+    PlayerState state = PLAYER_STATE_ERROR;
+    QString error = QStringLiteral("player_create failed");
+    const bool emptyRequest = config.request.url.isEmpty();
+    quint64 frameSequenceCutoff = 0;
 
-    (void)hardwareDecode;
-    player_configure_decode_scheduler(swBudget, hwBudget);
-    player_set_decode_mode(raw, decodeMode);
-    if (decodeMode == PLAYER_DECODE_MODE_SOFTWARE_ONLY ||
-        decodeMode == PLAYER_DECODE_MODE_AUTO) {
-      QByteArray threads = QByteArray::number(softwareThreads);
-      player_set_opt(raw, "decoder_threads", threads.constData());
+    if (p) {
+      Player *raw = p.get();
+      if (emptyRequest) {
+        player_stop(raw);
+        frameSequenceCutoff = player_latest_seq(raw);
+        rc = 0;
+        state = PLAYER_STATE_IDLE;
+        error.clear();
+      } else {
+        const bool sameMedia = hasAppliedConfig &&
+            appliedConfig.request.url == config.request.url &&
+            appliedConfig.request.source == config.request.source &&
+            appliedConfig.request.urlSource == config.request.urlSource;
+        const bool samePipeline = hasAppliedConfig &&
+            appliedConfig.decodeMode == config.decodeMode &&
+            appliedConfig.swBudget == config.swBudget &&
+            appliedConfig.softwareThreads == config.softwareThreads &&
+            appliedConfig.hwBudget == config.hwBudget &&
+            appliedConfig.d3d11Device == config.d3d11Device &&
+            appliedConfig.performanceLog == config.performanceLog;
+        const PlayerState previousState = player_get_state(raw);
+        const bool activeState = previousState == PLAYER_STATE_PLAYING ||
+                                 previousState == PLAYER_STATE_PAUSED ||
+                                 previousState == PLAYER_STATE_NODATA;
+        const bool playbackEnded = !player_is_realtime(raw) &&
+            (previousState == PLAYER_STATE_STOPPED ||
+             previousState == PLAYER_STATE_EOF);
+        const bool fastPath = sameMedia && samePipeline &&
+                              (activeState || playbackEnded);
+
+        qInfo().nospace()
+            << "[PLAYER_OPEN_PATH] player=" << playerInstanceId
+            << " generation=" << gen
+            << " path=" << (fastPath ? "fast" : "full")
+            << " url=" << config.request.url;
+
+        if (!fastPath) {
+          /* Chỉ teardown khi source/pipeline thực sự đổi hoặc stream cũ không
+           * còn đủ điều kiện cho duplicate live/playback fast path. */
+          player_stop(raw);
+          /* Tất cả producer source cũ đã join; cutoff lấy tại đây bảo đảm
+           * không còn frame cũ nào có thể xuất hiện với seq lớn hơn mốc. */
+          frameSequenceCutoff = player_latest_seq(raw);
+          player_configure_decode_scheduler(config.swBudget, config.hwBudget);
+          player_set_decode_mode(raw, config.decodeMode);
+          if (config.decodeMode == PLAYER_DECODE_MODE_SOFTWARE_ONLY ||
+              config.decodeMode == PLAYER_DECODE_MODE_AUTO) {
+            const QByteArray threads =
+                QByteArray::number(config.softwareThreads);
+            player_set_opt(raw, "decoder_threads", threads.constData());
+          }
+          player_set_d3d11_device(raw, config.d3d11Device);
+          player_set_performance_log(raw, config.performanceLog ? 1 : 0);
+        }
+
+        const QByteArray url = config.request.url.toUtf8();
+        rc = player_open(raw, url.constData(), config.request.seekTime,
+                         config.request.source, config.request.urlSource);
+        if (fastPath)
+          frameSequenceCutoff = player_latest_seq(raw);
+        char buf[256] = {0};
+        player_get_error(raw, buf, sizeof(buf));
+        error = QString::fromUtf8(buf);
+        state = player_get_state(raw);
+      }
     }
-    player_set_d3d11_device(raw, d3d11Device);
-    player_set_performance_log(raw, performanceLog ? 1 : 0);
-    const int rc = player_open(raw, urlUtf8.constData(), seekTime,
-                               source, urlSource);
-
-    char err[256] = {0};
-    player_get_error(raw, err, sizeof(err));
-    const PlayerState st = player_get_state(raw);
-
-    std::shared_ptr<Player> p(
-        raw, [audioBridge, stateContext](Player *player) {
-          scheduleDestroy(player, audioBridge, stateContext);
-        });
-    audioBridge->setPlayer(p);
-    if (rc < 0)
-      p.reset(); /* mở lỗi: bỏ đi, nhưng vẫn qua deleter để dọn đúng cách */
 
     QMetaObject::invokeMethod(
         qApp,
-        [self, p, audioBridge, gen, st, e = QString::fromUtf8(err)] {
-          /* Người dùng có thể đã đổi url lần nữa trong lúc ta đang mở; kết quả
-           * cũ phải bị bỏ, nếu không nó sẽ ghi đè lên lần mở mới hơn. */
-          if (!self || self->m_generation != gen)
-            return;
-          self->publish(p, p ? audioBridge : nullptr);
-          self->updateDecodeStatus(p);
-          self->updateAudioStatus(p);
-          self->setState(st, e);
+        [self, p, audioBridge, callbackGeneration, config, playerInstanceId,
+         gen, frameSequenceCutoff, rc, state, error, emptyRequest] {
+          if (self)
+            self->finishOpen(
+                p, audioBridge, callbackGeneration, config, playerInstanceId,
+                gen, frameSequenceCutoff, rc, state, error, emptyRequest);
         },
         Qt::QueuedConnection);
   });
+}
+
+void PlayerHandle::finishOpen(
+    const std::shared_ptr<Player> &p,
+    const std::shared_ptr<AudioBridge> &audioBridge,
+    const std::shared_ptr<std::atomic<quint64>> &callbackGeneration,
+    const RuntimeConfig &config, quint64 playerInstanceId, quint64 gen,
+    quint64 frameSequenceCutoff, int result, PlayerState state,
+    const QString &error, bool emptyRequest) {
+  if (p && !m_ownedPlayer) {
+    {
+      QMutexLocker lock(&m_mutex);
+      m_ownedPlayer = p;
+      m_audioBridge = audioBridge;
+      m_callbackGeneration = callbackGeneration;
+      m_playerInstanceId = playerInstanceId;
+    }
+    emit diagnosticChanged();
+  }
+
+  m_openInProgress = false;
+  const bool current = gen == m_generation && !m_hasPendingOpen;
+  if (current) {
+    emit sourceSwitchStarted(frameSequenceCutoff);
+    if (!emptyRequest && result >= 0) {
+      publish(p, audioBridge);
+      m_appliedConfig = config;
+      m_hasAppliedConfig = true;
+      updateDecodeStatus(p.get());
+      updateAudioStatus(p.get());
+    } else {
+      publish(nullptr, audioBridge);
+      updateDecodeStatus(nullptr);
+      updateAudioStatus(nullptr);
+      if (emptyRequest)
+        m_hasAppliedConfig = false;
+    }
+    setState(emptyRequest ? PLAYER_STATE_IDLE : state, error);
+  }
+
+  if (m_hasPendingOpen)
+    startPendingOpen();
 }

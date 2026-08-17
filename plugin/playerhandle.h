@@ -2,8 +2,9 @@
 
 #include <QMutex>
 #include <QObject>
+#include <QReadWriteLock>
 #include <QString>
-
+#include <atomic>
 #include <memory>
 
 #include "player.h"
@@ -31,6 +32,23 @@ class PlayerHandle : public QObject {
   Q_OBJECT
 
 public:
+  class PlayerLease {
+  public:
+    PlayerLease(PlayerLease &&other) noexcept;
+    ~PlayerLease();
+    PlayerLease(const PlayerLease &) = delete;
+    PlayerLease &operator=(const PlayerLease &) = delete;
+    Player *get() const { return m_player.get(); }
+    explicit operator bool() const { return m_player != nullptr; }
+
+  private:
+    friend class PlayerHandle;
+    explicit PlayerLease(const PlayerHandle *owner);
+    std::shared_ptr<QReadWriteLock> m_lock;
+    std::shared_ptr<Player> m_player;
+    bool m_locked = false;
+  };
+
   explicit PlayerHandle(QObject *parent = nullptr);
   ~PlayerHandle() override;
 
@@ -46,8 +64,8 @@ public:
   void setD3D11Device(void *device) { m_d3d11Device = device; }
   void setPerformanceLog(bool enabled) { m_performanceLog = enabled; }
 
-  /* Lấy con trỏ dùng được trên render thread. Có thể là nullptr. */
-  std::shared_ptr<Player> player() const;
+  /* Read lease giữ Player ổn định cho tới khi call site dùng core xong. */
+  PlayerLease acquirePlayer() const;
   std::shared_ptr<AudioBridge> audioBridge() const;
   bool audioSpec(int *freq, int *channels, int *format,
                  int *bytesPerSecond) const;
@@ -60,6 +78,8 @@ public:
   QString     errorString() const { return m_error; }
   QString     decodeBackend() const { return m_decodeBackend; }
   QString     fallbackReason() const { return m_fallbackReason; }
+  quint64 playerInstanceId() const { return m_playerInstanceId; }
+  quint64 sourceGeneration() const { return m_generation; }
 
   /* Làm mới decodeBackend/fallbackReason và thông tin audio. RenderClock gọi mỗi
    * tick, trên GUI thread.
@@ -76,20 +96,50 @@ signals:
   void stateChanged(PlayerState state);
   void decodeBackendChanged();
   void audioInfoChanged();
+  void diagnosticChanged();
+  void sourceSwitchStarted(quint64 frameSequenceCutoff);
 
 private:
+  struct RuntimeConfig {
+    PlayerOpenRequest request;
+    PlayerDecodeMode decodeMode = PLAYER_DECODE_MODE_SOFTWARE_ONLY;
+    double swBudget = 32.0;
+    int softwareThreads = 1;
+    double hwBudget = 1000.0;
+    void *d3d11Device = nullptr;
+    bool performanceLog = false;
+  };
+
   static void coreStateCallback(void *userData, PlayerState state);
+  void startPendingOpen();
+  void finishOpen(const std::shared_ptr<Player> &player,
+                  const std::shared_ptr<AudioBridge> &audioBridge,
+                  const std::shared_ptr<std::atomic<quint64>> &callbackGeneration,
+                  const RuntimeConfig &config, quint64 playerInstanceId,
+                  quint64 generation, quint64 frameSequenceCutoff,
+                  int result, PlayerState state, const QString &error,
+                  bool emptyRequest);
   void publish(const std::shared_ptr<Player> &p,
                const std::shared_ptr<AudioBridge> &audioBridge = {});
   void setState(PlayerState st, const QString &err);
-  void updateDecodeStatus(const std::shared_ptr<Player> &p);
-  void updateAudioStatus(const std::shared_ptr<Player> &p);
+  void updateDecodeStatus(Player *player);
+  void updateAudioStatus(Player *player);
 
   mutable QMutex          m_mutex; /* chỉ bảo vệ chính con trỏ */
+  std::shared_ptr<QReadWriteLock> m_accessLock =
+      std::make_shared<QReadWriteLock>();
+  std::shared_ptr<Player> m_ownedPlayer;
   std::shared_ptr<Player> m_player;
   std::shared_ptr<AudioBridge> m_audioBridge;
+  std::shared_ptr<std::atomic<quint64>> m_callbackGeneration;
 
   quint64     m_generation = 0; /* bỏ qua kết quả của lần mở đã cũ */
+  quint64     m_playerInstanceId = 0;
+  PlayerOpenRequest m_pendingRequest;
+  bool        m_hasPendingOpen = false;
+  bool        m_openInProgress = false;
+  RuntimeConfig m_appliedConfig;
+  bool        m_hasAppliedConfig = false;
   PlayerState m_state      = PLAYER_STATE_IDLE;
   QString     m_error;
   QString     m_decodeBackend = QStringLiteral("software");

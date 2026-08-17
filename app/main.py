@@ -22,16 +22,18 @@ if not SDK_PYTHON_DIR.is_dir():
     )
 sys.path.insert(0, str(SDK_PYTHON_DIR))
 
-from PySide6.QtCore import Qt, QUrl
+from PySide6.QtCore import Qt, QTimer, QUrl
 from PySide6.QtGui import QAction
 from PySide6.QtQuickWidgets import QQuickWidget
 from PySide6.QtWidgets import (
     QApplication,
+    QComboBox,
     QLabel,
     QMainWindow,
     QMessageBox,
     QSplitter,
     QSlider,
+    QSpinBox,
     QToolBar,
     QToolButton,
 )
@@ -107,6 +109,10 @@ class MainWindow(QMainWindow):
         self.resize(1280, 760)
 
         self.bridge = GridBridge()
+        self._switch_sources = [c for c in cameras if c.get("sourceConfig", {}).get("url")]
+        self._switch_cursor = -1
+        self._switch_timer = QTimer(self)
+        self._switch_timer.timeout.connect(self._switch_to_next_source)
 
         self.tree = CameraTree(cameras)
         self.tree.setMinimumWidth(200)
@@ -175,6 +181,73 @@ class MainWindow(QMainWindow):
         self.audio_label = QLabel("Chưa chọn camera", self)
         self.audio_label.setMinimumWidth(180)
         bar.addWidget(self.audio_label)
+
+        bar.addSeparator()
+        bar.addWidget(QLabel("Runtime source:", self))
+        self.source_combo = QComboBox(self)
+        self.source_combo.setMinimumWidth(180)
+        for camera in self._switch_sources:
+            self.source_combo.addItem(camera["name"])
+        bar.addWidget(self.source_combo)
+
+        switch = QAction("Switch", self)
+        switch.triggered.connect(self._switch_selected_source)
+        switch.setEnabled(bool(self._switch_sources))
+        bar.addAction(switch)
+
+        seek_forward = QAction("Seek +30s", self)
+        seek_forward.setToolTip(
+            "Giữ nguyên URL/Player và kiểm tra player_open fast seek"
+        )
+        seek_forward.triggered.connect(
+            lambda: self.bridge.seekFocusedRelative.emit(30.0)
+        )
+        bar.addAction(seek_forward)
+
+        reopen_same = QAction("Same URL", self)
+        reopen_same.setToolTip(
+            "Kiểm tra duplicate live skip hoặc duplicate playback seek"
+        )
+        reopen_same.triggered.connect(self.bridge.reopenFocusedSource.emit)
+        bar.addAction(reopen_same)
+
+        self.switch_interval = QSpinBox(self)
+        self.switch_interval.setRange(1, 60)
+        self.switch_interval.setValue(5)
+        self.switch_interval.setSuffix(" s")
+        self.switch_interval.setToolTip("Khoảng thời gian tự đổi source")
+        bar.addWidget(self.switch_interval)
+
+        self.auto_switch = QToolButton(self)
+        self.auto_switch.setText("Auto switch")
+        self.auto_switch.setCheckable(True)
+        self.auto_switch.setEnabled(bool(self._switch_sources))
+        self.auto_switch.toggled.connect(self._set_auto_switch)
+        bar.addWidget(self.auto_switch)
+
+    def _emit_source_switch(self, index: int) -> None:
+        if not self._switch_sources:
+            return
+        index %= len(self._switch_sources)
+        self._switch_cursor = index
+        self.source_combo.setCurrentIndex(index)
+        camera = self._switch_sources[index]
+        self.bridge.switchFocusedSource.emit(
+            camera["name"], dict(camera["sourceConfig"])
+        )
+
+    def _switch_selected_source(self) -> None:
+        self._emit_source_switch(self.source_combo.currentIndex())
+
+    def _switch_to_next_source(self) -> None:
+        self._emit_source_switch(self._switch_cursor + 1)
+
+    def _set_auto_switch(self, enabled: bool) -> None:
+        if enabled:
+            self._switch_timer.start(self.switch_interval.value() * 1000)
+            self._switch_to_next_source()
+        else:
+            self._switch_timer.stop()
 
     def _sync_audio_controls(
         self, has_audio: bool, active: bool, volume: int, camera_name: str

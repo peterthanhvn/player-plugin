@@ -90,7 +90,10 @@ static int packet_queue_drop_to_last_key_locked(PacketQueue *q) {
    * decoder van giu reference cu va bao thieu ref o cac POC DUONG (do duoc
    * POC 171..203 ngay sau mot lan nhay GOP) => hinh xuoc. */
   q->pending_flush = 1;
-
+  av_log(NULL, AV_LOG_ERROR,
+         "packet_queue_drop_to_last_key_locked: dropped %d packets, "
+         "next packet is keyframe\n",
+         dropped);
   return dropped;
 }
 

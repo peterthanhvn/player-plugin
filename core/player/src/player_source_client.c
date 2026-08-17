@@ -231,7 +231,7 @@ static void on_client_data(void *user_data, int32_t stream_index, int64_t pts,
       last_qlog = now;
       int64_t tmp = av_gettime();
       int64_t age_ms = (av_gettime() - recv_ts) / 1000;
-      av_log(NULL, AV_LOG_ERROR,
+      av_log(NULL, AV_LOG_INFO,
              "[PKT] videoq=%d pkts/%dKB  audioq=%d pkts/%dKB  pictq=%d/%d  "
              "live_edge_seen=%d is->live_edge=%d recv_ts=%lld age=%lldms tmp =%lld\n",
              is->videoq.nb_packets, (int)(is->videoq.size / 1024),

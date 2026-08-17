@@ -1,7 +1,7 @@
 {
   "decodeMode": "AUTO",
-  "softwareDecodeBudgetUnits": 48,
-  "hardwareDecodeBudgetMPixelsPerSecond": 1000,
+  "softwareDecodeBudgetUnits": 32,
+  "hardwareDecodeBudgetMPixelsPerSecond": 2000,
   "softwareCodecThreadCount": 1,
   "performanceLog": false,
   "cameras": [
@@ -9,7 +9,7 @@
       "name": "Video playback MPD",
       "group": "Video Playback",
       "sourceConfig": {
-        "url": "http://192.168.1.212:9000/videos/bdbdf5b5-e19f-42ff-8fc6-a6ebf6d4b384/2026/08/10/14/00/97c92536-1c02-44b1-90b9-e8444c67b397/manifest.mpd",
+        "url": "http://192.168.1.112:9000/videos/de33ef5e-6773-426e-894e-a3bea06bf344/2026/08/13/13/00/17f92c84-e703-4aef-87cd-0bacd0bca990/manifest.mpd",
         "seekTime": 0.0,
         "source": "PLAYER_SOURCE_AVFORMAT",
         "urlSource": "URL_SOURCE_VIDEOPLAYBACK"
