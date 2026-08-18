@@ -176,6 +176,11 @@ private:
   int m_contentX = 0, m_contentY = 0, m_contentW = 0, m_contentH = 0;
   /* Chỉ để log mốc frame đầu; render thread ghi, và chỉ ghi một lần mỗi nguồn. */
   bool m_firstFrameLogged = false;
+  /* Chỉ render thread đụng tới, giống m_firstFrameLogged: kích thước frame đã
+   * vẽ và bounds đã áp cho node. Cần để khi ô đổi kích thước mà chưa có frame
+   * mới thì vẫn đặt lại rect được. */
+  QSize  m_lastFrameSize;
+  QRectF m_lastDrawRect;
   /* GUI thread ghi, render thread đọc: giữ hay xoá node khi mất lease. */
   std::atomic<bool> m_keepLastFrame{false};
   QSize m_pendingOutputSize;

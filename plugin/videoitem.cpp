@@ -569,9 +569,38 @@ QSGNode *VideoItem::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
     return nullptr;
   }
 
+  /* Fit  -> kéo đầy ô (có thể méo)
+   * Auto -> letterbox theo tỉ lệ nguồn
+   * 16:9 / 4:3 -> nhét khung hình vào hình chữ nhật đã ép tỉ lệ, không giữ tỉ lệ nguồn
+   *               (đúng hành vi FrameModel.paint bên iVMS: scale x và y độc lập)
+   *
+   * Phải tính TRƯỚC khi hỏi frame mới: nhánh "chưa có frame" bên dưới cũng cần. */
+  const bool    keepAspect = (m_aspectRatioMode == Auto);
+  const QRectF  drawRect =
+      (m_aspectRatioMode == Ratio16x9 || m_aspectRatioMode == Ratio4x3)
+          ? contentRect()
+          : boundingRect();
+
   PlayerFrame *frame = nullptr;
   if (!player_acquire_frame(lease.get(), m_shownSeq.load(), &frame)) {
-    /* Chưa có frame mới. Giữ nguyên node cũ để không nháy hình. */
+    /* Chưa có frame mới -> giữ node cũ để không nháy hình.
+     *
+     * NHƯNG ô có thể vừa đổi kích thước: animation fullscreen, kéo splitter,
+     * đổi layout lưới. geometryChange gọi update() nên ta vào tới đây, mà trả
+     * về `old` nguyên xi thì node vẫn mang kích thước của frame TRƯỚC — phần ô
+     * vừa nở ra lộ nền cho tới khi frame kế tiếp về. Ở 30fps là ~33ms mỗi bước
+     * animation, đủ để thấy một dải trắng bám theo cạnh phải và cạnh dưới. */
+    if (old && !m_lastFrameSize.isEmpty() && drawRect != m_lastDrawRect) {
+      m_lastDrawRect = drawRect;
+      if (auto *software = dynamic_cast<SoftwareVideoNode *>(old)) {
+        software->setRect(
+            videoTargetRect(drawRect, m_lastFrameSize, keepAspect));
+      } else if (auto *hardware = dynamic_cast<VideoNode *>(old)) {
+        const qreal dpr =
+            window() ? window()->effectiveDevicePixelRatio() : 1.0;
+        hardware->setRect(drawRect, m_lastFrameSize, keepAspect, dpr);
+      }
+    }
     return old;
   }
 
@@ -590,16 +619,6 @@ QSGNode *VideoItem::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
           qPrintable(m_handle.decodeBackend()));
   }
 
-  /* Fit  -> kéo đầy ô (có thể méo)
-   * Auto -> letterbox theo tỉ lệ nguồn
-   * 16:9 / 4:3 -> nhét khung hình vào hình chữ nhật đã ép tỉ lệ, không giữ tỉ lệ nguồn
-   *               (đúng hành vi FrameModel.paint bên iVMS: scale x và y độc lập) */
-  const bool    keepAspect = (m_aspectRatioMode == Auto);
-  const QRectF  drawRect =
-      (m_aspectRatioMode == Ratio16x9 || m_aspectRatioMode == Ratio4x3)
-          ? contentRect()
-          : boundingRect();
-
   if (info.format == PLAYER_PIX_BGRA) {
     auto *node = dynamic_cast<SoftwareVideoNode *>(old);
     if (!node) {
@@ -611,6 +630,8 @@ QSGNode *VideoItem::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
       return node;
     }
 
+    m_lastFrameSize = QSize(info.width, info.height);
+    m_lastDrawRect  = drawRect;
     m_shownSeq.store(info.seq);
     return node;
   }
@@ -637,6 +658,8 @@ QSGNode *VideoItem::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
   node->setRect(drawRect, QSize(info.width, info.height), keepAspect, dpr);
   node->setFrame(frame, info);
 
+  m_lastFrameSize = QSize(info.width, info.height);
+  m_lastDrawRect  = drawRect;
   m_shownSeq.store(info.seq);
 
   return node;
