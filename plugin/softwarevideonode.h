@@ -6,21 +6,19 @@
 
 class QQuickWindow;
 class QSGTexture;
-struct SwsContext;
-
-/* CPU-frame adaptation used by both Qt Quick backends. It converts and scales
- * YUV directly to the displayed tile size. With a GPU backend Qt uploads only
- * this small BGRA image; with the software backend it composites the QImage. */
+/* Upload-only node for BGRA frames already converted and scaled by player
+ * core. No FFmpeg conversion or resize is allowed on the render thread. */
 class SoftwareVideoNode : public QSGSimpleTextureNode {
 public:
   explicit SoftwareVideoNode(QQuickWindow *window);
   ~SoftwareVideoNode() override;
 
-  bool setFrame(const PlayerFrameInfo &info, const QRectF &bounds,
-                bool keepAspect, qreal devicePixelRatio);
+  bool setFrame(PlayerFrame *frame, const PlayerFrameInfo &info,
+                const QRectF &bounds,
+                bool keepAspect);
 
 private:
   QQuickWindow *m_window = nullptr;
   QSGTexture   *m_ownedTexture = nullptr;
-  SwsContext   *m_swsContext = nullptr;
+  PlayerFrame  *m_frame = nullptr;
 };

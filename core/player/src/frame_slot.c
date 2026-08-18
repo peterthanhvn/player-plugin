@@ -21,6 +21,8 @@ static PlayerPixFmt map_pixel_format(const AVFrame *frame) {
     return PLAYER_PIX_I420;
   case AV_PIX_FMT_NV12:
     return PLAYER_PIX_NV12;
+  case AV_PIX_FMT_BGRA:
+    return PLAYER_PIX_BGRA;
 #ifdef _WIN32
   case AV_PIX_FMT_D3D11:
     return PLAYER_PIX_D3D11_NV12;
@@ -97,6 +99,7 @@ int frame_slot_acquire(FrameSlot *slot, uint64_t last_seq, PlayerFrame **out) {
   if (slot->latest && slot->latest->seq > last_seq) {
     FRAME_REF_INC(&slot->latest->refcount);
     *out = slot->latest;
+    slot->acquired_seq = slot->latest->seq;
   }
   ffp_mutex_unlock(slot->mutex);
   return *out != NULL;
@@ -107,6 +110,21 @@ uint64_t frame_slot_seq(FrameSlot *slot) {
   uint64_t seq = slot->seq;
   ffp_mutex_unlock(slot->mutex);
   return seq;
+}
+
+int frame_slot_should_publish(FrameSlot *slot) {
+  ffp_mutex_lock(slot->mutex);
+  const int should_publish = !slot->latest ||
+                             slot->acquired_seq >= slot->latest->seq;
+  ffp_mutex_unlock(slot->mutex);
+  return should_publish;
+}
+
+void frame_slot_request_publish(FrameSlot *slot) {
+  ffp_mutex_lock(slot->mutex);
+  if (slot->latest)
+    slot->acquired_seq = slot->latest->seq;
+  ffp_mutex_unlock(slot->mutex);
 }
 
 void player_frame_info(const PlayerFrame *frame, PlayerFrameInfo *info) {
@@ -126,7 +144,9 @@ void player_frame_info(const PlayerFrame *frame, PlayerFrameInfo *info) {
     info->native_slice = (unsigned int)(uintptr_t)frame->frame->data[1];
     return;
   }
-  int planes = frame->format == PLAYER_PIX_I420 ? 3 : 2;
+  int planes = frame->format == PLAYER_PIX_I420
+                   ? 3
+                   : (frame->format == PLAYER_PIX_NV12 ? 2 : 1);
   for (int i = 0; i < planes; ++i) {
     info->plane[i] = frame->frame->data[i];
     info->linesize[i] = frame->frame->linesize[i];

@@ -79,6 +79,7 @@ set(PLAYER_CORE_SOURCES
     ${PLAYER_CORE_DIR}/src/packet_queue.c
     ${PLAYER_CORE_DIR}/src/frame_queue.c
     ${PLAYER_CORE_DIR}/src/frame_slot.c
+    ${PLAYER_CORE_DIR}/src/output_scaler.c
     ${PLAYER_CORE_DIR}/src/decoder.c
     ${PLAYER_CORE_DIR}/src/decode_scheduler.c
     ${PLAYER_CORE_DIR}/src/clock.c
@@ -116,6 +117,18 @@ target_include_directories(test_frame_slot PRIVATE
 target_link_libraries(test_frame_slot PRIVATE ffmpeg)
 add_test(NAME test_frame_slot COMMAND test_frame_slot)
 
+add_executable(test_output_scaler
+    tests/test_output_scaler.c
+    core/player/src/output_scaler.c
+    core/player/src/player_compat.c)
+target_compile_definitions(test_output_scaler PRIVATE PLAYER_STATIC)
+target_include_directories(test_output_scaler PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/core/player/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/core/player/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+target_link_libraries(test_output_scaler PRIVATE ffmpeg)
+add_test(NAME test_output_scaler COMMAND test_output_scaler)
+
 add_executable(test_packet_queue
     tests/test_packet_queue.c
     core/player/src/packet_queue.c
@@ -151,7 +164,7 @@ add_test(NAME test_player_lifecycle
         $<TARGET_FILE:test_player_lifecycle>)
 
 set_tests_properties(test_frame_slot test_packet_queue test_hw_decoder
-    test_player_lifecycle
+    test_player_lifecycle test_output_scaler
     PROPERTIES TIMEOUT 30)
 
 # ============================================================================

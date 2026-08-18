@@ -418,8 +418,14 @@ Player *player_create(void) {
     av_free(is);
     return NULL;
   }
+  if (output_scaler_init(&is->output_scaler) < 0) {
+    frame_slot_destroy(&is->frame_slot);
+    av_free(is);
+    return NULL;
+  }
   is->state_mutex = ffp_mutex_create();
   if (!is->state_mutex) {
+    output_scaler_destroy(&is->output_scaler);
     frame_slot_destroy(&is->frame_slot);
     av_free(is);
     return NULL;
@@ -427,6 +433,7 @@ Player *player_create(void) {
   is->hw_decoder = hw_decoder_create();
   if (!is->hw_decoder) {
     ffp_mutex_destroy(is->state_mutex);
+    output_scaler_destroy(&is->output_scaler);
     frame_slot_destroy(&is->frame_slot);
     av_free(is);
     return NULL;
@@ -463,6 +470,7 @@ Player *player_create(void) {
   if (!is->vfilter_mutex) {
     hw_decoder_destroy(is->hw_decoder);
     ffp_mutex_destroy(is->state_mutex);
+    output_scaler_destroy(&is->output_scaler);
     frame_slot_destroy(&is->frame_slot);
     av_free(is);
     return NULL;
@@ -472,6 +480,7 @@ Player *player_create(void) {
   is->rec_mutex = ffp_mutex_create();
   if (!is->rec_mutex) {
     ffp_mutex_destroy(is->vfilter_mutex);
+    output_scaler_destroy(&is->output_scaler);
     frame_slot_destroy(&is->frame_slot);
     hw_decoder_destroy(is->hw_decoder);
     ffp_mutex_destroy(is->state_mutex);
@@ -517,6 +526,7 @@ void player_destroy(Player *player) {
   }
 
   frame_slot_destroy(&player->frame_slot);
+  output_scaler_destroy(&player->output_scaler);
   hw_decoder_destroy(player->hw_decoder);
   if (player->state_mutex)
     ffp_mutex_destroy(player->state_mutex);
@@ -804,6 +814,13 @@ PLAYER_API char *player_get_video_filter(Player *player) {
   char *copy = player->config.vfilters ? av_strdup(player->config.vfilters) : NULL;
   ffp_mutex_unlock(player->vfilter_mutex);
   return copy;
+}
+
+void player_set_output_size(Player *player, int width, int height) {
+  if (!player)
+    return;
+  output_scaler_set_size(&player->output_scaler, width, height);
+  frame_slot_request_publish(&player->frame_slot);
 }
 
 /* ============================================================================

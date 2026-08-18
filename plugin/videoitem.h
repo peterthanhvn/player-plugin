@@ -169,12 +169,21 @@ private:
   QRectF contentRect() const;
   void   updateContentBounds();
   void   applySpeed();
+  QSize  calculatedOutputSize() const;
+  void   markOutputSizeDirty(bool force = false);
+  void   updateOutputSize(qint64 nowMs);
 
   int m_contentX = 0, m_contentY = 0, m_contentW = 0, m_contentH = 0;
   /* Chỉ để log mốc frame đầu; render thread ghi, và chỉ ghi một lần mỗi nguồn. */
   bool m_firstFrameLogged = false;
   /* GUI thread ghi, render thread đọc: giữ hay xoá node khi mất lease. */
   std::atomic<bool> m_keepLastFrame{false};
+  QSize m_pendingOutputSize;
+  QSize m_appliedOutputSize;
+  qint64 m_outputSizeChangedAtMs = 0;
+  int m_outputSizeStableTicks = 0;
+  bool m_outputSizeDirty = true;
+  bool m_forceOutputSizeCommit = true;
 
   bool m_statsEnabled = false;
   int  m_statsIntervalMs = 1000;

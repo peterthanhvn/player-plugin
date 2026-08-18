@@ -80,7 +80,8 @@ typedef enum PlayerPixFmt {
   PLAYER_PIX_NONE = 0,
   PLAYER_PIX_I420,
   PLAYER_PIX_NV12,
-  PLAYER_PIX_D3D11_NV12
+  PLAYER_PIX_D3D11_NV12,
+  PLAYER_PIX_BGRA
 } PlayerPixFmt;
 
 typedef enum PlayerColorRange {
@@ -632,6 +633,12 @@ PLAYER_API void player_set_video_filter(Player *player,
  * Thread-safe: protected by vfilter_mutex.
  */
 PLAYER_API char *player_get_video_filter(Player *player);
+
+/* Set the desired software-frame output size in physical pixels. The value is
+ * applied by process_thread to the next selected frame; it never scales on the
+ * caller thread and never affects native D3D11 frames. Zero selects source
+ * size. The output never upscales beyond the decoded source. */
+PLAYER_API void player_set_output_size(Player *player, int width, int height);
 
 /* ============================================================================
  * STATISTICS

@@ -133,6 +133,14 @@ bool PlayerHandle::isRealtime() const {
   return lease && player_is_realtime(lease.get()) != 0;
 }
 
+void PlayerHandle::setOutputSize(int width, int height) {
+  m_outputWidth = qMax(0, width);
+  m_outputHeight = qMax(0, height);
+  auto lease = acquirePlayer();
+  if (lease)
+    player_set_output_size(lease.get(), m_outputWidth, m_outputHeight);
+}
+
 void PlayerHandle::publish(const std::shared_ptr<Player> &p,
                            const std::shared_ptr<AudioBridge> &audioBridge) {
   QMutexLocker lock(&m_mutex);
@@ -407,6 +415,7 @@ void PlayerHandle::finishOpen(
   if (current) {
     emit sourceSwitchStarted(frameSequenceCutoff);
     if (!emptyRequest && result >= 0) {
+      player_set_output_size(p.get(), m_outputWidth, m_outputHeight);
       publish(p, audioBridge);
       m_appliedConfig = config;
       m_hasAppliedConfig = true;

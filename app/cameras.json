@@ -1,7 +1,7 @@
 {
-  "decodeMode": "AUTO",
+  "decodeMode": "SOFTWARE_ONLY",
   "softwareDecodeBudgetUnits": 32,
-  "hardwareDecodeBudgetMPixelsPerSecond": 2000,
+  "hardwareDecodeBudgetMPixelsPerSecond": 1000,
   "softwareCodecThreadCount": 1,
   "performanceLog": false,
   "cameras": [

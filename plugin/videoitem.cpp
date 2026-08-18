@@ -144,6 +144,7 @@ void VideoItem::refreshSourceInfo() {
   m_sourceWidth  = w;
   m_sourceHeight = h;
   m_fps          = f;
+  markOutputSizeDirty(true);
   updateContentBounds();   /* Auto phụ thuộc kích thước nguồn */
   emit frameGeometryChanged();
 }
@@ -274,6 +275,7 @@ void VideoItem::setAspectRatioMode(int mode) {
   if (m_aspectRatioMode == mode)
     return;
   m_aspectRatioMode = mode;
+  markOutputSizeDirty();
   emit aspectRatioModeChanged();
   updateContentBounds();
   update();
@@ -457,9 +459,57 @@ void VideoItem::updateContentBounds() {
   emit contentBoundsChanged(x, y, w, h);
 }
 
-bool VideoItem::maybeUpdate(qint64) {
+QSize VideoItem::calculatedOutputSize() const {
+  const QSize source(m_sourceWidth, m_sourceHeight);
+  if (source.isEmpty() || width() <= 0 || height() <= 0)
+    return {};
+  const qreal dpr = window() ? window()->effectiveDevicePixelRatio() : 1.0;
+  const bool keepAspect = m_aspectRatioMode == Auto;
+  const QRectF bounds =
+      (m_aspectRatioMode == Ratio16x9 || m_aspectRatioMode == Ratio4x3)
+          ? contentRect()
+          : boundingRect();
+  return videoRenderSize(videoTargetRect(bounds, source, keepAspect), source,
+                         dpr);
+}
+
+void VideoItem::markOutputSizeDirty(bool force) {
+  m_outputSizeDirty = true;
+  m_outputSizeStableTicks = 0;
+  if (force)
+    m_forceOutputSizeCommit = true;
+}
+
+void VideoItem::updateOutputSize(qint64 nowMs) {
+  const QSize calculated = calculatedOutputSize();
+  if (calculated.isEmpty())
+    return;
+  if (calculated != m_pendingOutputSize) {
+    m_pendingOutputSize = calculated;
+    m_outputSizeChangedAtMs = nowMs;
+    m_outputSizeStableTicks = 0;
+    m_outputSizeDirty = true;
+  } else if (m_outputSizeDirty) {
+    ++m_outputSizeStableTicks;
+  }
+
+  const bool stable = m_outputSizeStableTicks >= 2 &&
+                      nowMs - m_outputSizeChangedAtMs >= 75;
+  if (!m_outputSizeDirty || (!m_forceOutputSizeCommit && !stable))
+    return;
+  if (m_pendingOutputSize != m_appliedOutputSize) {
+    m_handle.setOutputSize(m_pendingOutputSize.width(),
+                           m_pendingOutputSize.height());
+    m_appliedOutputSize = m_pendingOutputSize;
+  }
+  m_outputSizeDirty = false;
+  m_forceOutputSizeCommit = false;
+}
+
+bool VideoItem::maybeUpdate(qint64 nowMs) {
   m_handle.refreshStatus();
   consumePendingPosition();
+  updateOutputSize(nowMs);
 
   if (!isVisible() || width() <= 0 || height() <= 0)
     return false;
@@ -477,6 +527,7 @@ bool VideoItem::maybeUpdate(qint64) {
 void VideoItem::geometryChange(const QRectF &newGeom, const QRectF &oldGeom) {
   QQuickItem::geometryChange(newGeom, oldGeom);
   if (newGeom.size() != oldGeom.size()) {
+    markOutputSizeDirty();
     updateContentBounds();
     update();
   }
@@ -539,12 +590,6 @@ QSGNode *VideoItem::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
           qPrintable(m_handle.decodeBackend()));
   }
 
-  const qreal dpr = window() ? window()->effectiveDevicePixelRatio() : 1.0;
-
-  /* CPU-backed YUV must be reduced before composition. This avoids uploading
-   * every full-resolution decode frame merely to shrink it in the fragment
-   * shader. createTextureFromImage() uploads only the tile-sized BGRA image
-   * when Qt Quick uses a GPU, and remains a CPU image for its software API. */
   /* Fit  -> kéo đầy ô (có thể méo)
    * Auto -> letterbox theo tỉ lệ nguồn
    * 16:9 / 4:3 -> nhét khung hình vào hình chữ nhật đã ép tỉ lệ, không giữ tỉ lệ nguồn
@@ -555,22 +600,24 @@ QSGNode *VideoItem::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
           ? contentRect()
           : boundingRect();
 
-  const bool cpuYuvFrame = info.format == PLAYER_PIX_I420 ||
-                           info.format == PLAYER_PIX_NV12;
-  if (cpuYuvFrame) {
+  if (info.format == PLAYER_PIX_BGRA) {
     auto *node = dynamic_cast<SoftwareVideoNode *>(old);
     if (!node) {
       delete old;
       node = new SoftwareVideoNode(window());
     }
-    if (!node->setFrame(info, drawRect, keepAspect, dpr)) {
+    if (!node->setFrame(frame, info, drawRect, keepAspect)) {
       player_frame_release(frame);
       return node;
     }
 
-    player_frame_release(frame);
     m_shownSeq.store(info.seq);
     return node;
+  }
+
+  if (info.format != PLAYER_PIX_D3D11_NV12) {
+    player_frame_release(frame);
+    return old;
   }
 
   auto *node = dynamic_cast<VideoNode *>(old);
@@ -586,6 +633,7 @@ QSGNode *VideoItem::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
   if (!node)
     node = new VideoNode(info.format);
 
+  const qreal dpr = window() ? window()->effectiveDevicePixelRatio() : 1.0;
   node->setRect(drawRect, QSize(info.width, info.height), keepAspect, dpr);
   node->setFrame(frame, info);
 

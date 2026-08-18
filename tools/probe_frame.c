@@ -18,6 +18,8 @@
 #include "player.h"
 
 static enum AVPixelFormat to_av_fmt(PlayerPixFmt fmt, PlayerColorRange range) {
+  if (fmt == PLAYER_PIX_BGRA)
+    return AV_PIX_FMT_BGRA;
   if (fmt == PLAYER_PIX_NV12)
     return AV_PIX_FMT_NV12;
   return range == PLAYER_RANGE_FULL ? AV_PIX_FMT_YUVJ420P : AV_PIX_FMT_YUV420P;

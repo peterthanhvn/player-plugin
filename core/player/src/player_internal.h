@@ -26,6 +26,7 @@
 
 #include "player_stats.h"
 #include "frame_slot.h"
+#include "output_scaler.h"
 #include "hw_decoder.h"
 #include "decode_scheduler.h"
 
@@ -458,7 +459,7 @@ struct Player {
   AVStream *video_st;
   PacketQueue videoq;
   double max_frame_duration;
-  struct SwsContext *img_convert_ctx;
+  PlayerOutputScaler output_scaler;
   double frame_timer;
   double frame_last_returned_time;
   double frame_last_filter_delay;

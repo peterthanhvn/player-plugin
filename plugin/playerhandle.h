@@ -63,6 +63,7 @@ public:
   void setSoftwareDecodeBudget(double units) { m_swBudget = units; }
   void setD3D11Device(void *device) { m_d3d11Device = device; }
   void setPerformanceLog(bool enabled) { m_performanceLog = enabled; }
+  void setOutputSize(int width, int height);
 
   /* Read lease giữ Player ổn định cho tới khi call site dùng core xong. */
   PlayerLease acquirePlayer() const;
@@ -151,6 +152,8 @@ private:
   double m_hwBudget = 1000.0;
   void       *m_d3d11Device = nullptr;
   bool        m_performanceLog = false;
+  int         m_outputWidth = 0;
+  int         m_outputHeight = 0;
   bool        m_hasAudio = false;
   int         m_audioSampleRate = 0;
   int         m_audioChannels = 0;

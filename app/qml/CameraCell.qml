@@ -42,6 +42,7 @@ Rectangle {
         anchors.margins: 1
         performanceLog: cell.performanceLog
         sourceConfig: cell.sourceConfig
+        maxRenderFps: 30
 
         onStateChanged: function(newState) {
             console.log("VideoItem stateChanged:", cell.cameraName,

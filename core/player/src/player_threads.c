@@ -339,7 +339,13 @@ static void update_video_pts(Player *is, double pts, int serial) {
 static void deliver_video_frame(Player *is, Frame *vp) {
   /* process_thread is the single publisher: the renderer sees only the frame
    * selected by the PTS scheduler, never every frame produced by decode. */
-  frame_slot_publish(&is->frame_slot, vp->frame, vp->pts, vp->duration,
+  if (!frame_slot_should_publish(&is->frame_slot))
+    return;
+
+  AVFrame *output = output_scaler_process(&is->output_scaler, vp->frame);
+  if (!output)
+    return;
+  frame_slot_publish(&is->frame_slot, output, vp->pts, vp->duration,
                      player_get_duration(is));
 
   // if (is->video_callback) {

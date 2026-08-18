@@ -1001,7 +1001,6 @@ static void stream_close(Player *is) {
   if (is->wait_mutex)
     ffp_mutex_destroy(is->wait_mutex);
   is->wait_mutex = NULL;
-  sws_freeContext(is->img_convert_ctx);
   sws_freeContext(is->sub_convert_ctx);
   av_free(is->filename);
   is->filename = NULL;
@@ -1026,6 +1025,10 @@ int player_open(Player *player, const char *url, double seek_time,
     player_set_state(player, PLAYER_STATE_STOPPED);  
     return PLAYER_STATE_STOPPED;
   }
+
+  /* The previous source may have left an unconsumed frame in the persistent
+   * slot. Allow one fresh publication for duplicate seek or full reopen. */
+  frame_slot_request_publish(&player->frame_slot);
 
 
   /* Check for duplicate URL if player is currently active */
