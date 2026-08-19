@@ -17,6 +17,11 @@ class VideoItem : public QQuickItem {
   Q_PROPERTY(bool hardwareDecode READ hardwareDecode WRITE setHardwareDecode NOTIFY hardwareDecodeChanged)
   Q_PROPERTY(bool performanceLog READ performanceLog WRITE setPerformanceLog NOTIFY performanceLogChanged)
   Q_PROPERTY(State state READ state NOTIFY stateChanged)
+  /* KHAC HAN `state` o tren. `state` la trang thai PLAYER (Idle/Opening/...),
+   * con `cameraState` la trang thai KET NOI do server bao qua WS
+   * CAMERA_STATE_UPDATE: CONNECTED / DISCONNECTED / UNKNOWN. Khong the dat ten
+   * `state` vi da bi chiem. */
+  Q_PROPERTY(QString cameraState READ cameraState WRITE setCameraState NOTIFY cameraStateChanged)
   Q_PROPERTY(QString errorString READ errorString)
   Q_PROPERTY(QString decodeBackend READ decodeBackend NOTIFY decodeBackendChanged)
   Q_PROPERTY(QString fallbackReason READ fallbackReason NOTIFY decodeBackendChanged)
@@ -66,6 +71,8 @@ public:
   void    setPerformanceLog(bool enabled);
 
   State   state() const;
+  QString cameraState() const { return m_cameraState; }
+  void    setCameraState(const QString &state);
   QString errorString() const { return m_handle.errorString(); }
   QString decodeBackend() const { return m_handle.decodeBackend(); }
   QString fallbackReason() const { return m_handle.fallbackReason(); }
@@ -129,6 +136,7 @@ signals:
   void hardwareDecodeChanged();
   void performanceLogChanged();
   void stateChanged(State state);
+  void cameraStateChanged();
   void decodeBackendChanged();
   void frameGeometryChanged();
   void playbackPositionChanged();
@@ -200,6 +208,9 @@ private:
   PlayerHandle m_handle;
   QVariantMap       m_sourceConfig;
   PlayerOpenRequest m_openRequest;
+  /* STUB: trạng thái kết nối camera, iVMS bind vào qua property cameraState.
+   * Hiện chỉ ghi lại và log — chưa tác động gì tới vòng đời Player. */
+  QString      m_cameraState = QStringLiteral("UNKNOWN");
   bool         m_hardwareDecode = false;
   PlayerDecodeMode m_decodeMode = PLAYER_DECODE_MODE_SOFTWARE_ONLY;
   bool         m_performanceLog = false;

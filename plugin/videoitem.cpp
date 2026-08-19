@@ -283,6 +283,22 @@ void VideoItem::setAspectRatioMode(int mode) {
   update();
 }
 
+void VideoItem::setCameraState(const QString &state) {
+  const QString next =
+      state.trimmed().isEmpty() ? QStringLiteral("UNKNOWN")
+                                : state.trimmed().toUpper();
+  if (m_cameraState == next)
+    return;
+
+  /* STUB: mới chỉ ghi nhận. Quyết định mở lại / dừng / giữ nguyên Player khi
+   * camera rớt rồi nối lại là phần còn để ngỏ. */
+  qCInfo(lcVideoItemStub).nospace()
+      << "cameraState " << m_cameraState << " -> " << next
+      << " (stub: chua tac dong toi Player)";
+  m_cameraState = next;
+  emit cameraStateChanged();
+}
+
 void VideoItem::setStatsEnabled(bool enabled) {
   if (m_statsEnabled == enabled)
     return;
