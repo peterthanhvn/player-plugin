@@ -4,6 +4,7 @@
 #include <QObject>
 #include <QReadWriteLock>
 #include <QString>
+#include <QVariantMap>
 #include <atomic>
 #include <memory>
 
@@ -63,6 +64,8 @@ public:
   void setSoftwareDecodeBudget(double units) { m_swBudget = units; }
   void setD3D11Device(void *device) { m_d3d11Device = device; }
   void setPerformanceLog(bool enabled) { m_performanceLog = enabled; }
+  /* Bật/tắt cả báo cáo lẫn bộ đếm hot-path; interval được áp dụng runtime. */
+  void setStatsEnabled(bool enabled, int intervalMs);
   void setOutputSize(int width, int height);
 
   /* Read lease giữ Player ổn định cho tới khi call site dùng core xong. */
@@ -99,6 +102,7 @@ signals:
   void audioInfoChanged();
   void diagnosticChanged();
   void sourceSwitchStarted(quint64 frameSequenceCutoff);
+  void statsUpdated(const QVariantMap &stats);
 
 private:
   struct RuntimeConfig {
@@ -112,6 +116,7 @@ private:
   };
 
   static void coreStateCallback(void *userData, PlayerState state);
+  static void coreStatsCallback(void *userData, const PlayerStatsReport *report);
   void startPendingOpen();
   void finishOpen(const std::shared_ptr<Player> &player,
                   const std::shared_ptr<AudioBridge> &audioBridge,
@@ -152,6 +157,12 @@ private:
   double m_hwBudget = 1000.0;
   void       *m_d3d11Device = nullptr;
   bool        m_performanceLog = false;
+  /* Cổng bật/tắt stats, process thread đọc còn GUI thread ghi -> shared_ptr
+   * atomic, cùng kiểu vòng đời với m_callbackGeneration. */
+  std::shared_ptr<std::atomic<bool>> m_statsGate =
+      std::make_shared<std::atomic<bool>>(false);
+  std::shared_ptr<std::atomic<int>> m_statsIntervalMs =
+      std::make_shared<std::atomic<int>>(1000);
   int         m_outputWidth = 0;
   int         m_outputHeight = 0;
   bool        m_hasAudio = false;

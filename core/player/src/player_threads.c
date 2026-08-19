@@ -347,6 +347,7 @@ static void deliver_video_frame(Player *is, Frame *vp) {
     return;
   frame_slot_publish(&is->frame_slot, output, vp->pts, vp->duration,
                      player_get_duration(is));
+  stats_displayed(&is->stats);
 
   // if (is->video_callback) {
   //   PlayerVideoFrame frame;

@@ -69,6 +69,8 @@ VideoItem::VideoItem(QQuickItem *parent) : QQuickItem(parent) {
   });
   connect(&m_handle, &PlayerHandle::diagnosticChanged, this,
           &VideoItem::diagnosticChanged);
+  connect(&m_handle, &PlayerHandle::statsUpdated, this,
+          &VideoItem::statsUpdated);
   connect(&m_handle, &PlayerHandle::sourceSwitchStarted, this,
           [this](quint64 cutoff) { m_shownSeq.store(cutoff); });
   connect(AudioOutputManager::instance(),
@@ -285,8 +287,8 @@ void VideoItem::setStatsEnabled(bool enabled) {
   if (m_statsEnabled == enabled)
     return;
   m_statsEnabled = enabled;
+  m_handle.setStatsEnabled(enabled, m_statsIntervalMs);
   emit statsEnabledChanged();
-  qCInfo(lcVideoItemStub) << "statsEnabled" << enabled << "(stub: core not wired)";
 }
 
 void VideoItem::setStatsIntervalMs(int ms) {
@@ -294,6 +296,7 @@ void VideoItem::setStatsIntervalMs(int ms) {
   if (m_statsIntervalMs == ms)
     return;
   m_statsIntervalMs = ms;
+  m_handle.setStatsEnabled(m_statsEnabled, m_statsIntervalMs);
   emit statsIntervalMsChanged();
 }
 

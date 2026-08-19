@@ -4,6 +4,11 @@
 
 #include <string.h>
 
+static void stats_callback(void *opaque, const PlayerStatsReport *report) {
+  (void)opaque;
+  (void)report;
+}
+
 int main(void) {
   Player *player = player_create();
   CHECK(player != NULL);
@@ -16,6 +21,11 @@ int main(void) {
   player_set_d3d11_device(player, NULL);
   player_set_performance_log(player, 1);
   CHECK(player_is_hardware_decode_active(player) == 0);
+
+  player_set_stats_callback(player, stats_callback, NULL, 1000,
+                            PLAYER_STATS_ALL);
+  player_configure_stats(player, 250, PLAYER_STATS_NONE);
+  player_configure_stats(player, 500, PLAYER_STATS_ALL);
 
   player_destroy(player);
   TEST_MAIN_END();

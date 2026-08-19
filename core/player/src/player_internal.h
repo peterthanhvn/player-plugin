@@ -179,12 +179,13 @@ typedef struct PacketQueue {
   int64_t rate_t0;   /* moc cua so do hien tai */
   int rate_count;    /* so packet da ve trong cua so */
   double pkt_rate;   /* packet/giay do duoc; 0 = chua do xong */
+  PlayerStatsCore *stats; /* optional owner used for overflow-drop accounting */
   FFPMutex *mutex;
   FFPCond *cond;
 } PacketQueue;
 
 /* Packet Queue functions */
-int packet_queue_init(PacketQueue *q);
+int packet_queue_init(PacketQueue *q, PlayerStatsCore *stats);
 void packet_queue_destroy(PacketQueue *q);
 void packet_queue_flush(PacketQueue *q);
 void packet_queue_abort(PacketQueue *q);

@@ -182,9 +182,10 @@ typedef struct PlayerStatsReport {
   long long total_bytes;
   int frames_decoded, frames_displayed;
   int drops_early, drops_late, drops_queue;
-  int packets_interval;        /* packets received during the last interval */
-  int frames_decoded_interval; /* video frames decoded during the last interval */
+  int packets_per_second;        /* packets received per second (rounded) */
+  int frames_decoded_per_second; /* video frames decoded per second (rounded) */
   int width, height;           /* current video resolution in pixels (0 if no video) */
+  PlayerDecodeBackend decode_backend; /* actual backend, including fallback */
 } PlayerStatsReport;
 
 typedef void (*PlayerStatsCallback)(void *user_data, const PlayerStatsReport *report);
@@ -204,6 +205,12 @@ typedef enum {
 PLAYER_API void player_set_stats_callback(Player *player, PlayerStatsCallback cb,
                                           void *user_data, int interval_ms,
                                           uint32_t enable_mask);
+
+/* Change stats collection at runtime without replacing the callback pointer.
+ * This is safe while player threads are running. A zero mask disables the
+ * hot-path counters; re-enabling starts a fresh sampling window. */
+PLAYER_API void player_configure_stats(Player *player, int interval_ms,
+                                       uint32_t enable_mask);
 
 /* ============================================================================
  * LIBRARY FUNCTIONS

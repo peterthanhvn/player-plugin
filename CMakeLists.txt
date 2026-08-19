@@ -65,6 +65,39 @@ target_link_libraries(ffmpeg INTERFACE
     ${AVCODEC_LIB} ${AVFORMAT_LIB} ${AVFILTER_LIB} ${AVUTIL_LIB}
     ${SWSCALE_LIB} ${SWRESAMPLE_LIB})
 
+# Resolve the complete FFmpeg runtime once. Tests, tools and the QML package
+# all use the same set, so a clean build can run ctest without manual copies.
+file(GLOB FFMPEG_RUNTIME_DLLS "${FFMPEG_ROOT}/bin/*.dll")
+set(PLAYER_SUPPORT_DLL_NAMES
+    libcrypto-3-x64.dll
+    libssl-3-x64.dll
+    libxml2-2.dll
+    libwinpthread-1.dll
+    libiconv-2.dll
+    liblzma-5.dll
+    zlib1.dll)
+set(PLAYER_SUPPORT_DLLS)
+foreach(_name IN LISTS PLAYER_SUPPORT_DLL_NAMES)
+    find_file(_runtime_dll NAMES ${_name}
+        HINTS "${FFMPEG_ROOT}/bin" "${PLAYER_RUNTIME_ROOT}"
+        NO_DEFAULT_PATH NO_CACHE)
+    if(NOT _runtime_dll)
+        message(FATAL_ERROR
+            "Missing runtime dependency ${_name}. Set PLAYER_RUNTIME_ROOT to "
+            "the directory containing FFmpeg's support DLLs.")
+    endif()
+    list(APPEND PLAYER_SUPPORT_DLLS ${_runtime_dll})
+    unset(_runtime_dll)
+endforeach()
+
+function(player_copy_runtime target)
+    add_custom_command(TARGET ${target} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                ${FFMPEG_RUNTIME_DLLS} ${PLAYER_SUPPORT_DLLS}
+                $<TARGET_FILE_DIR:${target}>
+        COMMENT "Copying FFmpeg runtime next to ${target}")
+endfunction()
+
 # ============================================================================
 # Player core — the only production implementation
 # ============================================================================
@@ -116,6 +149,7 @@ target_include_directories(test_frame_slot PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/tests)
 target_link_libraries(test_frame_slot PRIVATE ffmpeg)
 add_test(NAME test_frame_slot COMMAND test_frame_slot)
+player_copy_runtime(test_frame_slot)
 
 add_executable(test_output_scaler
     tests/test_output_scaler.c
@@ -128,6 +162,7 @@ target_include_directories(test_output_scaler PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/tests)
 target_link_libraries(test_output_scaler PRIVATE ffmpeg)
 add_test(NAME test_output_scaler COMMAND test_output_scaler)
+player_copy_runtime(test_output_scaler)
 
 add_executable(test_packet_queue
     tests/test_packet_queue.c
@@ -140,6 +175,7 @@ target_include_directories(test_packet_queue PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/tests)
 target_link_libraries(test_packet_queue PRIVATE ffmpeg)
 add_test(NAME test_packet_queue COMMAND test_packet_queue)
+player_copy_runtime(test_packet_queue)
 
 add_executable(test_hw_decoder
     tests/test_hw_decoder.c
@@ -153,6 +189,7 @@ target_include_directories(test_hw_decoder PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/tests)
 target_link_libraries(test_hw_decoder PRIVATE ffmpeg dxguid)
 add_test(NAME test_hw_decoder COMMAND test_hw_decoder)
+player_copy_runtime(test_hw_decoder)
 
 add_executable(test_player_lifecycle tests/test_player_lifecycle.c)
 target_include_directories(test_player_lifecycle PRIVATE
@@ -162,6 +199,7 @@ add_test(NAME test_player_lifecycle
     COMMAND ${CMAKE_COMMAND} -E env
         "PATH=${CMAKE_BINARY_DIR}/qml/Player;${FFMPEG_ROOT}/bin;C:/msys64/mingw64/bin;$ENV{PATH}"
         $<TARGET_FILE:test_player_lifecycle>)
+player_copy_runtime(test_player_lifecycle)
 
 set_tests_properties(test_frame_slot test_packet_queue test_hw_decoder
     test_player_lifecycle test_output_scaler
@@ -173,6 +211,7 @@ set_tests_properties(test_frame_slot test_packet_queue test_hw_decoder
 
 add_executable(probe_frame tools/probe_frame.c)
 target_link_libraries(probe_frame PRIVATE player ffmpeg)
+player_copy_runtime(probe_frame)
 
 # ============================================================================
 # plugin QML (Plan 2)

@@ -11,6 +11,7 @@ struct StateCallbackContext {
   QPointer<PlayerHandle> handle;
   std::shared_ptr<std::atomic<quint64>> generation;
   Player *player = nullptr;
+  std::shared_ptr<std::atomic<bool>> statsGate;
 };
 
 std::atomic<quint64> nextPlayerInstanceId{1};
@@ -60,6 +61,64 @@ void PlayerHandle::coreStateCallback(void *userData, PlayerState state) {
           handle->setState(state, error);
       },
       Qt::QueuedConnection);
+}
+
+void PlayerHandle::coreStatsCallback(void *userData,
+                                     const PlayerStatsReport *report) {
+  auto *context = static_cast<StateCallbackContext *>(userData);
+  if (!context || !report)
+    return;
+
+  /* Cổng cuối cho report đã bắt đầu trước lúc mask runtime bị tắt: overlay tắt
+   * thì không dựng QVariantMap và không post event nào. */
+  if (!context->statsGate ||
+      !context->statsGate->load(std::memory_order_acquire))
+    return;
+
+  QVariantMap map;
+  map.insert(QStringLiteral("width"), report->width);
+  map.insert(QStringLiteral("height"), report->height);
+  map.insert(QStringLiteral("decode_backend"),
+             QString::fromLatin1(
+                 player_decode_backend_name(report->decode_backend)));
+  map.insert(QStringLiteral("video_decode_fps"), report->video_decode_fps);
+  map.insert(QStringLiteral("video_display_fps"), report->video_display_fps);
+  map.insert(QStringLiteral("bitrate_kbps"), report->bitrate_kbps);
+  map.insert(QStringLiteral("vpkt_queue"), report->vpkt_queue);
+  map.insert(QStringLiteral("apkt_queue"), report->apkt_queue);
+  map.insert(QStringLiteral("vframe_queue"), report->vframe_queue);
+  map.insert(QStringLiteral("aframe_queue"), report->aframe_queue);
+  map.insert(QStringLiteral("total_bytes"), qlonglong(report->total_bytes));
+  map.insert(QStringLiteral("frames_decoded"), report->frames_decoded);
+  map.insert(QStringLiteral("frames_displayed"), report->frames_displayed);
+  map.insert(QStringLiteral("drops_early"), report->drops_early);
+  map.insert(QStringLiteral("drops_late"), report->drops_late);
+  map.insert(QStringLiteral("drops_queue"), report->drops_queue);
+  map.insert(QStringLiteral("packets_per_second"), report->packets_per_second);
+  map.insert(QStringLiteral("frames_decoded_per_second"),
+             report->frames_decoded_per_second);
+
+  const QPointer<PlayerHandle> handle = context->handle;
+  const quint64 generation = context->generation
+      ? context->generation->load(std::memory_order_acquire) : 0;
+  QMetaObject::invokeMethod(
+      qApp,
+      [handle, generation, map] {
+        if (handle && handle->m_generation == generation)
+          emit handle->statsUpdated(map);
+      },
+      Qt::QueuedConnection);
+}
+
+void PlayerHandle::setStatsEnabled(bool enabled, int intervalMs) {
+  const int boundedInterval = qBound(100, intervalMs, 60000);
+  m_statsIntervalMs->store(boundedInterval, std::memory_order_release);
+  m_statsGate->store(enabled, std::memory_order_release);
+  auto lease = acquirePlayer();
+  if (lease) {
+    player_configure_stats(lease.get(), boundedInterval,
+                           enabled ? PLAYER_STATS_ALL : PLAYER_STATS_NONE);
+  }
 }
 
 namespace {
@@ -276,6 +335,7 @@ void PlayerHandle::startPendingOpen() {
 
   ioPool()->start([
       self, config, appliedConfig, hasAppliedConfig, gen,
+      statsGate = m_statsGate, statsIntervalMs = m_statsIntervalMs,
       persistentPlayer = std::move(persistentPlayer),
       audioBridge = std::move(audioBridge),
       callbackGeneration = std::move(callbackGeneration),
@@ -295,6 +355,15 @@ void PlayerHandle::startPendingOpen() {
         player_set_audio_callback(raw, audioCallback, audioBridge.get());
         player_set_state_callback(raw, PlayerHandle::coreStateCallback,
                                   stateContext.get());
+        /* Callback pointer/context sống cố định theo Player. Mask và interval
+         * có thể đổi an toàn qua player_configure_stats(). */
+        stateContext->statsGate = statsGate;
+        player_set_stats_callback(raw, PlayerHandle::coreStatsCallback,
+                                  stateContext.get(),
+                                  statsIntervalMs->load(std::memory_order_acquire),
+                                  statsGate->load(std::memory_order_acquire)
+                                      ? PLAYER_STATS_ALL
+                                      : PLAYER_STATS_NONE);
         p = std::shared_ptr<Player>(
             raw, [audioBridge, stateContext](Player *player) {
               scheduleDestroy(player, audioBridge, stateContext);
@@ -415,6 +484,11 @@ void PlayerHandle::finishOpen(
   if (current) {
     emit sourceSwitchStarted(frameSequenceCutoff);
     if (!emptyRequest && result >= 0) {
+      player_configure_stats(
+          p.get(), m_statsIntervalMs->load(std::memory_order_acquire),
+          m_statsGate->load(std::memory_order_acquire)
+              ? PLAYER_STATS_ALL
+              : PLAYER_STATS_NONE);
       player_set_output_size(p.get(), m_outputWidth, m_outputHeight);
       publish(p, audioBridge);
       m_appliedConfig = config;

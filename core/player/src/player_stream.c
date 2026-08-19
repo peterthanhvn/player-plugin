@@ -1103,9 +1103,9 @@ int player_open(Player *player, const char *url, double seek_time,
     player->config.framedrop = 1; */
 
   /* Initialize queues */
-  if (packet_queue_init(&player->videoq) < 0 ||
-      packet_queue_init(&player->audioq) < 0 ||
-      packet_queue_init(&player->subtitleq) < 0)
+  if (packet_queue_init(&player->videoq, &player->stats) < 0 ||
+      packet_queue_init(&player->audioq, &player->stats) < 0 ||
+      packet_queue_init(&player->subtitleq, NULL) < 0)
     goto fail;
 
   /* Live sources push from a socket thread that must never be blocked, so the

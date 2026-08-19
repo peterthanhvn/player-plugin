@@ -94,6 +94,8 @@ static int packet_queue_drop_to_last_key_locked(PacketQueue *q) {
          "packet_queue_drop_to_last_key_locked: dropped %d packets, "
          "next packet is keyframe\n",
          dropped);
+  if (q->stats)
+    stats_drop_n(q->stats, STATS_DROP_QUEUE, dropped);
   return dropped;
 }
 
@@ -167,7 +169,10 @@ static int packet_queue_overflow_locked(PacketQueue *q, AVPacket *pkt) {
    * khoang cach keyframe. Nhung neu nguon khong bao gio gui keyframe thi van
    * phai co chan cung. Chi den nguong nay moi chap nhan gia dung hinh 1 GOP. */
   if (q->nb_packets >= q->max_packets) {
+    const int dropped = q->nb_packets;
     packet_queue_flush_locked(q);
+    if (q->stats)
+      stats_drop_n(q->stats, STATS_DROP_QUEUE, dropped);
     if (!is_key) {
       q->need_key = 1;
       return 1;
@@ -226,6 +231,8 @@ int packet_queue_put(PacketQueue *q, AVPacket *pkt) {
 
   ffp_mutex_lock(q->mutex);
   skip = packet_queue_overflow_locked(q, pkt1);
+  if (skip && q->stats)
+    stats_drop(q->stats, STATS_DROP_QUEUE);
   ret = skip ? 0 : packet_queue_put_private(q, pkt1);
   ffp_mutex_unlock(q->mutex);
 
@@ -247,8 +254,9 @@ int packet_queue_put_nullpacket(PacketQueue *q, AVPacket *pkt,
   return packet_queue_put(q, pkt);
 }
 
-int packet_queue_init(PacketQueue *q) {
+int packet_queue_init(PacketQueue *q, PlayerStatsCore *stats) {
   memset(q, 0, sizeof(PacketQueue));
+  q->stats = stats;
   q->pkt_list =
       av_fifo_alloc2(1, sizeof(MyAVPacketList), AV_FIFO_FLAG_AUTO_GROW);
   if (!q->pkt_list)

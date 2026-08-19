@@ -59,7 +59,9 @@ typedef struct PlayerStatsCore {
   /* Which categories are counted. Bitmask of PlayerStatsCategory. A hook whose
    * category bit is clear returns immediately (no atomic) -> ~zero cost. Set by
    * player_set_stats_callback; 0 = fully disabled. */
-  uint32_t enabled;
+  atomic_int enabled;
+  atomic_int interval_ms;
+  atomic_int config_version;
 
   /* ---- Monotonic counters (cumulative since the last stats_reset) ----
    * Each is written lock-free from ONE producer thread and read by the tick
@@ -101,28 +103,34 @@ typedef struct PlayerStatsCore {
   /* ---- Push-callback config (set by player_set_stats_callback) ---- */
   PlayerStatsCallback cb;    /* fired every interval with a PlayerStatsReport; NULL = disabled */
   void     *cb_data;         /* opaque user_data passed back to cb */
-  int       interval_ms;     /* minimum spacing between callbacks (defaults to 1000) */
+  int       sampled_config_version; /* process-thread copy of config_version */
   int64_t   next_us;         /* av_gettime_relative() deadline for the next fire */
 } PlayerStatsCore;
 
 static inline void stats_input(PlayerStatsCore *sc, int vid, int size) {
-  if (!(sc->enabled & PLAYER_STATS_INPUT)) return;
+  if (!(atomic_load(&sc->enabled) & PLAYER_STATS_INPUT)) return;
   if (vid) { atomic_fetch_add(&sc->in_bytes_v, size); atomic_fetch_add(&sc->in_pkts_v, 1); }
   else     { atomic_fetch_add(&sc->in_bytes_a, size); atomic_fetch_add(&sc->in_pkts_a, 1); }
 }
 static inline void stats_decoded(PlayerStatsCore *sc, int vid) {
-  if (!(sc->enabled & PLAYER_STATS_DECODE)) return;
+  if (!(atomic_load(&sc->enabled) & PLAYER_STATS_DECODE)) return;
   atomic_fetch_add(vid ? &sc->dec_v : &sc->dec_a, 1);
 }
 static inline void stats_displayed(PlayerStatsCore *sc) {
-  if (!(sc->enabled & PLAYER_STATS_RENDER)) return;
+  if (!(atomic_load(&sc->enabled) & PLAYER_STATS_RENDER)) return;
   atomic_fetch_add(&sc->displayed, 1);
 }
 static inline void stats_drop(PlayerStatsCore *sc, StatsDropKind k) {
-  if (!(sc->enabled & PLAYER_STATS_DROP)) return;
+  if (!(atomic_load(&sc->enabled) & PLAYER_STATS_DROP)) return;
   if (k == STATS_DROP_EARLY) atomic_fetch_add(&sc->drop_early, 1);
   else if (k == STATS_DROP_LATE) atomic_fetch_add(&sc->drop_late, 1);
   else atomic_fetch_add(&sc->drop_queue, 1);
+}
+static inline void stats_drop_n(PlayerStatsCore *sc, StatsDropKind k, int count) {
+  if (count <= 0 || !(atomic_load(&sc->enabled) & PLAYER_STATS_DROP)) return;
+  if (k == STATS_DROP_EARLY) atomic_fetch_add(&sc->drop_early, count);
+  else if (k == STATS_DROP_LATE) atomic_fetch_add(&sc->drop_late, count);
+  else atomic_fetch_add(&sc->drop_queue, count);
 }
 
 /* Forward decl of Player (defined in player_internal.h). */
