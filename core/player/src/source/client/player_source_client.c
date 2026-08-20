@@ -4,7 +4,7 @@
  * This is the only translation unit that knows both the client and FFmpeg.
  */
 
-#include "player_internal.h"
+#include "player_private.h"
 #include "client.h"
 #include "describe_info.h"
 #include "player_url.h"

@@ -1,5 +1,5 @@
 
-#include "player_internal.h"
+#include "player_private.h"
 #include <math.h>
 
 double get_clock(Clock *c)

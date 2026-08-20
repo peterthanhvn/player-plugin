@@ -1,5 +1,5 @@
 #include "describe_info.h"
-#include "third_party/cJSON.h"
+#include "cJSON.h"
 
 #include <stdlib.h>
 #include <string.h>

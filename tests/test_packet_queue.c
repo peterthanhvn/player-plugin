@@ -1,6 +1,6 @@
 #include "test_util.h"
 
-#include "player_internal.h"
+#include "player_private.h"
 
 int main(void) {
   PacketQueue queue;

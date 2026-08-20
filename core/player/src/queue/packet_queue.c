@@ -1,5 +1,5 @@
 
-#include "player_internal.h"
+#include "player_private.h"
 
 static int packet_queue_put_private(PacketQueue *q, AVPacket *pkt) {
   MyAVPacketList pkt1;

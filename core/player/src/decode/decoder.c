@@ -1,5 +1,5 @@
 
-#include "player_internal.h"
+#include "player_private.h"
 
 static DecodeWorkClass decoder_work_class(Decoder *d) {
   return d->hw_decoder &&

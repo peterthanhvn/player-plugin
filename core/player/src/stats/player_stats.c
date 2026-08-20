@@ -1,4 +1,4 @@
-#include "player_internal.h"
+#include "player_private.h"
 #include <libavutil/time.h>
 
 void stats_reset(PlayerStatsCore *sc) {

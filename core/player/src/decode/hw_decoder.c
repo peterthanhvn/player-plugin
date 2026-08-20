@@ -1,5 +1,5 @@
 #include "hw_decoder.h"
-#include "player_internal.h"
+#include "player_private.h"
 
 #include <stdio.h>
 #include <stdlib.h>

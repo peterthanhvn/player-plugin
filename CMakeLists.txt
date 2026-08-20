@@ -98,39 +98,7 @@ function(player_copy_runtime target)
         COMMENT "Copying FFmpeg runtime next to ${target}")
 endfunction()
 
-# ============================================================================
-# Player core — the only production implementation
-# ============================================================================
-
-set(PLAYER_CORE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/core/player)
-set(PLAYER_CORE_SOURCES
-    ${PLAYER_CORE_DIR}/src/player.c
-    ${PLAYER_CORE_DIR}/src/player_threads.c
-    ${PLAYER_CORE_DIR}/src/player_stream.c
-    ${PLAYER_CORE_DIR}/src/player_stats.c
-    ${PLAYER_CORE_DIR}/src/player_record.c
-    ${PLAYER_CORE_DIR}/src/packet_queue.c
-    ${PLAYER_CORE_DIR}/src/frame_queue.c
-    ${PLAYER_CORE_DIR}/src/frame_slot.c
-    ${PLAYER_CORE_DIR}/src/output_scaler.c
-    ${PLAYER_CORE_DIR}/src/decoder.c
-    ${PLAYER_CORE_DIR}/src/decode_scheduler.c
-    ${PLAYER_CORE_DIR}/src/clock.c
-    ${PLAYER_CORE_DIR}/src/hw_decoder.c
-    ${PLAYER_CORE_DIR}/src/player_compat.c
-    ${PLAYER_CORE_DIR}/src/describe_info.c
-    ${PLAYER_CORE_DIR}/src/client.c
-    ${PLAYER_CORE_DIR}/src/player_url.c
-    ${PLAYER_CORE_DIR}/src/player_source_client.c
-    ${PLAYER_CORE_DIR}/src/third_party/cJSON.c)
-
-add_library(player SHARED ${PLAYER_CORE_SOURCES})
-target_compile_definitions(player PRIVATE
-    PLAYER_EXPORTS _CRT_SECURE_NO_WARNINGS)
-target_include_directories(player
-    PUBLIC ${PLAYER_CORE_DIR}/include
-    PRIVATE ${PLAYER_CORE_DIR}/src)
-target_link_libraries(player PRIVATE ffmpeg ws2_32 bcrypt dxguid)
+add_subdirectory(core/player)
 
 # ============================================================================
 # Tests
@@ -140,12 +108,12 @@ enable_testing()
 
 add_executable(test_frame_slot
     tests/test_frame_slot.c
-    core/player/src/frame_slot.c
-    core/player/src/player_compat.c)
+    core/player/src/output/frame_slot.c
+    core/player/src/platform/player_compat.c)
 target_compile_definitions(test_frame_slot PRIVATE PLAYER_STATIC)
 target_include_directories(test_frame_slot PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/core/player/include
-    ${CMAKE_CURRENT_SOURCE_DIR}/core/player/src
+    ${PLAYER_CORE_PRIVATE_INCLUDE_DIRS}
     ${CMAKE_CURRENT_SOURCE_DIR}/tests)
 target_link_libraries(test_frame_slot PRIVATE ffmpeg)
 add_test(NAME test_frame_slot COMMAND test_frame_slot)
@@ -153,12 +121,12 @@ player_copy_runtime(test_frame_slot)
 
 add_executable(test_output_scaler
     tests/test_output_scaler.c
-    core/player/src/output_scaler.c
-    core/player/src/player_compat.c)
+    core/player/src/output/output_scaler.c
+    core/player/src/platform/player_compat.c)
 target_compile_definitions(test_output_scaler PRIVATE PLAYER_STATIC)
 target_include_directories(test_output_scaler PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/core/player/include
-    ${CMAKE_CURRENT_SOURCE_DIR}/core/player/src
+    ${PLAYER_CORE_PRIVATE_INCLUDE_DIRS}
     ${CMAKE_CURRENT_SOURCE_DIR}/tests)
 target_link_libraries(test_output_scaler PRIVATE ffmpeg)
 add_test(NAME test_output_scaler COMMAND test_output_scaler)
@@ -166,12 +134,12 @@ player_copy_runtime(test_output_scaler)
 
 add_executable(test_packet_queue
     tests/test_packet_queue.c
-    core/player/src/packet_queue.c
-    core/player/src/player_compat.c)
+    core/player/src/queue/packet_queue.c
+    core/player/src/platform/player_compat.c)
 target_compile_definitions(test_packet_queue PRIVATE PLAYER_STATIC)
 target_include_directories(test_packet_queue PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/core/player/include
-    ${CMAKE_CURRENT_SOURCE_DIR}/core/player/src
+    ${PLAYER_CORE_PRIVATE_INCLUDE_DIRS}
     ${CMAKE_CURRENT_SOURCE_DIR}/tests)
 target_link_libraries(test_packet_queue PRIVATE ffmpeg)
 add_test(NAME test_packet_queue COMMAND test_packet_queue)
@@ -179,13 +147,13 @@ player_copy_runtime(test_packet_queue)
 
 add_executable(test_hw_decoder
     tests/test_hw_decoder.c
-    core/player/src/hw_decoder.c
-    core/player/src/decode_scheduler.c
-    core/player/src/player_compat.c)
+    core/player/src/decode/hw_decoder.c
+    core/player/src/decode/decode_scheduler.c
+    core/player/src/platform/player_compat.c)
 target_compile_definitions(test_hw_decoder PRIVATE PLAYER_STATIC)
 target_include_directories(test_hw_decoder PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/core/player/include
-    ${CMAKE_CURRENT_SOURCE_DIR}/core/player/src
+    ${PLAYER_CORE_PRIVATE_INCLUDE_DIRS}
     ${CMAKE_CURRENT_SOURCE_DIR}/tests)
 target_link_libraries(test_hw_decoder PRIVATE ffmpeg dxguid)
 add_test(NAME test_hw_decoder COMMAND test_hw_decoder)
@@ -201,8 +169,18 @@ add_test(NAME test_player_lifecycle
         $<TARGET_FILE:test_player_lifecycle>)
 player_copy_runtime(test_player_lifecycle)
 
+add_executable(test_player_source
+    tests/test_player_source.c
+    core/player/src/source/player_url.c)
+target_compile_definitions(test_player_source PRIVATE PLAYER_STATIC)
+target_include_directories(test_player_source PRIVATE
+    ${PLAYER_CORE_DIR}/include
+    ${PLAYER_CORE_DIR}/src/source
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+add_test(NAME test_player_source COMMAND test_player_source)
+
 set_tests_properties(test_frame_slot test_packet_queue test_hw_decoder
-    test_player_lifecycle test_output_scaler
+    test_player_lifecycle test_player_source test_output_scaler
     PROPERTIES TIMEOUT 30)
 
 # ============================================================================

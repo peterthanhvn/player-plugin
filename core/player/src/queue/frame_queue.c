@@ -1,5 +1,5 @@
 
-#include "player_internal.h"
+#include "player_private.h"
 
 void frame_queue_unref_item(Frame *vp) {
   av_frame_unref(vp->frame);

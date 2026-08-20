@@ -133,7 +133,7 @@ static inline void stats_drop_n(PlayerStatsCore *sc, StatsDropKind k, int count)
   else atomic_fetch_add(&sc->drop_queue, count);
 }
 
-/* Forward decl of Player (defined in player_internal.h). */
+/* Forward declaration; the private Player definition lives in player_private.h. */
 typedef struct Player Player;
 void stats_reset(PlayerStatsCore *sc);   /* zero counters + baseline, keep cb/config */
 void stats_tick(Player *is);             /* compute + fire callback if interval elapsed */

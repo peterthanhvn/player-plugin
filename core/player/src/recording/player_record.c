@@ -8,7 +8,7 @@
  * ============================================================================
  */
 
-#include "player_internal.h"
+#include "player_private.h"
 
 /* Reset all rec_* state and free the output container.
  * Caller MUST hold player->rec_mutex. */

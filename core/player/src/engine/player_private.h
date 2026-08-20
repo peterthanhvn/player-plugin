@@ -1,6 +1,6 @@
 
-#ifndef PLAYER_INTERNAL_H
-#define PLAYER_INTERNAL_H
+#ifndef PLAYER_PRIVATE_H
+#define PLAYER_PRIVATE_H
 
 #include "player.h"
 #include "player_compat.h"
@@ -223,14 +223,6 @@ typedef struct Clock {
   int paused;
   int *queue_serial; /* pointer to the current packet queue serial */
 } Clock;
-
-/* Clock functions */
-void init_clock(Clock *c, int *queue_serial);
-double get_clock(Clock *c);
-void set_clock(Clock *c, double pts, int serial);
-void set_clock_at(Clock *c, double pts, int serial, double time);
-void set_clock_speed(Clock *c, double speed);
-void sync_clock_to_slave(Clock *c, Clock *slave);
 
 /* ============================================================================
  * FRAME
@@ -554,79 +546,12 @@ struct Player {
   int64_t rec_start_time_us;  /* common A/V origin (AV_TIME_BASE), NOPTS until set */
 };
 
-/* ============================================================================
- * INTERNAL UTILITY FUNCTIONS
- * ============================================================================
- */
+#include "player_clock.h"
+#include "player_core.h"
+#include "player_process.h"
+#include "player_stream.h"
+#include "player_source.h"
+#include "player_record.h"
+#include "client_source.h"
 
-/* Option routing (internal) */
-int player_set_opt(Player *player, const char *key, const char *value);
-
-/* State management */
-void player_set_state(Player *player, PlayerState state);
-
-/* Error reporting */
-void player_report_error(Player *player, int error_code, const char *fmt,
-                            ...);
-
-/* Stream functions */
-int stream_component_open(Player *is, int stream_index);
-void stream_component_close(Player *is, int stream_index);
-
-/* Recording (internal) — tap called from read_thread per demuxed packet.
- * Clones and remuxes the packet to the recording container if active; the
- * original packet is left untouched for the decode path. */
-void player_record_write_packet(Player *is, AVPacket *pkt);
-
-/* Thread functions */
-int read_thread(void *arg);
-/* Client source (ahihi://) — implemented in player_source_client.c */
-int client_source_read_thread(void *arg);
-void client_source_close(Player *is);
-int video_thread(void *arg);
-int audio_thread(void *arg);
-int subtitle_thread(void *arg);
-
-/* Refresh function */
-void video_refresh(Player *is, double *remaining_time);
-
-/* Audio decode (used by audio output thread) */
-int audio_decode_frame_internal(Player *is);
-
-/* Clock functions */
-double get_clock(Clock *c);
-void set_clock_at(Clock *c, double pts, int serial, double time);
-void set_clock(Clock *c, double pts, int serial);
-void set_clock_speed(Clock *c, double speed);
-void init_clock(Clock *c, int *queue_serial);
-void sync_clock_to_slave(Clock *c, Clock *slave);
-
-/* Sync functions */
-int get_master_sync_type(Player *is);
-double get_master_clock(Player *is);
-void check_external_clock_speed(Player *is);
-
-/* Comparison functions */
-int cmp_audio_fmts(enum AVSampleFormat fmt1, int64_t channel_count1,
-                   enum AVSampleFormat fmt2, int64_t channel_count2);
-
-/* Stream check */
-int stream_has_enough_packets(AVStream *st, int stream_id, PacketQueue *queue);
-int is_realtime(AVFormatContext *s);
-
-/* Hardware Acceleration */
-
-/* Stream functions */
-void stream_cycle_channel(Player *is, int codec_type);
-
-/* Filter functions */
-int configure_filtergraph(AVFilterGraph *graph, const char *filtergraph,
-                          AVFilterContext *source_ctx,
-                          AVFilterContext *sink_ctx);
-int configure_video_filters(AVFilterGraph *graph, Player *is,
-                            const char *vfilters, AVFrame *frame);
-int configure_audio_filters(Player *is, const char *afilters,
-                            int force_output_format);
-double get_rotation(const int32_t *displaymatrix);
-
-#endif /* PLAYER_INTERNAL_H */
+#endif /* PLAYER_PRIVATE_H */
