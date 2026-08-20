@@ -3,6 +3,7 @@
 #include <QQuickItem>
 #include <QString>
 #include <QVariantMap>
+#include <QTimer>
 
 #include <atomic>
 
@@ -180,6 +181,10 @@ private:
   QSize  calculatedOutputSize() const;
   void   markOutputSizeDirty(bool force = false);
   void   updateOutputSize(qint64 nowMs);
+  void   cancelReconnect();
+  void   scheduleReconnect(bool resetBackoff);
+  void   attemptReconnect();
+  bool   reconnectEligible() const;
 
   int m_contentX = 0, m_contentY = 0, m_contentW = 0, m_contentH = 0;
   /* Chỉ để log mốc frame đầu; render thread ghi, và chỉ ghi một lần mỗi nguồn. */
@@ -208,9 +213,11 @@ private:
   PlayerHandle m_handle;
   QVariantMap       m_sourceConfig;
   PlayerOpenRequest m_openRequest;
-  /* STUB: trạng thái kết nối camera, iVMS bind vào qua property cameraState.
-   * Hiện chỉ ghi lại và log — chưa tác động gì tới vòng đời Player. */
+  /* Trang thai camera do iVMS cung cap; dung de gate reconnect live stream. */
   QString      m_cameraState = QStringLiteral("UNKNOWN");
+  QTimer       m_disconnectDebounce;
+  QTimer       m_reconnectTimer;
+  int          m_reconnectAttempt = 0;
   bool         m_hardwareDecode = false;
   PlayerDecodeMode m_decodeMode = PLAYER_DECODE_MODE_SOFTWARE_ONLY;
   bool         m_performanceLog = false;

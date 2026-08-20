@@ -55,6 +55,7 @@ public:
 
   /* Mở url mới (rỗng = đóng). Trả về ngay; kết quả báo qua stateChanged. */
   void open(const PlayerOpenRequest &request);
+  void reopen();
   void setHardwareDecode(bool enabled) { m_hardwareDecode = enabled; }
   void setDecodeMode(PlayerDecodeMode mode) { m_decodeMode = mode; }
   void setDecodeScheduler(double swBudget, double budget, int softwareThreads) {
@@ -124,7 +125,7 @@ private:
                   const RuntimeConfig &config, quint64 playerInstanceId,
                   quint64 generation, quint64 frameSequenceCutoff,
                   int result, PlayerState state, const QString &error,
-                  bool emptyRequest);
+                  bool emptyRequest, bool reconnect);
   void publish(const std::shared_ptr<Player> &p,
                const std::shared_ptr<AudioBridge> &audioBridge = {});
   void setState(PlayerState st, const QString &err);
@@ -143,6 +144,7 @@ private:
   quint64     m_playerInstanceId = 0;
   PlayerOpenRequest m_pendingRequest;
   bool        m_hasPendingOpen = false;
+  bool        m_pendingReopen = false;
   bool        m_openInProgress = false;
   RuntimeConfig m_appliedConfig;
   bool        m_hasAppliedConfig = false;

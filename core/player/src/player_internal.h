@@ -501,6 +501,10 @@ struct Player {
   /* Thread synchronization */
   FFPCond *continue_read_thread;
   FFPMutex *wait_mutex;
+  /* Protected by wait_mutex. player_reopen() gates process_thread before it
+   * tears down decoder/queue state that player_process() reads. */
+  int reopening;
+  int process_active;
 
   /* Callbacks */
   PlayerVideoCallback video_callback;

@@ -283,6 +283,7 @@ void PlayerHandle::updateAudioStatus(Player *player) {
 void PlayerHandle::open(const PlayerOpenRequest &request) {
   ++m_generation;
   m_pendingRequest = request;
+  m_pendingReopen = false;
   m_hasPendingOpen = true;
   emit diagnosticChanged();
 
@@ -294,13 +295,30 @@ void PlayerHandle::open(const PlayerOpenRequest &request) {
     startPendingOpen();
 }
 
+void PlayerHandle::reopen() {
+  if (!m_hasAppliedConfig || m_appliedConfig.request.url.isEmpty() ||
+      !isRealtime())
+    return;
+
+  ++m_generation;
+  m_pendingRequest = m_appliedConfig.request;
+  m_pendingReopen = true;
+  m_hasPendingOpen = true;
+  setState(PLAYER_STATE_OPENING, QString());
+  emit diagnosticChanged();
+  if (!m_openInProgress)
+    startPendingOpen();
+}
+
 void PlayerHandle::startPendingOpen() {
   if (m_openInProgress || !m_hasPendingOpen)
     return;
 
   const PlayerOpenRequest request = m_pendingRequest;
+  const bool reconnect = m_pendingReopen;
   const quint64 gen = m_generation;
   m_hasPendingOpen = false;
+  m_pendingReopen = false;
   m_openInProgress = true;
 
   std::shared_ptr<Player> persistentPlayer;
@@ -334,7 +352,7 @@ void PlayerHandle::startPendingOpen() {
   QPointer<PlayerHandle> self(this);
 
   ioPool()->start([
-      self, config, appliedConfig, hasAppliedConfig, gen,
+      self, config, appliedConfig, hasAppliedConfig, reconnect, gen,
       statsGate = m_statsGate, statsIntervalMs = m_statsIntervalMs,
       persistentPlayer = std::move(persistentPlayer),
       audioBridge = std::move(audioBridge),
@@ -389,6 +407,14 @@ void PlayerHandle::startPendingOpen() {
         rc = 0;
         state = PLAYER_STATE_IDLE;
         error.clear();
+      } else if (reconnect) {
+        frameSequenceCutoff = player_latest_seq(raw);
+        callbackGeneration->store(gen, std::memory_order_release);
+        rc = player_reopen(raw, nullptr, config.request.seekTime);
+        char buf[256] = {0};
+        player_get_error(raw, buf, sizeof(buf));
+        error = QString::fromUtf8(buf);
+        state = player_get_state(raw);
       } else {
         const bool sameMedia = hasAppliedConfig &&
             appliedConfig.request.url == config.request.url &&
@@ -451,11 +477,12 @@ void PlayerHandle::startPendingOpen() {
     QMetaObject::invokeMethod(
         qApp,
         [self, p, audioBridge, callbackGeneration, config, playerInstanceId,
-         gen, frameSequenceCutoff, rc, state, error, emptyRequest] {
+         gen, frameSequenceCutoff, rc, state, error, emptyRequest, reconnect] {
           if (self)
             self->finishOpen(
                 p, audioBridge, callbackGeneration, config, playerInstanceId,
-                gen, frameSequenceCutoff, rc, state, error, emptyRequest);
+                gen, frameSequenceCutoff, rc, state, error, emptyRequest,
+                reconnect);
         },
         Qt::QueuedConnection);
   });
@@ -467,7 +494,7 @@ void PlayerHandle::finishOpen(
     const std::shared_ptr<std::atomic<quint64>> &callbackGeneration,
     const RuntimeConfig &config, quint64 playerInstanceId, quint64 gen,
     quint64 frameSequenceCutoff, int result, PlayerState state,
-    const QString &error, bool emptyRequest) {
+    const QString &error, bool emptyRequest, bool reconnect) {
   if (p && !m_ownedPlayer) {
     {
       QMutexLocker lock(&m_mutex);
@@ -483,7 +510,20 @@ void PlayerHandle::finishOpen(
   const bool current = gen == m_generation && !m_hasPendingOpen;
   if (current) {
     emit sourceSwitchStarted(frameSequenceCutoff);
-    if (!emptyRequest && result >= 0) {
+    if (reconnect && p) {
+      /* Even an immediate reopen failure must keep the persistent Player
+       * reachable: the next backoff attempt reuses it. Its process thread and
+       * queue primitives are still valid by player_reopen() contract. */
+      player_configure_stats(
+          p.get(), m_statsIntervalMs->load(std::memory_order_acquire),
+          m_statsGate->load(std::memory_order_acquire)
+              ? PLAYER_STATS_ALL
+              : PLAYER_STATS_NONE);
+      player_set_output_size(p.get(), m_outputWidth, m_outputHeight);
+      publish(p, audioBridge);
+      updateDecodeStatus(p.get());
+      updateAudioStatus(p.get());
+    } else if (!emptyRequest && result >= 0) {
       player_configure_stats(
           p.get(), m_statsIntervalMs->load(std::memory_order_acquire),
           m_statsGate->load(std::memory_order_acquire)

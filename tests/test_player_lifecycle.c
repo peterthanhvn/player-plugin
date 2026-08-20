@@ -27,6 +27,11 @@ int main(void) {
   player_configure_stats(player, 250, PLAYER_STATS_NONE);
   player_configure_stats(player, 500, PLAYER_STATS_ALL);
 
+  /* Reopen is only valid while a successfully opened Player still owns its
+   * process thread and queue synchronization objects. It must fail safely on
+   * a fresh/stopped instance instead of dereferencing NULL queue mutexes. */
+  CHECK(player_reopen(player, NULL, 0.0) < 0);
+
   player_destroy(player);
   TEST_MAIN_END();
 }

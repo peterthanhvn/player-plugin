@@ -9,12 +9,12 @@
 #include <QMetaObject>
 #include <QPointer>
 #include <QQuickWindow>
+#include <QRandomGenerator>
 #include <QSGRendererInterface>
 #include <QtMath>
 
 namespace {
 
-Q_LOGGING_CATEGORY(lcVideoItemStub, "player.videoitem.stub")
 Q_LOGGING_CATEGORY(lcVideoItem, "player.videoitem")
 
 PlayerSourceType parsePlayerSource(const QVariant &value) {
@@ -37,6 +37,18 @@ URLSourceType parseUrlSource(const QVariant &value) {
 VideoItem::VideoItem(QQuickItem *parent) : QQuickItem(parent) {
   setFlag(ItemHasContents, true);
 
+  m_disconnectDebounce.setSingleShot(true);
+  m_reconnectTimer.setSingleShot(true);
+  connect(&m_disconnectDebounce, &QTimer::timeout, this, [this] {
+    if (m_cameraState != QStringLiteral("DISCONNECTED"))
+      return;
+    m_reconnectTimer.stop();
+    AudioOutputManager::instance()->deactivate(&m_handle);
+    m_keepLastFrame.store(true);
+  });
+  connect(&m_reconnectTimer, &QTimer::timeout, this,
+          &VideoItem::attemptReconnect);
+
   connect(&m_handle, &PlayerHandle::stateChanged, this,
           [this](PlayerState playerState) {
     if (playerState == PLAYER_STATE_EOF ||
@@ -44,9 +56,12 @@ VideoItem::VideoItem(QQuickItem *parent) : QQuickItem(parent) {
         playerState == PLAYER_STATE_STOPPED ||
         playerState == PLAYER_STATE_IDLE)
       AudioOutputManager::instance()->deactivate(&m_handle);
+    /* PlayerState is an engine fact: forward it unchanged. cameraState only
+     * gates reconnect policy and never manufactures a Player transition. */
     emit stateChanged(state());
     emit playerStateChanged(int(playerState));
     if (playerState == PLAYER_STATE_PLAYING) {
+      cancelReconnect();
       applySpeed();          /* player mới -> đặt lại tốc độ người dùng đã chọn */
       emit pausedChanged();
     }
@@ -56,9 +71,19 @@ VideoItem::VideoItem(QQuickItem *parent) : QQuickItem(parent) {
         playerState == PLAYER_STATE_EOF) {
       /* Hết video: thôi giữ hình cuối, và ép vẽ lại — maybeUpdate đã tắt vì
        * không còn lease nên không còn nhịp nào khác để xoá node. */
-      m_keepLastFrame.store(false);
+      const bool waitingForCamera =
+          !m_openRequest.url.isEmpty() &&
+          (m_cameraState == QStringLiteral("CONNECTED") ||
+           m_cameraState == QStringLiteral("DISCONNECTED"));
+      m_keepLastFrame.store(waitingForCamera);
       update();
     }
+    if ((playerState == PLAYER_STATE_ERROR ||
+         playerState == PLAYER_STATE_EOF ||
+         playerState == PLAYER_STATE_STOPPED ||
+         playerState == PLAYER_STATE_NODATA) &&
+        m_cameraState == QStringLiteral("CONNECTED"))
+      scheduleReconnect(false);
     refreshSourceInfo();
   });
   connect(&m_handle, &PlayerHandle::decodeBackendChanged, this,
@@ -154,6 +179,7 @@ void VideoItem::refreshSourceInfo() {
 void VideoItem::setSourceConfig(const QVariantMap &config) {
   if (m_sourceConfig == config)
     return;
+  cancelReconnect();
   m_sourceConfig = config;
   m_openRequest.url = config.value(QStringLiteral("url")).toString().trimmed();
   m_openRequest.seekTime = qMax(
@@ -290,13 +316,62 @@ void VideoItem::setCameraState(const QString &state) {
   if (m_cameraState == next)
     return;
 
-  /* STUB: mới chỉ ghi nhận. Quyết định mở lại / dừng / giữ nguyên Player khi
-   * camera rớt rồi nối lại là phần còn để ngỏ. */
-  qCInfo(lcVideoItemStub).nospace()
-      << "cameraState " << m_cameraState << " -> " << next
-      << " (stub: chua tac dong toi Player)";
   m_cameraState = next;
   emit cameraStateChanged();
+
+  if (next == QStringLiteral("DISCONNECTED")) {
+    m_reconnectTimer.stop();
+    m_disconnectDebounce.start(750);
+  } else if (next == QStringLiteral("CONNECTED")) {
+    m_disconnectDebounce.stop();
+    scheduleReconnect(true);
+  }
+}
+
+void VideoItem::cancelReconnect() {
+  m_disconnectDebounce.stop();
+  m_reconnectTimer.stop();
+  m_reconnectAttempt = 0;
+}
+
+bool VideoItem::reconnectEligible() const {
+  if (m_cameraState != QStringLiteral("CONNECTED") ||
+      m_openRequest.url.isEmpty())
+    return false;
+  if (!m_handle.isRealtime())
+    return false;
+  const PlayerState st = m_handle.state();
+  return st == PLAYER_STATE_ERROR || st == PLAYER_STATE_EOF ||
+         st == PLAYER_STATE_STOPPED || st == PLAYER_STATE_NODATA;
+}
+
+void VideoItem::scheduleReconnect(bool resetBackoff) {
+  if (resetBackoff)
+    m_reconnectAttempt = 0;
+  if (!reconnectEligible() || m_reconnectTimer.isActive())
+    return;
+
+  static const int delays[] = {1000, 2000, 5000, 10000, 15000, 30000};
+  const int count = int(sizeof(delays) / sizeof(delays[0]));
+  const int index = qMin(m_reconnectAttempt, count - 1);
+  const int jitter = int(QRandomGenerator::global()->bounded(501u));
+  m_reconnectTimer.start(delays[index] + jitter);
+}
+
+void VideoItem::attemptReconnect() {
+  if (!reconnectEligible())
+    return;
+
+  ++m_reconnectAttempt;
+  m_keepLastFrame.store(true);
+  /* Core finalizes the old remux segment inside player_reopen(); reflect that
+   * transition immediately so QML never claims recording survived reconnect. */
+  if (m_recording) {
+    m_recording = false;
+    m_recordingPath.clear();
+    emit recordingChanged();
+  }
+  m_handle.reopen();
 }
 
 void VideoItem::setStatsEnabled(bool enabled) {

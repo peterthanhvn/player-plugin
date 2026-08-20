@@ -140,8 +140,18 @@ static int audio_output_thread(void *arg) {
                     (int64_t)((double)is->audio_pace_bytes /
                               is->audio_tgt.bytes_per_sec * 1000000.0 / speed);
       now = av_gettime_relative();
-      if (due > now)
-        av_usleep((unsigned int)(due - now));
+      if (due > now) {
+        /* Chia nho de con kiem duoc co dung. av_usleep() lien mach khien
+         * stream_component_close() phai cho tron giac ngu nay truoc khi
+         * ffp_thread_wait(audio_tid) tra ve — do duoc 2474ms. Tong thoi gian
+         * ngu khong doi nen nhip audio giu nguyen. */
+        int64_t remain = due - now;
+        while (remain > 0 && is->audio_output_running) {
+          int64_t chunk = remain > 10000 ? 10000 : remain;   /* 10ms */
+          av_usleep((unsigned int)chunk);
+          remain -= chunk;
+        }
+      }
       is->audio_pace_last = av_gettime_relative();
     } else {
       av_usleep(10000);
@@ -919,8 +929,30 @@ fail:
 static int process_thread(void *arg) {
   Player *is = arg;
   while (!is->abort_request) {
+    ffp_mutex_lock(is->wait_mutex);
+    while (is->reopening && !is->abort_request)
+      ffp_cond_wait(is->continue_read_thread, is->wait_mutex);
+    if (is->abort_request) {
+      ffp_mutex_unlock(is->wait_mutex);
+      break;
+    }
+    is->process_active = 1;
+    ffp_mutex_unlock(is->wait_mutex);
+
     int64_t start = av_gettime_relative();
     double remaining = player_process(is);
+
+    ffp_mutex_lock(is->wait_mutex);
+    is->process_active = 0;
+    /* continue_read_thread is also the 100 ms sleep condition used by the
+     * client-source read loop. Broadcasting on every render tick woke that
+     * thread at 100-1000 Hz, creating heavy wait_mutex contention and making
+     * repeated Main/Sub teardown intermittently stall. Only player_reopen()
+     * waits for process_active, so wake waiters only while that barrier is
+     * actually armed. */
+    if (is->reopening)
+      ffp_cond_broadcast(is->continue_read_thread);
+    ffp_mutex_unlock(is->wait_mutex);
     if (remaining > 0.040 && is->pictq.size > 0)
       av_log(NULL, AV_LOG_DEBUG,
              "[PT] long sleep=%.0fms pictq=%d/%d vq=%d url=%.50s\n",
@@ -1009,6 +1041,43 @@ static void stream_close(Player *is) {
   // player_set_state(is, PLAYER_STATE_STOPPED);
 }
 
+/* Moi truong trang thai THEO LUONG phai ve 0 khi Player duoc tai dung cho mot
+ * nguon khac. player_open() va player_reopen() PHAI cung goi ham nay.
+ *
+ * Truoc day chi player_reopen() don, con player_open() thi khong — ma tu khi
+ * Player duoc tai dung cho moi lan doi nguon thi player_open() cung chay tren
+ * mot Player con nguyen state cu. Hau qua nang nhat la bo ba audio_pace_*:
+ * moc pacing cua luong truoc song sot sang luong moi roi bi chia cho
+ * bytes_per_sec khac, day `due` len hang giay, va av_usleep() o cuoi
+ * audio_output_thread giam stream_component_close() dung ngan ay lau.
+ * Do duoc 2474ms khi stress switch Main/Sub.
+ *
+ * CO Y KHONG dung `paused`/`last_paused` o day: player_open() truoc gio khong
+ * xoa chung, va xoa se doi ngu nghia — dang tam dung archive roi seek sang
+ * clip KHAC se tu phat lai. Reconnect thi nguoc lai (phai phat tiep), nen
+ * player_reopen() tu dat lay. */
+static void player_reset_stream_state(Player *p) {
+  p->abort_request           = 0;
+  p->read_abort_request      = 0;
+  p->eof                     = 0;
+  p->seek_req                = 0;
+  p->last_read_time          = 0;
+  p->open_start_time         = 0;
+  p->accurate_seek_v_active  = 0;
+  p->accurate_seek_a_active  = 0;
+  p->audio_clock_serial      = -1;
+  p->queue_attachments_req   = 0;
+  p->live_edge               = 0;
+  p->softcatch_active        = 0;
+  p->vpkt_count              = 0;
+  p->vidclk_set_us           = 0;
+  p->force_refresh           = 0;
+  p->audio_pace_start        = 0;
+  p->audio_pace_bytes        = 0;
+  p->audio_pace_last         = 0;
+  p->last_position_update    = 0;
+}
+
 int player_open(Player *player, const char *url, double seek_time,
                    PlayerSourceType source, URLSourceType url_source) {
   if (!player)
@@ -1063,10 +1132,7 @@ int player_open(Player *player, const char *url, double seek_time,
     player_stop(player);
   }
 
-  player->abort_request = 0;
-  player->read_abort_request = 0;
-  player->eof = 0;
-  player->last_read_time = 0;
+  player_reset_stream_state(player);
 
   player->filename = av_strdup(url);
   if (!player->filename) {
@@ -1225,11 +1291,39 @@ void player_stop(Player *player) {
 }
 
 int player_reopen(Player *player, const char *url, double seek_time) {
-  if (!player)
-    return -1;
+  char *new_filename = NULL;
+  int ret = 0;
+
+  /* player_stop() destroys these resources. Reopen is deliberately a fast
+   * path for an opened Player whose process thread is still alive. */
+  if (!player || !player->process_tid || !player->filename ||
+      !player->continue_read_thread || !player->wait_mutex ||
+      !player->videoq.mutex || !player->audioq.mutex ||
+      !player->subtitleq.mutex)
+    return AVERROR(EINVAL);
+
+  if (url) {
+    new_filename = av_strdup(url);
+    if (!new_filename) {
+      player_report_error(player, AVERROR(ENOMEM),
+                          "player_reopen: could not copy URL");
+      return AVERROR(ENOMEM);
+    }
+  }
 
   av_log(NULL, AV_LOG_INFO, "player_reopen: start (url=%s)\n",
          url ? url : "(same)");
+
+  /* process_thread owns the display-side reads of pictq/video_st/clocks.
+   * Wait until its current cycle is complete, then keep it parked until all
+   * stream components and clocks have been rebuilt. */
+  ffp_mutex_lock(player->wait_mutex);
+  player->reopening = 1;
+  ffp_cond_broadcast(player->continue_read_thread);
+  while (player->process_active)
+    ffp_cond_wait(player->continue_read_thread, player->wait_mutex);
+  ffp_mutex_unlock(player->wait_mutex);
+
   player->read_abort_request = 1;
 
   if (player->continue_read_thread)
@@ -1240,6 +1334,10 @@ int player_reopen(Player *player, const char *url, double seek_time) {
     player->read_tid = NULL;
   }
   av_log(NULL, AV_LOG_INFO, "player_reopen: read_tid joined\n");
+
+  /* A recording context is bound to the old AVStream indices, codec
+   * parameters and time bases. Finalize that segment before replacing ic. */
+  player_stop_recording(player);
 
   if (player->subtitle_stream >= 0)
     stream_component_close(player, player->subtitle_stream);
@@ -1254,11 +1352,10 @@ int player_reopen(Player *player, const char *url, double seek_time) {
   else if (player->ic)
     avformat_close_input(&player->ic);
 
-  if (url) {
-    av_free(player->filename);
-    player->filename = av_strdup(url);
-    if (!player->filename)
-      return AVERROR(ENOMEM);
+  if (new_filename) {
+    av_freep(&player->filename);
+    player->filename = new_filename;
+    new_filename = NULL;
   }
 
   /* Reuse the source chosen at open() (re-derive for AUTO against new URL). */
@@ -1269,19 +1366,11 @@ int player_reopen(Player *player, const char *url, double seek_time) {
   packet_queue_start(&player->audioq);
   packet_queue_start(&player->subtitleq);
 
-  player->abort_request         = 0;
-  player->read_abort_request    = 0;
-  player->eof                   = 0;
-  player->paused                = 0;
-  player->last_paused           = 0;
-  player->seek_req              = 0;
-  player->last_read_time        = 0;
-  player->open_start_time       = 0;
-  player->seek_time             = seek_time;
-  player->accurate_seek_v_active  = 0;
-  player->accurate_seek_a_active  = 0;
-  player->audio_clock_serial    = -1;
-  player->queue_attachments_req = 0;
+  player_reset_stream_state(player);
+  /* Reconnect thi phai phat tiep, khong ke truoc do nguoi dung co tam dung. */
+  player->paused      = 0;
+  player->last_paused = 0;
+  player->seek_time   = seek_time;
 
   stats_reset(&player->stats);
 
@@ -1293,13 +1382,20 @@ int player_reopen(Player *player, const char *url, double seek_time) {
 
   player->read_tid = ffp_thread_create(read_thread, "read_thread", player);
   if (!player->read_tid) {
-    av_log(NULL, AV_LOG_FATAL,
-           "player_reopen: ffp_thread_create failed\n");
-    return -1;
+    ret = AVERROR(ENOMEM);
+    player_report_error(player, ret,
+                        "player_reopen: could not create read thread");
+    goto done;
   }
 
   av_log(NULL, AV_LOG_INFO, "player_reopen: new read_thread started\n");
-  return 0;
+done:
+  av_free(new_filename);
+  ffp_mutex_lock(player->wait_mutex);
+  player->reopening = 0;
+  ffp_cond_broadcast(player->continue_read_thread);
+  ffp_mutex_unlock(player->wait_mutex);
+  return ret;
 }
 
 void stream_cycle_channel(Player *is, int codec_type) {
