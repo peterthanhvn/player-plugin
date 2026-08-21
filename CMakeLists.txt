@@ -18,9 +18,7 @@ endif()
 # FFmpeg — dùng import lib .lib của MSVC
 # ============================================================================
 
-get_filename_component(PLAYER_THIRDPARTY_DIR
-    "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
-set(FFMPEG_ROOT "${PLAYER_THIRDPARTY_DIR}/ffmpeg/install" CACHE PATH
+set(FFMPEG_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/3rdparty/FFmpeg/install" CACHE PATH
     "FFmpeg 7 install prefix (contains include/ and bin/*.lib)")
 set(PLAYER_RUNTIME_ROOT "C:/msys64/mingw64/bin" CACHE PATH
     "Directory containing FFmpeg's non-system runtime dependencies")

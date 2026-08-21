@@ -30,7 +30,7 @@ CLEAN=0
 RUN_TESTS=0
 NO_PLUGIN=0
 QT_ROOT=""
-FFMPEG_ROOT="$ROOT/../ffmpeg/install"
+FFMPEG_ROOT="$ROOT/3rdparty/FFmpeg/install"
 
 # ---------------------------------------------------------------------------
 

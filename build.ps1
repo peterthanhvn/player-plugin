@@ -26,8 +26,8 @@
   Thư mục Qt msvc2022_64. Bỏ trống thì tự dò trong C:\Qt.
 
 .PARAMETER FfmpegRoot
-  Thư mục FFmpeg có include/ và bin/*.lib. Mặc định dùng sibling
-  ../ffmpeg/install.
+  Thư mục FFmpeg có include/ và bin/*.lib. Mặc định dùng submodule
+  3rdparty/FFmpeg/install.
 
 .EXAMPLE
   .\build.ps1
@@ -52,7 +52,7 @@ $ErrorActionPreference = "Stop"
 $root  = $PSScriptRoot
 $build = Join-Path $root "build"
 if (-not $FfmpegRoot) {
-    $FfmpegRoot = Join-Path (Split-Path $root -Parent) "ffmpeg/install"
+    $FfmpegRoot = Join-Path $root "3rdparty/FFmpeg/install"
 }
 
 function Write-Step($msg) { Write-Host "==> $msg" -ForegroundColor Cyan }
