@@ -88,11 +88,21 @@ def install() -> PlayerRuntime:
                 ) from exc
     else:
         # Linux/macOS: no PATH-stripping quirk to work around — RPATH baked into
-        # libplayerqml.so/libplayer.so at build time (see CMakeLists.txt) resolves
-        # libplayer.so and FFmpeg's .so files, and the QML engine dlopen()s the
-        # plugin normally once addImportPath() below points at this directory.
-        # Preloading here anyway turns a missing dependency into a clear Python
-        # exception instead of an opaque QML import failure.
+        # libplayerqml.so/libplayer.so at build time (see CMakeLists.txt) puts
+        # $ORIGIN first, so libplayer.so and FFmpeg's bundled .so files always
+        # resolve regardless of machine. Qt's own libs (Qt6Quick.so.6 etc.) are
+        # deliberately NOT bundled or in RPATH — the plugin must bind to
+        # PySide6's own Qt build, not some other copy (mixing two Qt6Core.so
+        # instances in one process corrupts global state; same reasoning as the
+        # Windows branch above). ld.so resolves an SONAME to whichever copy is
+        # already resident in the process before consulting any search path, so
+        # importing these PySide6 submodules first guarantees that: without it,
+        # loading libplayerqml.so this early (before the caller happens to have
+        # touched QtQuick/QtMultimedia itself) fails with "cannot open shared
+        # object file" for a Qt lib that is, in fact, right there in the venv.
+        import PySide6.QtGui  # noqa: F401
+        import PySide6.QtQuick  # noqa: F401
+        import PySide6.QtMultimedia  # noqa: F401
         if _PLUGIN_HANDLE is None:
             try:
                 _PLUGIN_HANDLE = ctypes.CDLL(str(plugin))

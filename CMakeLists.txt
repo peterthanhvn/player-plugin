@@ -104,13 +104,25 @@ if(WIN32)
             COMMENT "Copying FFmpeg runtime next to ${target}")
     endfunction()
 else()
-    # No DLL-next-to-exe convention on Linux/macOS. Leave CMake's default build-tree
-    # RPATH computation on (CMAKE_SKIP_BUILD_RPATH / CMAKE_BUILD_WITH_INSTALL_RPATH
-    # default to FALSE) so `ctest` finds libplayer.so and FFmpeg's absolute-path .so
-    # files automatically — no copying, no LD_LIBRARY_PATH setup. For `cmake
-    # --install`, bake the same libraries' directories into the installed rpath.
-    set(CMAKE_INSTALL_RPATH_USE_LINK_PATH TRUE)
-    set(CMAKE_INSTALL_RPATH "${FFMPEG_ROOT}/lib")
+    # Portable deploy: bundle FFmpeg's .so files next to each target (mirrors the
+    # Windows DLL-next-to-exe convention above) and point RPATH at $ORIGIN first.
+    # An earlier version only baked in the absolute build-machine path
+    # (${FFMPEG_ROOT}/lib) — that "works" on the machine that built it, but the
+    # installed qml/Player/ output is meant to be copied to OTHER machines (see
+    # VMS.py's SDK lookup), where /home/<builder>/... doesn't exist and every
+    # library load fails with "cannot open shared object file". $ORIGIN is
+    # resolved relative to the loading .so's own directory, so once FFmpeg's .so
+    # files are copied alongside libplayer.so/libplayerqml.so the bundle is
+    # self-contained regardless of where it's copied. The absolute path is kept
+    # as a second RPATH entry purely as a same-machine fallback for build-tree
+    # targets nothing copies runtime files next to (there are none left, but it
+    # costs nothing to keep as a safety net).
+    file(GLOB FFMPEG_RUNTIME_SO "${FFMPEG_ROOT}/lib/*.so*")
+    if(NOT FFMPEG_RUNTIME_SO)
+        message(FATAL_ERROR "No FFmpeg .so files found under ${FFMPEG_ROOT}/lib")
+    endif()
+
+    set(CMAKE_INSTALL_RPATH "$ORIGIN:${FFMPEG_ROOT}/lib")
     # DT_RUNPATH (the linker's modern default) only resolves an object's own
     # direct NEEDED entries, not the transitive needs of ITS dependencies —
     # e.g. libavcodec.so needing libswresample.so.5 at its own load time.
@@ -120,7 +132,11 @@ else()
     add_link_options(-Wl,--disable-new-dtags)
 
     function(player_copy_runtime target)
-        # no-op here: automatic RPATH handles both the build tree and install tree.
+        add_custom_command(TARGET ${target} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                    ${FFMPEG_RUNTIME_SO}
+                    $<TARGET_FILE_DIR:${target}>
+            COMMENT "Copying FFmpeg runtime next to ${target}")
     endfunction()
 endif()
 

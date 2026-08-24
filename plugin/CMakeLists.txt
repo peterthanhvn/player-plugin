@@ -97,12 +97,17 @@ if(WIN32)
                 ${PLAYER_QML_DIR}
         COMMENT "Copying player.dll and the FFmpeg runtime next to the QML plugin")
 else()
-    # RPATH (root CMakeLists.txt) resolves libplayer.so/FFmpeg .so files in the
-    # build tree too, so playerqml.so needs nothing copied alongside it here.
+    # Module QML phải TỰ ĐỦ trên Linux giống Windows: libplayer.so + toàn bộ
+    # .so của FFmpeg nằm cạnh plugin, và RPATH của playerqml trỏ $ORIGIN trước
+    # tiên (root CMakeLists.txt). Thiếu bước copy này thì bundle chỉ chạy được
+    # trên đúng máy đã build nó (RPATH rơi về fallback tuyệt đối
+    # ${FFMPEG_ROOT}/lib, vốn không tồn tại trên máy khác) — copy sang máy khác
+    # sẽ báo lỗi "cannot open shared object file" cho từng lib FFmpeg.
     add_custom_command(TARGET playerqml POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                $<TARGET_FILE:player> ${PLAYER_QML_DIR}
-        COMMENT "Copying player.so next to the QML plugin")
+                $<TARGET_FILE:player> ${FFMPEG_RUNTIME_SO}
+                ${PLAYER_QML_DIR}
+        COMMENT "Copying player.so and the FFmpeg runtime next to the QML plugin")
 endif()
 
 set(PLAYER_INSTALL_QML_DIR qml/Player)
@@ -116,10 +121,10 @@ install(FILES
 if(WIN32)
     install(FILES ${FFMPEG_RUNTIME_DLLS} ${PLAYER_SUPPORT_DLLS}
         DESTINATION ${PLAYER_INSTALL_QML_DIR})
+else()
+    install(FILES ${FFMPEG_RUNTIME_SO}
+        DESTINATION ${PLAYER_INSTALL_QML_DIR})
 endif()
-# Linux/macOS: no DLL-next-to-plugin convention. CMAKE_INSTALL_RPATH (set in the
-# root CMakeLists.txt) is already baked into playerqml's install-tree rpath, so
-# it finds libplayer.so and FFmpeg's .so files without copies.
 
 file(GENERATE OUTPUT ${CMAKE_BINARY_DIR}/player-plugin.json CONTENT
 "{\n  \"packageVersion\": \"${PROJECT_VERSION}\",\n  \"qtVersion\": \"${Qt6_VERSION}\",\n  \"architecture\": \"x64\",\n  \"qmlUri\": \"Player\"\n}\n")
