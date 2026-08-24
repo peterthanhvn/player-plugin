@@ -13,12 +13,21 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-PLAYER_PLUGIN_DIR = ROOT.parent / "player-plugin"
-SDK_PYTHON_DIR = PLAYER_PLUGIN_DIR / "python"
+# Repo layout is lib_3rdparty/source/player-plugin (this source tree) with the
+# installed SDK as a sibling of `source/`, at lib_3rdparty/player-plugin — i.e.
+# two levels up from ROOT, not one. `cmake --install` writes it either flat or
+# split by platform (windows/linux), matching build.sh/build.ps1's default
+# --install-prefix and VMS.py's own SDK lookup.
+PLAYER_PLUGIN_DIR = ROOT.parent.parent / "player-plugin"
+_PLATFORM_DIR = "windows" if sys.platform == "win32" else "linux"
+SDK_PYTHON_DIR = PLAYER_PLUGIN_DIR / _PLATFORM_DIR / "python"
+if not SDK_PYTHON_DIR.is_dir():
+    SDK_PYTHON_DIR = PLAYER_PLUGIN_DIR / "python"  # flat install, no platform split
 if not SDK_PYTHON_DIR.is_dir():
     raise RuntimeError(
         f"Player SDK is not installed at {PLAYER_PLUGIN_DIR}. "
-        "Copy/install the complete player-plugin package next to player-sample."
+        "Run cmake --install (see scripts/build_*.sh) to produce "
+        f"{PLAYER_PLUGIN_DIR}/{_PLATFORM_DIR}/ or {PLAYER_PLUGIN_DIR}/python/."
     )
 sys.path.insert(0, str(SDK_PYTHON_DIR))
 

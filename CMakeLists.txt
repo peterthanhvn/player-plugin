@@ -8,20 +8,27 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-if(NOT MSVC)
-    message(FATAL_ERROR
-        "Project này chỉ build bằng MSVC. Plugin Qt phải khớp ABI với Qt trong "
-        "PySide6 (bản MSVC). Dùng: cmake -G \"Visual Studio 17 2022\" -A x64")
+if(NOT WIN32)
+    find_package(Threads REQUIRED)
 endif()
 
+if(WIN32 AND NOT MSVC)
+    message(FATAL_ERROR
+        "Trên Windows project này chỉ build bằng MSVC. Plugin Qt phải khớp ABI "
+        "với Qt trong PySide6 (bản MSVC). Dùng: cmake -G \"Visual Studio 17 2022\" -A x64")
+endif()
+# Trên Linux/macOS, PySide6 wheel (manylinux) build bằng GCC — nguyên tắc "compiler
+# phải khớp ABI với Qt của PySide6" ở đây lại đòi hỏi GCC/Clang, không phải MSVC.
+# Không ràng buộc compiler cụ thể ngoài Windows: dùng toolchain mặc định của hệ thống.
+
 # ============================================================================
-# FFmpeg — dùng import lib .lib của MSVC
+# FFmpeg — .lib (MSVC) trên Windows, .so trên Linux/macOS
 # ============================================================================
 
 set(FFMPEG_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/3rdparty/FFmpeg/install" CACHE PATH
-    "FFmpeg 7 install prefix (contains include/ and bin/*.lib)")
+    "FFmpeg 7 install prefix (contains include/ and lib/)")
 set(PLAYER_RUNTIME_ROOT "C:/msys64/mingw64/bin" CACHE PATH
-    "Directory containing FFmpeg's non-system runtime dependencies")
+    "Windows-only: directory containing FFmpeg's non-system runtime DLLs")
 
 # These values depend on FFMPEG_ROOT. Clear stale find_* cache entries so a
 # moved submodule can never silently link against a system-wide FFmpeg.
@@ -63,38 +70,59 @@ target_link_libraries(ffmpeg INTERFACE
     ${AVCODEC_LIB} ${AVFORMAT_LIB} ${AVFILTER_LIB} ${AVUTIL_LIB}
     ${SWSCALE_LIB} ${SWRESAMPLE_LIB})
 
-# Resolve the complete FFmpeg runtime once. Tests, tools and the QML package
-# all use the same set, so a clean build can run ctest without manual copies.
-file(GLOB FFMPEG_RUNTIME_DLLS "${FFMPEG_ROOT}/bin/*.dll")
-set(PLAYER_SUPPORT_DLL_NAMES
-    libcrypto-3-x64.dll
-    libssl-3-x64.dll
-    libxml2-2.dll
-    libwinpthread-1.dll
-    libiconv-2.dll
-    liblzma-5.dll
-    zlib1.dll)
-set(PLAYER_SUPPORT_DLLS)
-foreach(_name IN LISTS PLAYER_SUPPORT_DLL_NAMES)
-    find_file(_runtime_dll NAMES ${_name}
-        HINTS "${FFMPEG_ROOT}/bin" "${PLAYER_RUNTIME_ROOT}"
-        NO_DEFAULT_PATH NO_CACHE)
-    if(NOT _runtime_dll)
-        message(FATAL_ERROR
-            "Missing runtime dependency ${_name}. Set PLAYER_RUNTIME_ROOT to "
-            "the directory containing FFmpeg's support DLLs.")
-    endif()
-    list(APPEND PLAYER_SUPPORT_DLLS ${_runtime_dll})
-    unset(_runtime_dll)
-endforeach()
+if(WIN32)
+    # Resolve the complete FFmpeg runtime once. Tests, tools and the QML package
+    # all use the same set, so a clean build can run ctest without manual copies.
+    file(GLOB FFMPEG_RUNTIME_DLLS "${FFMPEG_ROOT}/bin/*.dll")
+    set(PLAYER_SUPPORT_DLL_NAMES
+        libcrypto-3-x64.dll
+        libssl-3-x64.dll
+        libxml2-2.dll
+        libwinpthread-1.dll
+        libiconv-2.dll
+        liblzma-5.dll
+        zlib1.dll)
+    set(PLAYER_SUPPORT_DLLS)
+    foreach(_name IN LISTS PLAYER_SUPPORT_DLL_NAMES)
+        find_file(_runtime_dll NAMES ${_name}
+            HINTS "${FFMPEG_ROOT}/bin" "${PLAYER_RUNTIME_ROOT}"
+            NO_DEFAULT_PATH NO_CACHE)
+        if(NOT _runtime_dll)
+            message(FATAL_ERROR
+                "Missing runtime dependency ${_name}. Set PLAYER_RUNTIME_ROOT to "
+                "the directory containing FFmpeg's support DLLs.")
+        endif()
+        list(APPEND PLAYER_SUPPORT_DLLS ${_runtime_dll})
+        unset(_runtime_dll)
+    endforeach()
 
-function(player_copy_runtime target)
-    add_custom_command(TARGET ${target} POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                ${FFMPEG_RUNTIME_DLLS} ${PLAYER_SUPPORT_DLLS}
-                $<TARGET_FILE_DIR:${target}>
-        COMMENT "Copying FFmpeg runtime next to ${target}")
-endfunction()
+    function(player_copy_runtime target)
+        add_custom_command(TARGET ${target} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                    ${FFMPEG_RUNTIME_DLLS} ${PLAYER_SUPPORT_DLLS}
+                    $<TARGET_FILE_DIR:${target}>
+            COMMENT "Copying FFmpeg runtime next to ${target}")
+    endfunction()
+else()
+    # No DLL-next-to-exe convention on Linux/macOS. Leave CMake's default build-tree
+    # RPATH computation on (CMAKE_SKIP_BUILD_RPATH / CMAKE_BUILD_WITH_INSTALL_RPATH
+    # default to FALSE) so `ctest` finds libplayer.so and FFmpeg's absolute-path .so
+    # files automatically — no copying, no LD_LIBRARY_PATH setup. For `cmake
+    # --install`, bake the same libraries' directories into the installed rpath.
+    set(CMAKE_INSTALL_RPATH_USE_LINK_PATH TRUE)
+    set(CMAKE_INSTALL_RPATH "${FFMPEG_ROOT}/lib")
+    # DT_RUNPATH (the linker's modern default) only resolves an object's own
+    # direct NEEDED entries, not the transitive needs of ITS dependencies —
+    # e.g. libavcodec.so needing libswresample.so.5 at its own load time.
+    # These plain `./configure && make install` FFmpeg .so files carry no
+    # RPATH/RUNPATH of their own, so the classic DT_RPATH tag (searched for
+    # every subsequent load in the chain, per ld.so(8)) is required instead.
+    add_link_options(-Wl,--disable-new-dtags)
+
+    function(player_copy_runtime target)
+        # no-op here: automatic RPATH handles both the build tree and install tree.
+    endfunction()
+endif()
 
 add_subdirectory(core/player)
 
@@ -114,6 +142,9 @@ target_include_directories(test_frame_slot PRIVATE
     ${PLAYER_CORE_PRIVATE_INCLUDE_DIRS}
     ${CMAKE_CURRENT_SOURCE_DIR}/tests)
 target_link_libraries(test_frame_slot PRIVATE ffmpeg)
+if(NOT WIN32)
+    target_link_libraries(test_frame_slot PRIVATE Threads::Threads)
+endif()
 add_test(NAME test_frame_slot COMMAND test_frame_slot)
 player_copy_runtime(test_frame_slot)
 
@@ -127,6 +158,9 @@ target_include_directories(test_output_scaler PRIVATE
     ${PLAYER_CORE_PRIVATE_INCLUDE_DIRS}
     ${CMAKE_CURRENT_SOURCE_DIR}/tests)
 target_link_libraries(test_output_scaler PRIVATE ffmpeg)
+if(NOT WIN32)
+    target_link_libraries(test_output_scaler PRIVATE Threads::Threads)
+endif()
 add_test(NAME test_output_scaler COMMAND test_output_scaler)
 player_copy_runtime(test_output_scaler)
 
@@ -140,12 +174,15 @@ target_include_directories(test_packet_queue PRIVATE
     ${PLAYER_CORE_PRIVATE_INCLUDE_DIRS}
     ${CMAKE_CURRENT_SOURCE_DIR}/tests)
 target_link_libraries(test_packet_queue PRIVATE ffmpeg)
+if(NOT WIN32)
+    target_link_libraries(test_packet_queue PRIVATE Threads::Threads)
+endif()
 add_test(NAME test_packet_queue COMMAND test_packet_queue)
 player_copy_runtime(test_packet_queue)
 
 add_executable(test_hw_decoder
     tests/test_hw_decoder.c
-    core/player/src/decode/hw_decoder.c
+    ${PLAYER_HW_DECODER_SRC}
     core/player/src/decode/decode_scheduler.c
     core/player/src/platform/player_compat.c)
 target_compile_definitions(test_hw_decoder PRIVATE PLAYER_STATIC)
@@ -153,7 +190,11 @@ target_include_directories(test_hw_decoder PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/core/player/include
     ${PLAYER_CORE_PRIVATE_INCLUDE_DIRS}
     ${CMAKE_CURRENT_SOURCE_DIR}/tests)
-target_link_libraries(test_hw_decoder PRIVATE ffmpeg dxguid)
+if(WIN32)
+    target_link_libraries(test_hw_decoder PRIVATE ffmpeg dxguid)
+else()
+    target_link_libraries(test_hw_decoder PRIVATE ffmpeg Threads::Threads)
+endif()
 add_test(NAME test_hw_decoder COMMAND test_hw_decoder)
 player_copy_runtime(test_hw_decoder)
 
@@ -161,10 +202,16 @@ add_executable(test_player_lifecycle tests/test_player_lifecycle.c)
 target_include_directories(test_player_lifecycle PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/tests)
 target_link_libraries(test_player_lifecycle PRIVATE player)
-add_test(NAME test_player_lifecycle
-    COMMAND ${CMAKE_COMMAND} -E env
-        "PATH=${CMAKE_BINARY_DIR}/qml/Player;${FFMPEG_ROOT}/bin;C:/msys64/mingw64/bin;$ENV{PATH}"
-        $<TARGET_FILE:test_player_lifecycle>)
+if(WIN32)
+    add_test(NAME test_player_lifecycle
+        COMMAND ${CMAKE_COMMAND} -E env
+            "PATH=${CMAKE_BINARY_DIR}/qml/Player;${FFMPEG_ROOT}/bin;C:/msys64/mingw64/bin;$ENV{PATH}"
+            $<TARGET_FILE:test_player_lifecycle>)
+else()
+    # RPATH (set globally above) already resolves libplayer.so and FFmpeg's
+    # .so files; no LD_LIBRARY_PATH juggling needed.
+    add_test(NAME test_player_lifecycle COMMAND test_player_lifecycle)
+endif()
 player_copy_runtime(test_player_lifecycle)
 
 add_executable(test_player_source

@@ -90,11 +90,20 @@ endforeach()
 # Kết quả: chỉ còn thư mục của chính plugin là chắc chắn được tra. Thiếu một DLL
 # nào đó thì Qt chỉ nói "The specified module could not be found", không cho biết
 # thiếu cái gì.
-add_custom_command(TARGET playerqml POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            $<TARGET_FILE:player> ${FFMPEG_RUNTIME_DLLS} ${PLAYER_SUPPORT_DLLS}
-            ${PLAYER_QML_DIR}
-    COMMENT "Copying player.dll and the FFmpeg runtime next to the QML plugin")
+if(WIN32)
+    add_custom_command(TARGET playerqml POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                $<TARGET_FILE:player> ${FFMPEG_RUNTIME_DLLS} ${PLAYER_SUPPORT_DLLS}
+                ${PLAYER_QML_DIR}
+        COMMENT "Copying player.dll and the FFmpeg runtime next to the QML plugin")
+else()
+    # RPATH (root CMakeLists.txt) resolves libplayer.so/FFmpeg .so files in the
+    # build tree too, so playerqml.so needs nothing copied alongside it here.
+    add_custom_command(TARGET playerqml POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                $<TARGET_FILE:player> ${PLAYER_QML_DIR}
+        COMMENT "Copying player.so next to the QML plugin")
+endif()
 
 set(PLAYER_INSTALL_QML_DIR qml/Player)
 install(TARGETS player playerqml
@@ -104,8 +113,13 @@ install(FILES
     ${PLAYER_QML_DIR}/qmldir
     ${PLAYER_QML_DIR}/playerqml.qmltypes
     DESTINATION ${PLAYER_INSTALL_QML_DIR})
-install(FILES ${FFMPEG_RUNTIME_DLLS} ${PLAYER_SUPPORT_DLLS}
-    DESTINATION ${PLAYER_INSTALL_QML_DIR})
+if(WIN32)
+    install(FILES ${FFMPEG_RUNTIME_DLLS} ${PLAYER_SUPPORT_DLLS}
+        DESTINATION ${PLAYER_INSTALL_QML_DIR})
+endif()
+# Linux/macOS: no DLL-next-to-plugin convention. CMAKE_INSTALL_RPATH (set in the
+# root CMakeLists.txt) is already baked into playerqml's install-tree rpath, so
+# it finds libplayer.so and FFmpeg's .so files without copies.
 
 file(GENERATE OUTPUT ${CMAKE_BINARY_DIR}/player-plugin.json CONTENT
 "{\n  \"packageVersion\": \"${PROJECT_VERSION}\",\n  \"qtVersion\": \"${Qt6_VERSION}\",\n  \"architecture\": \"x64\",\n  \"qmlUri\": \"Player\"\n}\n")

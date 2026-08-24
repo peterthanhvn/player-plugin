@@ -47,12 +47,13 @@ def install() -> PlayerRuntime:
     global _PLUGIN_HANDLE, _RUNTIME
     if _RUNTIME is not None:
         return _RUNTIME
-    if os.name != "nt" or platform.machine().lower() not in {"amd64", "x86_64"}:
-        raise RuntimeError("Player QML plugin supports Windows x64 only")
+    if platform.machine().lower() not in {"amd64", "x86_64"}:
+        raise RuntimeError("Player QML plugin supports x86_64 only")
 
+    is_windows = os.name == "nt"
     root = _package_root()
     module = root / "qml" / "Player"
-    plugin = module / "playerqml.dll"
+    plugin = module / ("playerqml.dll" if is_windows else "libplayerqml.so")
     if not plugin.is_file() or not (module / "qmldir").is_file():
         raise RuntimeError(
             f"Player QML module is incomplete under {module}; run cmake --install first"
@@ -67,18 +68,39 @@ def install() -> PlayerRuntime:
             f"{actual_qt}. Install the matching PySide6 build."
         )
 
-    if not _DLL_DIRECTORY_HANDLES:
-        pyside_runtime = Path(PySide6.__file__).resolve().parent
-        _DLL_DIRECTORY_HANDLES.append(os.add_dll_directory(str(pyside_runtime)))
-        _DLL_DIRECTORY_HANDLES.append(os.add_dll_directory(str(module)))
-    if _PLUGIN_HANDLE is None:
-        try:
-            _PLUGIN_HANDLE = ctypes.WinDLL(str(plugin))
-        except OSError as exc:
-            raise RuntimeError(
-                f"Cannot load {plugin}. A non-Qt runtime dependency is missing "
-                f"from {module}: {exc}"
-            ) from exc
+    if is_windows:
+        # Windows only: from Python 3.8, SetDefaultDllDirectories strips PATH from
+        # the process-wide DLL search order, and Qt loads plugins with
+        # LOAD_WITH_ALTERED_SEARCH_PATH which ignores os.add_dll_directory's list
+        # too — so the plugin's transitive DLL deps (player.dll, FFmpeg) must be
+        # preloaded explicitly before the QML engine ever touches `import Player`.
+        if not _DLL_DIRECTORY_HANDLES:
+            pyside_runtime = Path(PySide6.__file__).resolve().parent
+            _DLL_DIRECTORY_HANDLES.append(os.add_dll_directory(str(pyside_runtime)))
+            _DLL_DIRECTORY_HANDLES.append(os.add_dll_directory(str(module)))
+        if _PLUGIN_HANDLE is None:
+            try:
+                _PLUGIN_HANDLE = ctypes.WinDLL(str(plugin))
+            except OSError as exc:
+                raise RuntimeError(
+                    f"Cannot load {plugin}. A non-Qt runtime dependency is missing "
+                    f"from {module}: {exc}"
+                ) from exc
+    else:
+        # Linux/macOS: no PATH-stripping quirk to work around — RPATH baked into
+        # libplayerqml.so/libplayer.so at build time (see CMakeLists.txt) resolves
+        # libplayer.so and FFmpeg's .so files, and the QML engine dlopen()s the
+        # plugin normally once addImportPath() below points at this directory.
+        # Preloading here anyway turns a missing dependency into a clear Python
+        # exception instead of an opaque QML import failure.
+        if _PLUGIN_HANDLE is None:
+            try:
+                _PLUGIN_HANDLE = ctypes.CDLL(str(plugin))
+            except OSError as exc:
+                raise RuntimeError(
+                    f"Cannot load {plugin}. A non-Qt runtime dependency is missing "
+                    f"from {module}: {exc}"
+                ) from exc
 
     _RUNTIME = PlayerRuntime(root, root / "qml", module,
                              str(metadata.get("packageVersion", "unknown")),

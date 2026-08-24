@@ -11,6 +11,17 @@ set(PLAYER_CORE_PRIVATE_INCLUDE_DIRS
     ${PLAYER_CORE_DIR}/src/platform
     ${PLAYER_CORE_DIR}/src/third_party/cjson)
 
+# hw_decoder.c is D3D11VA — links libavutil/hwcontext_d3d11va.h and the D3D11/
+# D3D10.1 COM APIs directly, none of which exist outside Windows. hw_decoder_none.c
+# implements the same hw_decoder.h contract and always reports "not supported",
+# so the engine's existing AUTO-mode fallback takes it straight to software decode.
+if(WIN32)
+    set(PLAYER_HW_DECODER_SRC ${PLAYER_CORE_DIR}/src/decode/hw_decoder.c)
+else()
+    set(PLAYER_HW_DECODER_SRC ${PLAYER_CORE_DIR}/src/decode/hw_decoder_none.c)
+endif()
+set(PLAYER_HW_DECODER_SRC ${PLAYER_HW_DECODER_SRC} PARENT_SCOPE)
+
 add_library(player SHARED
     src/engine/player.c
     src/engine/player_lifecycle.c
@@ -30,7 +41,7 @@ add_library(player SHARED
     src/output/output_scaler.c
     src/decode/decoder.c
     src/decode/decode_scheduler.c
-    src/decode/hw_decoder.c
+    ${PLAYER_HW_DECODER_SRC}
     src/platform/player_compat.c
     src/source/player_source.c
     src/source/player_url.c
@@ -46,7 +57,12 @@ target_include_directories(player
         $<BUILD_INTERFACE:${PLAYER_CORE_DIR}/include>
         $<INSTALL_INTERFACE:include>
     PRIVATE ${PLAYER_CORE_PRIVATE_INCLUDE_DIRS})
-target_link_libraries(player PRIVATE ffmpeg ws2_32 bcrypt dxguid)
+if(WIN32)
+    target_link_libraries(player PRIVATE ffmpeg ws2_32 bcrypt dxguid)
+else()
+    find_package(Threads REQUIRED)
+    target_link_libraries(player PRIVATE ffmpeg Threads::Threads)
+endif()
 
 install(FILES
     include/player.h
