@@ -109,11 +109,11 @@ int player_open(Player *player, const char *url, double seek_time,
   if (player->filename && strcmp(player->filename, url) == 0 &&
       (player->read_tid || player->process_tid)) {
     if (player->realtime) {
-      av_log(NULL, AV_LOG_INFO,
+      av_log(NULL, AV_LOG_DEBUG,
              "player_open: Duplicate live stream URL, skipping\n");
       return 0; /* Skip */
     } else {
-      av_log(NULL, AV_LOG_INFO,
+      av_log(NULL, AV_LOG_DEBUG,
              "player_open: Duplicate playback URL, seeking to %.2f\n",
              seek_time);
       /* Restore PLAYING state first so Python side sees the state transition.
@@ -124,7 +124,7 @@ int player_open(Player *player, const char *url, double seek_time,
       return 0; /* Seek instead of open */
     }
   }
-  av_log(NULL, AV_LOG_INFO, "player_open: start\n");
+  av_log(NULL, AV_LOG_DEBUG, "player_open: start\n");
   player->seek_time = seek_time;
 
   if (player->filename)
@@ -133,7 +133,7 @@ int player_open(Player *player, const char *url, double seek_time,
     player_set_state(player, PLAYER_STATE_OPENING);
   /* Close any existing stream (check both ic and running threads) */
   if (player->ic || player->read_tid || player->process_tid) {
-    av_log(NULL, AV_LOG_INFO, "player_open: stop player\n");
+    av_log(NULL, AV_LOG_DEBUG, "player_open: stop player\n");
     player_stop(player);
   }
 
@@ -241,7 +241,7 @@ fail:
 }
 
 void player_stop(Player *player) {
-  av_log(NULL, AV_LOG_INFO, "player_stop\n");
+  av_log(NULL, AV_LOG_DEBUG, "player_stop\n");
   if (!player)
     return;
   if (player->ic || player->read_tid || player->process_tid) {
@@ -270,7 +270,7 @@ int player_reopen(Player *player, const char *url, double seek_time) {
     }
   }
 
-  av_log(NULL, AV_LOG_INFO, "player_reopen: start (url=%s)\n",
+  av_log(NULL, AV_LOG_DEBUG, "player_reopen: start (url=%s)\n",
          url ? url : "(same)");
 
   /* process_thread owns the display-side reads of pictq/video_st/clocks.
@@ -292,7 +292,7 @@ int player_reopen(Player *player, const char *url, double seek_time) {
     ffp_thread_wait(player->read_tid, NULL);
     player->read_tid = NULL;
   }
-  av_log(NULL, AV_LOG_INFO, "player_reopen: read_tid joined\n");
+  av_log(NULL, AV_LOG_DEBUG, "player_reopen: read_tid joined\n");
 
   /* A recording context is bound to the old AVStream indices, codec
    * parameters and time bases. Finalize that segment before replacing ic. */
@@ -304,7 +304,7 @@ int player_reopen(Player *player, const char *url, double seek_time) {
     stream_component_close(player, player->video_stream);
   if (player->audio_stream >= 0)
     stream_component_close(player, player->audio_stream);
-  av_log(NULL, AV_LOG_INFO, "player_reopen: stream components closed\n");
+  av_log(NULL, AV_LOG_DEBUG, "player_reopen: stream components closed\n");
 
   player_source_close(player);
 
@@ -344,7 +344,7 @@ int player_reopen(Player *player, const char *url, double seek_time) {
     goto done;
   }
 
-  av_log(NULL, AV_LOG_INFO, "player_reopen: new read_thread started\n");
+  av_log(NULL, AV_LOG_DEBUG, "player_reopen: new read_thread started\n");
 done:
   av_free(new_filename);
   ffp_mutex_lock(player->wait_mutex);

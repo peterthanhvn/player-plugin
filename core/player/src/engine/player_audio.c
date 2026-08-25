@@ -139,7 +139,7 @@ int audio_decode_frame_internal(Player *is) {
 
 int audio_thread(void *arg) {
   Player *is = arg;
-  av_log(NULL, AV_LOG_INFO, "audio_thread STARTED\n");
+  av_log(NULL, AV_LOG_DEBUG, "audio_thread STARTED\n");
   AVFrame *frame = av_frame_alloc();
   Frame *af;
   int last_serial = -1;
@@ -152,7 +152,7 @@ int audio_thread(void *arg) {
     av_log(NULL, AV_LOG_ERROR, "audio_thread: frame alloc FAILED\n");
     return AVERROR(ENOMEM);
   }
-  av_log(NULL, AV_LOG_INFO, "audio_thread: frame allocated, entering loop\n");
+  av_log(NULL, AV_LOG_DEBUG, "audio_thread: frame allocated, entering loop\n");
 
   do {
     if ((got_frame = decoder_decode_frame(&is->auddec, frame, NULL)) < 0)

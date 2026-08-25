@@ -20,7 +20,7 @@ static void record_close_locked(Player *is) {
       avio_closep(&is->rec_oc->pb);
     avformat_free_context(is->rec_oc);
     is->rec_oc = NULL;
-    av_log(NULL, AV_LOG_INFO, "[REC] stopped\n");
+    av_log(NULL, AV_LOG_DEBUG, "[REC] stopped\n");
   }
   is->rec_video_in_idx = -1;
   is->rec_audio_in_idx = -1;
@@ -28,6 +28,23 @@ static void record_close_locked(Player *is) {
   is->rec_audio_out_idx = -1;
   is->rec_started = 0;
   is->rec_start_time_us = AV_NOPTS_VALUE;
+}
+
+/* Can this container mux this codec as-is? Recording is a pure remux, so a
+ * stream whose codec has no tag in the output container (e.g. G.711 pcm_mulaw
+ * from an IP camera into MP4) makes avformat_write_header() fail and kills the
+ * whole recording. Detect it up front so we can drop just that one stream. */
+static int record_codec_supported(const AVOutputFormat *ofmt,
+                                  enum AVCodecID codec_id) {
+  unsigned int tag = 0;
+  int q;
+  if (!ofmt)
+    return 0;
+  q = avformat_query_codec(ofmt, codec_id, FF_COMPLIANCE_NORMAL);
+  if (q >= 0)
+    return q > 0;
+  /* Muxer has no opinion — fall back to the container's own tag table. */
+  return ofmt->codec_tag && av_codec_get_tag2(ofmt->codec_tag, codec_id, &tag);
 }
 
 /* Copy codec params of one input stream into a new output stream.
@@ -72,19 +89,36 @@ int player_start_recording(Player *player, const char *output_path) {
   player->rec_video_out_idx = -1;
   player->rec_audio_out_idx = -1;
 
+  /* Skips below are logged at ERROR on purpose: the host sets the global
+   * av_log level to AV_LOG_ERROR, so a WARNING would be invisible and the
+   * missing track would look like a silent bug. */
   if (player->video_st) {
-    int oi = record_add_stream(oc, player->video_st);
-    if (oi < 0)
-      goto fail;
-    player->rec_video_in_idx = player->video_stream;
-    player->rec_video_out_idx = oi;
+    enum AVCodecID cid = player->video_st->codecpar->codec_id;
+    if (!record_codec_supported(oc->oformat, cid)) {
+      av_log(NULL, AV_LOG_ERROR, "[REC] skipping video: %s not muxable into %s\n",
+             avcodec_get_name(cid), oc->oformat->name);
+    } else {
+      int oi = record_add_stream(oc, player->video_st);
+      if (oi < 0)
+        goto fail;
+      player->rec_video_in_idx = player->video_stream;
+      player->rec_video_out_idx = oi;
+    }
   }
   if (player->audio_st) {
-    int oi = record_add_stream(oc, player->audio_st);
-    if (oi < 0)
-      goto fail;
-    player->rec_audio_in_idx = player->audio_stream;
-    player->rec_audio_out_idx = oi;
+    enum AVCodecID cid = player->audio_st->codecpar->codec_id;
+    if (!record_codec_supported(oc->oformat, cid)) {
+      /* Common with IP cameras: G.711 audio into MP4. Record video only
+       * rather than failing — the user gets a usable file, just no sound. */
+      av_log(NULL, AV_LOG_ERROR, "[REC] skipping audio: %s not muxable into %s\n",
+             avcodec_get_name(cid), oc->oformat->name);
+    } else {
+      int oi = record_add_stream(oc, player->audio_st);
+      if (oi < 0)
+        goto fail;
+      player->rec_audio_in_idx = player->audio_stream;
+      player->rec_audio_out_idx = oi;
+    }
   }
 
   if (player->rec_video_out_idx < 0 && player->rec_audio_out_idx < 0) {
@@ -114,7 +148,7 @@ int player_start_recording(Player *player, const char *output_path) {
   player->rec_oc = oc;
   player->rec_started = 0;
   player->rec_start_time_us = AV_NOPTS_VALUE;
-  av_log(NULL, AV_LOG_INFO, "[REC] started (waiting for keyframe): %s\n",
+  av_log(NULL, AV_LOG_DEBUG, "[REC] started (waiting for keyframe): %s\n",
          output_path);
   ret = 0;
   goto done;
@@ -203,7 +237,7 @@ void player_record_write_packet(Player *is, AVPacket *pkt) {
             ? 0
             : av_rescale_q(first, in_st->time_base, AV_TIME_BASE_Q);
     is->rec_started = 1;
-    av_log(NULL, AV_LOG_INFO, "[REC] first keyframe — writing\n");
+    av_log(NULL, AV_LOG_DEBUG, "[REC] first keyframe — writing\n");
   }
 
   out_st = is->rec_oc->streams[out_idx];

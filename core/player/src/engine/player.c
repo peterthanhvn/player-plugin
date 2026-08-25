@@ -146,7 +146,7 @@ int player_global_init(void) {
   if (g_initialized)
     return 0;
 
-  av_log_set_level(AV_LOG_ERROR); /* default log level, can be overridden by player_set_log_level() */
+  // av_log_set_level(AV_LOG_ERROR); /* default log level, can be overridden by player_set_log_level() */
 
   /* Initialize network */
   avformat_network_init();
@@ -228,7 +228,7 @@ int stream_has_enough_packets(AVStream *st, int stream_id, PacketQueue *queue) {
 }
 
 int is_realtime(AVFormatContext *s) {
-  av_log(NULL, AV_LOG_INFO, "is_realtime: %s\n", s->iformat->name);
+  av_log(NULL, AV_LOG_DEBUG, "is_realtime: %s\n", s->iformat->name);
   if (!strcmp(s->iformat->name, "rtp") || !strcmp(s->iformat->name, "rtsp") ||
       !strcmp(s->iformat->name, "sdp") || !strcmp(s->iformat->name, "flv"))
     return 1;
@@ -533,7 +533,7 @@ void player_destroy(Player *player) {
 
   av_free(player->filename);
   av_free(player);
-  av_log(NULL, AV_LOG_INFO, "Player destroyed\n");
+  av_log(NULL, AV_LOG_DEBUG, "Player destroyed\n");
 }
 
 int player_acquire_frame(Player *player, uint64_t last_seq,

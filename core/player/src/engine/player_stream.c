@@ -21,7 +21,7 @@ static int audio_output_thread(void *arg) {
   if (!silence_buf)
     return AVERROR(ENOMEM);
 
-  av_log(NULL, AV_LOG_INFO, "audio_output_thread STARTED\n");
+  av_log(NULL, AV_LOG_DEBUG, "audio_output_thread STARTED\n");
 
   while (is->audio_output_running) {
     if (is->paused || !is->audio_st) {
@@ -99,7 +99,7 @@ static int audio_output_thread(void *arg) {
       /* [ACLK] runtime-proof log, throttled ~1s. Per-player state = multi-camera safe. */
       if (now_us - is->aclk_log_last_us >= 1000000) {
         double a = get_clock(&is->audclk), v = get_clock(&is->vidclk);
-        av_log(NULL, AV_LOG_INFO,
+        av_log(NULL, AV_LOG_DEBUG,
                "[ACLK] url=%.40s lat_us=%lld audclk=%.3f vidclk=%.3f avdiff=%+.0fms\n",
                is->filename ? is->filename : "?",
                (long long)is->audio_render_latency_us, a, v, (a - v) * 1000.0);
@@ -158,7 +158,7 @@ static int audio_output_thread(void *arg) {
   }
 
   av_free(silence_buf);
-  av_log(NULL, AV_LOG_INFO, "audio_output_thread STOPPED\n");
+  av_log(NULL, AV_LOG_DEBUG, "audio_output_thread STOPPED\n");
   return 0;
 }
 
@@ -662,7 +662,7 @@ int avformat_source_read_thread(void *arg) {
 
   /* Open streams */
   if (st_index[AVMEDIA_TYPE_AUDIO] >= 0) {
-    av_log(NULL, AV_LOG_INFO, "Opening audio stream %d\n",
+    av_log(NULL, AV_LOG_DEBUG, "Opening audio stream %d\n",
            st_index[AVMEDIA_TYPE_AUDIO]);
     stream_component_open(is, st_index[AVMEDIA_TYPE_AUDIO]);
   } else {
@@ -678,7 +678,7 @@ int avformat_source_read_thread(void *arg) {
   if (st_index[AVMEDIA_TYPE_SUBTITLE] >= 0) {
     stream_component_open(is, st_index[AVMEDIA_TYPE_SUBTITLE]);
   }
-  av_log(NULL, AV_LOG_INFO, "video_stream: %d, audio_stream: %d\n",
+  av_log(NULL, AV_LOG_DEBUG, "video_stream: %d, audio_stream: %d\n",
          is->video_stream, is->audio_stream);
   if (is->video_stream < 0 && is->audio_stream < 0) {
     av_log(NULL, AV_LOG_FATAL,
@@ -877,6 +877,8 @@ int avformat_source_read_thread(void *arg) {
     pkt_ts = pkt->pts == AV_NOPTS_VALUE ? pkt->dts : pkt->pts;
     pkt_in_play_range = 1;
 
+    player_record_write_packet(is, pkt);
+
     if (pkt->stream_index == is->audio_stream && pkt_in_play_range) {
       stats_input(&is->stats, 0, pkt->size);
       packet_queue_put(&is->audioq, pkt);
@@ -990,7 +992,7 @@ void stream_cycle_channel(Player *is, int codec_type) {
 the_end:
   if (p && stream_index != -1)
     stream_index = p->stream_index[stream_index];
-  av_log(NULL, AV_LOG_INFO, "Switch %s stream from #%d to #%d\n",
+  av_log(NULL, AV_LOG_DEBUG, "Switch %s stream from #%d to #%d\n",
          av_get_media_type_string(codec_type), old_index, stream_index);
 
   stream_component_close(is, old_index);

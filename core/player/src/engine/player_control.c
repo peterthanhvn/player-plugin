@@ -33,7 +33,7 @@ void player_pause(Player *player) {
   set_clock(&player->extclk, get_clock(&player->extclk), player->extclk.serial);
   player->paused = player->audclk.paused = player->vidclk.paused
                  = player->extclk.paused = 1;
-  av_log(NULL, AV_LOG_INFO, "player_pause: pause playback %d\n",player->paused);
+  av_log(NULL, AV_LOG_DEBUG, "player_pause: pause playback %d\n",player->paused);
   player_set_state(player, PLAYER_STATE_PAUSED);
 }
 

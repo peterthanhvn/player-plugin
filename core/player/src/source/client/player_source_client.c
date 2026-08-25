@@ -99,7 +99,7 @@ static int build_format_ctx(Player *is, DescribeStreamInfo *v,
       ast->time_base = (AVRational){1, a->sample_rate};
 
     is->audio_stream = ast->index; /* 1 */
-    av_log(NULL, AV_LOG_INFO,
+    av_log(NULL, AV_LOG_DEBUG,
            "[ahihi] audio AVStream added: codec=%d rate=%d ch=%d tb=%d/%d\n",
            a->codec_id, a->sample_rate, nb_ch,
            ast->time_base.num, ast->time_base.den);
@@ -189,7 +189,7 @@ static void on_client_data(void *user_data, int32_t stream_index, int64_t pts,
 
     /* RISK #1 diagnostic: log first packet so PTS timebase can be verified. */
     if (atomic_load(&is->stats.in_bytes_v) < 1) {
-      av_log(NULL, AV_LOG_INFO,
+      av_log(NULL, AV_LOG_DEBUG,
              "[ahihi] first video pkt pts=%lld dts=%lld dur=%lld size=%zu key=%d "
              "tb=%d/%d\n",
              (long long)pts, (long long)dts, (long long)duration, size,
@@ -231,7 +231,7 @@ static void on_client_data(void *user_data, int32_t stream_index, int64_t pts,
       last_qlog = now;
       int64_t tmp = av_gettime();
       int64_t age_ms = (av_gettime() - recv_ts) / 1000;
-      av_log(NULL, AV_LOG_INFO,
+      av_log(NULL, AV_LOG_DEBUG,
              "[PKT] videoq=%d pkts/%dKB  audioq=%d pkts/%dKB  pictq=%d/%d  "
              "live_edge_seen=%d is->live_edge=%d recv_ts=%lld age=%lldms tmp =%lld\n",
              is->videoq.nb_packets, (int)(is->videoq.size / 1024),
@@ -251,7 +251,7 @@ static void on_client_data(void *user_data, int32_t stream_index, int64_t pts,
    Python reopen() to reinitialize the decoder with the new codec. */
 static void on_client_codec_change(void *user_data, int new_codec_id) {
   Player *is = (Player *)user_data;
-  av_log(NULL, AV_LOG_INFO,
+  av_log(NULL, AV_LOG_DEBUG,
          "[ahihi] codec changed to %d — stopping client read loop\n", new_codec_id);
   ClientSource *src = (ClientSource *)is->client_source;
   if (src) src->client.running = 0;
@@ -307,7 +307,7 @@ int client_source_read_thread(void *arg) {
   }
   if (v->codec_id <= 0) v->codec_id = src->client.codec_id; /* legacy fallback */
 
-  av_log(NULL, AV_LOG_INFO,
+  av_log(NULL, AV_LOG_DEBUG,
          "[ahihi] describe: video idx=%d codec=%d, audio idx=%d codec=%d rate=%d\n",
          src->video_desc_index, v->codec_id,
          src->audio_desc_index, a ? a->codec_id : -1, a ? a->sample_rate : 0);
