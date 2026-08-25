@@ -392,7 +392,9 @@ void VideoItem::setStatsIntervalMs(int ms) {
 }
 
 void VideoItem::setSpeed(double speed) {
-  speed = qBound(0.5, speed, 2.0);
+  /* Dai hop le lay theo core (player_set_speed -> av_clipd 0.25..4.0).
+   * Kep hep hon core o day chi lam nut 4X cua NavPanel chay o 2x. */
+  speed = qBound(0.25, speed, 4.0);
   if (qFuzzyCompare(m_speed, speed))
     return;
   m_speed = speed;

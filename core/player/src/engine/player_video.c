@@ -501,7 +501,7 @@ void video_refresh(Player *is, double *remaining_time) {
         double wait = is->frame_timer + delay - time;
         *remaining_time = FFMIN(wait, *remaining_time);
         if (wait > 0.040)
-          av_log(NULL, AV_LOG_WARNING,
+          av_log(NULL, AV_LOG_DEBUG,
                  "[VR] frame not due: wait=%.0fms delay=%.0fms pictq=%d vq=%d url=%.50s\n",
                  wait * 1000.0, delay * 1000.0,
                  is->pictq.size, is->videoq.nb_packets,
