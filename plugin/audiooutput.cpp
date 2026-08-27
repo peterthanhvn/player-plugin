@@ -111,10 +111,10 @@ void AudioBridge::push(const PlayerAudioFrame *frame) {
   if (!session || !frame || !frame->data || frame->size <= 0)
     return;
   if (!m_loggedFirstFrame.exchange(true, std::memory_order_relaxed))
-    qInfo() << "[AUDIO-PCM] first frame size=" << frame->size
-            << "rate=" << frame->sample_rate
-            << "channels=" << frame->channels
-            << "format=" << frame->format;
+    PLAYER_DIAGNOSTIC_LOG(PLAYER_LOG_LEVEL_INFO, "audio",
+                     "[AUDIO-PCM] first frame size=%d rate=%d channels=%d format=%d",
+                     frame->size, frame->sample_rate, frame->channels,
+                     frame->format);
   const qint64 latency = session->write(frame->data, frame->size);
   if (auto player = m_player.lock())
     player_set_audio_render_latency_us(player.get(), latency);
@@ -232,10 +232,11 @@ bool AudioOutputManager::openSink(PlayerHandle *handle) {
   m_sink = new QAudioSink(output, audioFormat, this);
   connect(m_sink, &QAudioSink::stateChanged, this,
           [this, freq, channels](QAudio::State state) {
-            qInfo() << "[AUDIO-SINK] state=" << state
-                    << "error=" << (m_sink ? m_sink->error()
-                                                : QAudio::NoError)
-                    << "rate=" << freq << "channels=" << channels;
+            PLAYER_DIAGNOSTIC_LOG(PLAYER_LOG_LEVEL_INFO, "audio",
+                             "[AUDIO-SINK] state=%d error=%d rate=%d channels=%d",
+                             int(state),
+                             int(m_sink ? m_sink->error() : QAudio::NoError),
+                             freq, channels);
           });
   m_sink->setBufferSize(capacity);
   m_sink->setVolume(m_muted ? 0.0 : m_volume / 100.0);
@@ -243,9 +244,10 @@ bool AudioOutputManager::openSink(PlayerHandle *handle) {
   if (m_bridge)
     m_bridge->attach(m_session);
   m_sink->start(m_device);
-  qInfo() << "[AUDIO-SINK] started device=" << output.description()
-          << "rate=" << freq << "channels=" << channels
-          << "buffer=" << m_sink->bufferSize();
+  const QByteArray deviceName = output.description().toUtf8();
+  PLAYER_DIAGNOSTIC_LOG(PLAYER_LOG_LEVEL_INFO, "audio",
+                   "[AUDIO-SINK] started device=%s rate=%d channels=%d buffer=%d",
+                   deviceName.constData(), freq, channels, m_sink->bufferSize());
   m_latencyTimer.start();
   return true;
 }

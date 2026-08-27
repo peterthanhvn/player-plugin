@@ -7,6 +7,7 @@ extern "C" {
 #endif
 
 #include <stdint.h>
+#include <stddef.h>
 #include "player_types.h"
 
 /* ============================================================================
@@ -74,6 +75,48 @@ PLAYER_API void player_global_deinit(void);
  * Default is AV_LOG_ERROR (24) — suppresses HEVC/swscaler warnings.
  */
 PLAYER_API void player_set_log_level(int level);
+
+typedef enum PlayerLogExportState {
+  PLAYER_LOG_EXPORT_STOPPED = 0,
+  PLAYER_LOG_EXPORTING = 1,
+  PLAYER_LOG_EXPORT_STOPPING = 2,
+  PLAYER_LOG_EXPORT_ERROR = 3
+} PlayerLogExportState;
+
+typedef enum PlayerLogLevel {
+  PLAYER_LOG_LEVEL_ERROR = 16,
+  PLAYER_LOG_LEVEL_WARNING = 24,
+  PLAYER_LOG_LEVEL_INFO = 32,
+  PLAYER_LOG_LEVEL_DEBUG = 48
+} PlayerLogLevel;
+
+/* Native diagnostics. Log messages never cross into the host language.
+ * init() keeps a bounded in-memory history and performs no disk I/O.
+ * start_export() dumps that history, then writes new records asynchronously. */
+PLAYER_API int player_log_start_export(const char *utf8_path, int level,
+                                       uint64_t max_file_bytes);
+PLAYER_API void player_log_stop_export(void);
+PLAYER_API int player_log_wait_for_stop(uint32_t timeout_ms);
+PLAYER_API int player_log_get_state(void);
+PLAYER_API uint64_t player_log_dropped_count(void);
+PLAYER_API int player_log_is_available(void);
+/* Mirror native player/FFmpeg diagnostics to the process terminal. This is
+ * independent from file export and performs no Python callbacks. */
+PLAYER_API void player_log_set_console_enabled(int enabled);
+PLAYER_API void player_log_write(int level, const char *component,
+                                 const char *format, ...);
+
+/* Internal/native call sites use this macro so benchmark builds remove the
+ * call and argument evaluation completely. Exported functions remain present
+ * for ABI compatibility when diagnostics are disabled. */
+#ifndef PLAYER_ENABLE_DIAGNOSTIC_LOG
+#define PLAYER_ENABLE_DIAGNOSTIC_LOG 1
+#endif
+#if PLAYER_ENABLE_DIAGNOSTIC_LOG
+#define PLAYER_DIAGNOSTIC_LOG(...) player_log_write(__VA_ARGS__)
+#else
+#define PLAYER_DIAGNOSTIC_LOG(...) ((void)0)
+#endif
 
 /* ============================================================================
  * PLAYER LIFECYCLE

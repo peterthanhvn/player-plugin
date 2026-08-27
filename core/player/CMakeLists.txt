@@ -19,6 +19,7 @@ add_library(player SHARED
     src/engine/player_process.c
     src/engine/player_video.c
     src/engine/player_audio.c
+    src/engine/player_log.c
     src/engine/player_subtitle.c
     src/engine/player_stream.c
     src/engine/clock.c
@@ -41,6 +42,8 @@ add_library(player SHARED
 
 target_compile_definitions(player PRIVATE
     PLAYER_EXPORTS _CRT_SECURE_NO_WARNINGS)
+target_compile_definitions(player PUBLIC
+    PLAYER_ENABLE_DIAGNOSTIC_LOG=$<BOOL:${PLAYER_ENABLE_DIAGNOSTIC_LOG}>)
 target_include_directories(player
     PUBLIC
         $<BUILD_INTERFACE:${PLAYER_CORE_DIR}/include>

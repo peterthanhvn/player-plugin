@@ -5,7 +5,6 @@
 #include "videogeometry.h"
 #include "videonode.h"
 
-#include <QLoggingCategory>
 #include <QMetaObject>
 #include <QPointer>
 #include <QQuickWindow>
@@ -14,8 +13,6 @@
 #include <QtMath>
 
 namespace {
-
-Q_LOGGING_CATEGORY(lcVideoItem, "player.videoitem")
 
 PlayerSourceType parsePlayerSource(const QVariant &value) {
   const int source = value.toInt();
@@ -219,7 +216,8 @@ void VideoItem::setSourceConfig(const QVariantMap &config) {
     m_recording = false;
     m_recordingPath.clear();
     emit recordingChanged();
-    qCWarning(lcVideoItem) << "recording dropped: source changed mid-recording";
+    PLAYER_DIAGNOSTIC_LOG(PLAYER_LOG_LEVEL_WARNING, "videoitem",
+                     "recording dropped: source changed mid-recording");
   }
   emit playbackPositionChanged();
   openCurrentSource();
@@ -424,13 +422,15 @@ bool VideoItem::startRecording(const QString &path) {
       result = player_start_recording(lease.get(), utf8.constData());
   }
   if (result != 0) {
-    qCWarning(lcVideoItem) << "startRecording failed" << path;
+    PLAYER_DIAGNOSTIC_LOG(PLAYER_LOG_LEVEL_WARNING, "videoitem",
+                     "startRecording failed path=%s", utf8.constData());
     return false;
   }
   m_recordingPath = path;
   m_recording = true;
   emit recordingChanged();
-  qCInfo(lcVideoItem) << "recording started" << path;
+  PLAYER_DIAGNOSTIC_LOG(PLAYER_LOG_LEVEL_INFO, "videoitem",
+                   "recording started path=%s", utf8.constData());
   return true;
 }
 
@@ -447,7 +447,9 @@ QString VideoItem::stopRecording() {
   m_recordingPath.clear();
   m_recording = false;
   emit recordingChanged();
-  qCInfo(lcVideoItem) << "recording stopped" << path << "ok" << ok;
+  const QByteArray utf8 = path.toUtf8();
+  PLAYER_DIAGNOSTIC_LOG(PLAYER_LOG_LEVEL_INFO, "videoitem",
+                   "recording stopped path=%s ok=%d", utf8.constData(), int(ok));
   /* Tra ve duong dan de UI hien ten file; rong = that bai. */
   return ok ? path : QString();
 }
@@ -709,10 +711,12 @@ QSGNode *VideoItem::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
    * nhưng màn hình đen" không phân biệt được với "chưa có frame nào về". */
   if (!m_firstFrameLogged) {
     m_firstFrameLogged = true;
-    qInfo("[VI_FIRST_FRAME] url=%s seq=%llu size=%dx%d fmt=%d backend=%s",
-          qPrintable(m_openRequest.url), (unsigned long long)info.seq,
-          info.width, info.height, int(info.format),
-          qPrintable(m_handle.decodeBackend()));
+    const QByteArray url = m_openRequest.url.toUtf8();
+    const QByteArray backend = m_handle.decodeBackend().toUtf8();
+    // PLAYER_DIAGNOSTIC_LOG(PLAYER_LOG_LEVEL_INFO, "videoitem",
+    //                  "[VI_FIRST_FRAME] url=%s seq=%llu size=%dx%d fmt=%d backend=%s",
+    //                  url.constData(), (unsigned long long)info.seq,
+    //                  info.width, info.height, int(info.format), backend.constData());
   }
 
   if (info.format == PLAYER_PIX_BGRA) {

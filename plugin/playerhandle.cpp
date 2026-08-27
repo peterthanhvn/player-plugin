@@ -437,11 +437,11 @@ void PlayerHandle::startPendingOpen() {
         const bool fastPath = sameMedia && samePipeline &&
                               (activeState || playbackEnded);
 
-        qInfo().nospace()
-            << "[PLAYER_OPEN_PATH] player=" << playerInstanceId
-            << " generation=" << gen
-            << " path=" << (fastPath ? "fast" : "full")
-            << " url=" << config.request.url;
+        // qInfo().nospace()
+        //     << "[PLAYER_OPEN_PATH] player=" << playerInstanceId
+        //     << " generation=" << gen
+        //     << " path=" << (fastPath ? "fast" : "full")
+        //     << " url=" << config.request.url;
 
         if (!fastPath) {
           /* Chỉ teardown khi source/pipeline thực sự đổi hoặc stream cũ không

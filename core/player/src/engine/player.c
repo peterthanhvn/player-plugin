@@ -1,5 +1,6 @@
 
 #include "player_private.h"
+#include "player_log.h"
 #include <libavutil/log.h>
 #include <libavutil/opt.h>
 #include <math.h>
@@ -116,6 +117,9 @@ static void player_init_libxml2(void) {
    * other cameras parse -> crash. Turn it into a no-op so libxml2 stays up for the whole
    * process (freed by the OS at exit). */
   player_patch_ret(player_libxml2_sym("xmlCleanupParser"));
+  /* This function is protected by InitOnce/pthread_once, so native logging
+   * initialization is safe even when many cameras create players together. */
+  player_log_init(0);
 }
 
 /* pthread_once: runs player_init_libxml2 exactly once even if many players are created
@@ -160,6 +164,10 @@ void player_global_deinit(void) {
     return;
 
   avformat_network_deinit();
+  /* Logger storage is process-lifetime, like the libxml state protected by
+   * g_xml_once. Quiesce disk export but keep buffers valid for a later init. */
+  player_log_stop_export();
+  player_log_wait_for_stop(3000);
   g_initialized = 0;
 }
 
@@ -548,4 +556,11 @@ uint64_t player_latest_seq(Player *player) {
   return player ? frame_slot_seq(&player->frame_slot) : 0;
 }
 
-void player_set_log_level(int level) { av_log_set_level(level); }
+void player_set_log_level(int level) {
+#if PLAYER_ENABLE_DIAGNOSTIC_LOG
+  av_log_set_level(level);
+#else
+  (void)level;
+  av_log_set_level(AV_LOG_QUIET);
+#endif
+}
