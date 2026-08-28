@@ -5,6 +5,48 @@
 
 #include <string.h>
 
+static void test_sticky_runtime_fallback(void) {
+  const AVCodec *codec = avcodec_find_decoder(AV_CODEC_ID_H264);
+  CHECK(codec != NULL);
+
+  AVCodecContext *context = avcodec_alloc_context3(codec);
+  CHECK(context != NULL);
+  context->width = 640;
+  context->height = 360;
+
+  HwDecoder *hw = hw_decoder_create();
+  CHECK(hw != NULL);
+  hw_decoder_set_mode(hw, PLAYER_DECODE_MODE_AUTO);
+
+  const double cost = 640.0 * 360.0 * 30.0 / 1000000.0;
+  decode_scheduler_configure(32.0, cost);
+  CHECK(hw_decoder_configure(hw, context, codec, 30.0) == 0);
+  CHECK(context->get_format != NULL);
+
+  const enum AVPixelFormat first_choices[] = {
+      AV_PIX_FMT_D3D11, AV_PIX_FMT_YUV420P, AV_PIX_FMT_NONE};
+  CHECK(context->get_format(context, first_choices) == AV_PIX_FMT_D3D11);
+
+  /* This is how FFmpeg calls get_format again after hwaccel_init() rejects
+   * D3D11: the failed format is absent from this invocation's local list. */
+  const enum AVPixelFormat fallback_choices[] = {
+      AV_PIX_FMT_YUV420P, AV_PIX_FMT_NONE};
+  CHECK(context->get_format(context, fallback_choices) == AV_PIX_FMT_YUV420P);
+  CHECK(hw_decoder_backend(hw) == PLAYER_DECODE_SOFTWARE);
+
+  /* A later codec reconfiguration restores the full format list. The session
+   * must remain software instead of retrying D3D11 without a reservation. */
+  CHECK(context->get_format(context, first_choices) == AV_PIX_FMT_YUV420P);
+  CHECK(hw_decoder_backend(hw) == PLAYER_DECODE_SOFTWARE);
+
+  /* Runtime fallback released the hardware admission exactly once. */
+  CHECK(decode_scheduler_reserve_hardware(cost) == 1);
+  decode_scheduler_release_hardware(cost);
+
+  hw_decoder_destroy(hw);
+  avcodec_free_context(&context);
+}
+
 int main(void) {
   decode_scheduler_configure(32.0, 1000.0);
   CHECK(decode_scheduler_software_weight(3840, 2160, 30.0) > 7.99);
@@ -35,5 +77,7 @@ int main(void) {
   char reason[192];
   CHECK(hw_decoder_fallback_reason(hw, reason, sizeof(reason)) == 0);
   hw_decoder_destroy(hw);
+
+  test_sticky_runtime_fallback();
   TEST_MAIN_END();
 }
