@@ -397,6 +397,9 @@ struct Player {
    * doc no de biet vidclk con dang tin hay dang ngoai suy chay khong — xem
    * get_video_frame() va FRAMEDROP_CLOCK_STALE_US. */
   int64_t vidclk_set_us;
+  /* Lifecycle diagnostics: report a render/decode stall once, then report
+   * recovery when frames start being displayed again. */
+  int video_stall_reported;
 
   /* Clocks */
   Clock audclk;

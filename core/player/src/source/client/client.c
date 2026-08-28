@@ -313,7 +313,7 @@ void handle_packet(Client *c, PacketHeader *hdr, uint8_t *payload) {
     char *json = (char *)malloc(hdr->length + 1);
     memcpy(json, payload, hdr->length);
     json[hdr->length] = '\0';
-    PLAYER_DIAGNOSTIC_LOG(PLAYER_LOG_LEVEL_INFO, "client", "[STATE] %s", json);
+    PLAYER_DIAGNOSTIC_LOG(PLAYER_LOG_LEVEL_INFO, "client", "id %s [STATE] %s", c->id, json);
 
     /* readerConnected=false means camera is down — nothing to do. */
     int reader_connected = json_get_bool(json, "readerConnected");

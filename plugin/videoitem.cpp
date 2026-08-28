@@ -39,6 +39,11 @@ VideoItem::VideoItem(QQuickItem *parent) : QQuickItem(parent) {
   connect(&m_disconnectDebounce, &QTimer::timeout, this, [this] {
     if (m_cameraState != QStringLiteral("DISCONNECTED"))
       return;
+    const QByteArray url = m_openRequest.url.toUtf8();
+    PLAYER_DIAGNOSTIC_LOG(
+        PLAYER_LOG_LEVEL_WARNING, "lifecycle",
+        "camera disconnect confirmed; reconnect suspended url=%.160s",
+        url.constData());
     m_reconnectTimer.stop();
     AudioOutputManager::instance()->deactivate(&m_handle);
     m_keepLastFrame.store(true);
@@ -314,7 +319,16 @@ void VideoItem::setCameraState(const QString &state) {
   if (m_cameraState == next)
     return;
 
+  const QString previous = m_cameraState;
   m_cameraState = next;
+  const QByteArray previousUtf8 = previous.toUtf8();
+  const QByteArray nextUtf8 = next.toUtf8();
+  const QByteArray url = m_openRequest.url.toUtf8();
+  PLAYER_DIAGNOSTIC_LOG(
+      PLAYER_LOG_LEVEL_INFO, "lifecycle",
+      "camera state=%s->%s player_state=%d url=%.160s",
+      previousUtf8.constData(), nextUtf8.constData(),
+      int(m_handle.state()), url.constData());
   emit cameraStateChanged();
 
   if (next == QStringLiteral("DISCONNECTED")) {
@@ -353,7 +367,13 @@ void VideoItem::scheduleReconnect(bool resetBackoff) {
   const int count = int(sizeof(delays) / sizeof(delays[0]));
   const int index = qMin(m_reconnectAttempt, count - 1);
   const int jitter = int(QRandomGenerator::global()->bounded(501u));
-  m_reconnectTimer.start(delays[index] + jitter);
+  const int delay = delays[index] + jitter;
+  const QByteArray url = m_openRequest.url.toUtf8();
+  PLAYER_DIAGNOSTIC_LOG(
+      PLAYER_LOG_LEVEL_WARNING, "lifecycle",
+      "reconnect scheduled attempt=%d delay_ms=%d player_state=%d url=%.160s",
+      m_reconnectAttempt + 1, delay, int(m_handle.state()), url.constData());
+  m_reconnectTimer.start(delay);
 }
 
 void VideoItem::attemptReconnect() {
@@ -361,6 +381,11 @@ void VideoItem::attemptReconnect() {
     return;
 
   ++m_reconnectAttempt;
+  const QByteArray url = m_openRequest.url.toUtf8();
+  PLAYER_DIAGNOSTIC_LOG(
+      PLAYER_LOG_LEVEL_WARNING, "lifecycle",
+      "reconnect attempt=%d player_state=%d url=%.160s",
+      m_reconnectAttempt, int(m_handle.state()), url.constData());
   m_keepLastFrame.store(true);
   /* Core finalizes the old remux segment inside player_reopen(); reflect that
    * transition immediately so QML never claims recording survived reconnect. */

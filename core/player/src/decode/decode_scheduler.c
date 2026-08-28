@@ -36,7 +36,7 @@ void decode_scheduler_release(DecodeWorkClass kind, double weight) {
   if (weight <= 0.0) weight = 1.0;
   g_software_used -= weight;
   if (g_software_used < 0.0) g_software_used = 0.0;
-  WakeAllConditionVariable(&g_cond);
+  WakeConditionVariable(&g_cond);
   ReleaseSRWLockExclusive(&g_lock);
 }
 

@@ -512,8 +512,9 @@ static int decode_interrupt_cb(void *ctx) {
     int64_t elapsed_ms = (av_gettime_relative() - is->open_start_time) / 1000;
     if (elapsed_ms > is->config.timeout_ms) {
       av_log(NULL, AV_LOG_ERROR,
-             "Connection timeout: open/probe took %lld ms (limit=%d ms)\n",
-             (long long)elapsed_ms, is->config.timeout_ms);
+             "[LIFECYCLE] open timeout player=%p elapsed=%lldms limit=%dms url=%.160s\n",
+             (void *)is, (long long)elapsed_ms, is->config.timeout_ms,
+             is->filename ? is->filename : "(none)");
       player_set_state(is, PLAYER_STATE_ERROR);
       is->read_abort_request = 1;
       return 1;
@@ -528,8 +529,9 @@ static int decode_interrupt_cb(void *ctx) {
     int64_t elapsed_ms = (av_gettime_relative() - is->last_read_time) / 1000;
     if (elapsed_ms > is->config.timeout_ms) {
       av_log(NULL, AV_LOG_ERROR,
-             "Network timeout: no data for %lld ms (limit=%d ms)\n",
-             (long long)elapsed_ms, is->config.timeout_ms);
+             "[LIFECYCLE] network stall player=%p no_data=%lldms limit=%dms url=%.160s\n",
+             (void *)is, (long long)elapsed_ms, is->config.timeout_ms,
+             is->filename ? is->filename : "(none)");
       player_set_state(is, PLAYER_STATE_ERROR);
       is->read_abort_request = 1; /* use read_abort_request so process_thread
                                    * is not affected and reopen can succeed */
@@ -596,6 +598,9 @@ int avformat_source_read_thread(void *arg) {
     ret = -1;
     goto fail;
   }
+  PLAYER_DIAGNOSTIC_LOG(PLAYER_LOG_LEVEL_INFO, "lifecycle",
+                        "player=%p input opened url=%.160s", (void *)is,
+                        is->filename ? is->filename : "(none)");
   if (scan_all_pmts_set)
     av_dict_set(&format_opts, "scan_all_pmts", NULL, AV_DICT_MATCH_CASE);
 
@@ -695,6 +700,11 @@ int avformat_source_read_thread(void *arg) {
     goto fail;
 
   player_set_state(is, PLAYER_STATE_PLAYING);
+  PLAYER_DIAGNOSTIC_LOG(
+      PLAYER_LOG_LEVEL_INFO, "lifecycle",
+      "player=%p stream ready realtime=%d video=%d audio=%d url=%.160s",
+      (void *)is, is->realtime, is->video_stream, is->audio_stream,
+      is->filename ? is->filename : "(none)");
 
   /* Perform initial seek if requested */
   if (is->seek_time > 0) {

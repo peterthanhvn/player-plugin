@@ -76,6 +76,7 @@ static void player_reset_stream_state(Player *p) {
   p->softcatch_active        = 0;
   p->vpkt_count              = 0;
   p->vidclk_set_us           = 0;
+  p->video_stall_reported    = 0;
   p->force_refresh           = 0;
   p->audio_pace_start        = 0;
   p->audio_pace_bytes        = 0;
@@ -91,6 +92,8 @@ int player_open(Player *player, const char *url, double seek_time,
   /* url == NULL means "clear the current stream": tear down any active
    * playback, forget the old URL, and report STOPPED. */
   if (!url) {
+    PLAYER_DIAGNOSTIC_LOG(PLAYER_LOG_LEVEL_INFO, "lifecycle",
+                          "player=%p clear requested", (void *)player);
     av_log(NULL, AV_LOG_ERROR,
            "player_open: url=NULL — clearing current stream\n");
     if (player->ic || player->read_tid || player->process_tid)
@@ -99,6 +102,11 @@ int player_open(Player *player, const char *url, double seek_time,
     player_set_state(player, PLAYER_STATE_STOPPED);  
     return PLAYER_STATE_STOPPED;
   }
+
+  PLAYER_DIAGNOSTIC_LOG(
+      PLAYER_LOG_LEVEL_INFO, "lifecycle",
+      "player=%p open requested source=%d url_source=%d seek=%.3f url=%.160s",
+      (void *)player, (int)source, (int)url_source, seek_time, url);
 
   /* The previous source may have left an unconsumed frame in the persistent
    * slot. Allow one fresh publication for duplicate seek or full reopen. */
@@ -231,6 +239,9 @@ int player_open(Player *player, const char *url, double seek_time,
     goto fail;
   }
   player_play(player);
+  PLAYER_DIAGNOSTIC_LOG(PLAYER_LOG_LEVEL_INFO, "lifecycle",
+                        "player=%p worker threads started url=%.160s",
+                        (void *)player, player->filename);
   return 0;
 
 fail:
@@ -241,9 +252,12 @@ fail:
 }
 
 void player_stop(Player *player) {
-  av_log(NULL, AV_LOG_DEBUG, "player_stop\n");
   if (!player)
     return;
+  PLAYER_DIAGNOSTIC_LOG(PLAYER_LOG_LEVEL_INFO, "lifecycle",
+                        "player=%p stop requested state=%d url=%.160s",
+                        (void *)player, (int)player->state,
+                        player->filename ? player->filename : "(none)");
   if (player->ic || player->read_tid || player->process_tid) {
     stream_close(player);
   }
@@ -260,6 +274,11 @@ int player_reopen(Player *player, const char *url, double seek_time) {
       !player->videoq.mutex || !player->audioq.mutex ||
       !player->subtitleq.mutex)
     return AVERROR(EINVAL);
+
+  PLAYER_DIAGNOSTIC_LOG(PLAYER_LOG_LEVEL_INFO, "lifecycle",
+                        "player=%p reconnect begin seek=%.3f url=%.160s",
+                        (void *)player, seek_time,
+                        url ? url : player->filename);
 
   if (url) {
     new_filename = av_strdup(url);
@@ -351,5 +370,10 @@ done:
   player->reopening = 0;
   ffp_cond_broadcast(player->continue_read_thread);
   ffp_mutex_unlock(player->wait_mutex);
+  PLAYER_DIAGNOSTIC_LOG(
+      ret < 0 ? PLAYER_LOG_LEVEL_ERROR : PLAYER_LOG_LEVEL_INFO, "lifecycle",
+      "player=%p reconnect end result=%d state=%d url=%.160s",
+      (void *)player, ret, (int)player->state,
+      player->filename ? player->filename : "(none)");
   return ret;
 }
