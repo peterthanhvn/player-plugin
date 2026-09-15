@@ -18,8 +18,6 @@ typedef struct ClientSource {
   int audio_desc_index; /* index into describe->streams of the chosen audio; -1 if none */
   int live_edge_seen;   /* enqueue-side latch: the one-shot live-edge packet arrived;
                          * audio before it is backlog and dropped */
-  int video_started;    /* da nhan duoc keyframe dau tien chua — xem
-                         * on_client_data(); truoc do moi packet video deu bo */
 } ClientSource;
 
 /* Build a synthetic AVFormatContext with a video stream and (optionally) an
@@ -139,21 +137,7 @@ static void on_client_data(void *user_data, int32_t stream_index, int64_t pts,
    * so audio only plays from the live edge onward. */
   if (is_audio && !src->live_edge_seen) return;
 
-  /* Video: PHAI bat dau tu mot keyframe.
-   *
-   * Cache cua server bat dau o GIUA GOP, nen packet video dau tien thuong
-   * khong phai keyframe. Nap thang vao decoder thi no phai giai ma frame P/B
-   * tham chieu ve anh chua bao gio duoc gui; FFmpeg khong bao loi ma lang le
-   * dap mot khung xam vao DPB (hevc_refs.c: generate_missing_ref, dat
-   * frame->flags = 0 nen decode_error_flags van sach) => vai giay dau hinh bi
-   * xuoc ma khong co cach nao loc ra duoc.
-   *
-   * Bo den keyframe dau tien la du: tu do decoder co diem tua sach. */
-  if (is_video && !src->video_started) {
-    if (!(flags & DATA_FLAG_KEYFRAME))
-      return;
-    src->video_started = 1;
-  }
+
 
 
   AVPacket *pkt = av_packet_alloc();

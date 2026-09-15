@@ -1,7 +1,34 @@
 #include "planetexture.h"
 
+#include "player.h"
+
 #include <cstring>
 #include <d3d11.h>
+
+namespace {
+enum RenderError : uint32_t {
+  InvalidPlane       = 1u << 0,
+  InvalidNativeFrame = 1u << 1,
+  MissingDevice      = 1u << 2,
+  VideoDeviceQuery   = 1u << 3,
+  VideoContextQuery  = 1u << 4,
+  EnumeratorCreate   = 1u << 5,
+  ProcessorCreate    = 1u << 6,
+  OutputCreate       = 1u << 7,
+  OutputViewCreate   = 1u << 8,
+  RhiWrapCreate      = 1u << 9,
+  InputViewCreate    = 1u << 10,
+  ProcessorBlt       = 1u << 11,
+  RhiTextureCreate   = 1u << 12,
+};
+
+bool logOnce(uint32_t &mask, uint32_t bit) {
+  if (mask & bit)
+    return false;
+  mask |= bit;
+  return true;
+}
+} // namespace
 
 struct PlaneTexture::NativeVideo {
   ID3D11Texture2D *input = nullptr;
@@ -45,8 +72,14 @@ qint64 PlaneTexture::comparisonKey() const {
 
 void PlaneTexture::setPlane(const uchar *data, int stride, const QSize &size,
                             QRhiTexture::Format format) {
-  if (!data || size.isEmpty() || stride <= 0)
+  if (!data || size.isEmpty() || stride <= 0) {
+    if (logOnce(m_loggedErrors, InvalidPlane))
+      PLAYER_DIAGNOSTIC_LOG(
+          PLAYER_LOG_LEVEL_ERROR, "render",
+          "[RENDER_ERROR] invalid software plane data=%p stride=%d size=%dx%d format=%d",
+          data, stride, size.width(), size.height(), int(format));
     return;
+  }
   if (m_native) {
     delete m_native;
     m_native = nullptr;
@@ -66,8 +99,14 @@ void PlaneTexture::setPlane(const uchar *data, int stride, const QSize &size,
 
   const int packedStride = m_size.width() * bytesPerPixel(m_format);
 
-  if (stride < packedStride)
-    return; /* nguồn hỏng: một dòng không đủ dữ liệu */
+  if (stride < packedStride) {
+    if (logOnce(m_loggedErrors, InvalidPlane))
+      PLAYER_DIAGNOSTIC_LOG(
+          PLAYER_LOG_LEVEL_ERROR, "render",
+          "[RENDER_ERROR] software plane stride too small stride=%d required=%d size=%dx%d format=%d",
+          stride, packedStride, size.width(), size.height(), int(format));
+    return;
+  }
 
   m_data   = data;
   m_stride = stride;
@@ -77,8 +116,15 @@ void PlaneTexture::setPlane(const uchar *data, int stride, const QSize &size,
 void PlaneTexture::setNativeNv12(void *texture, unsigned int slice,
                                  const QSize &sourceSize,
                                  const QSize &outputSize) {
-  if (!texture || sourceSize.isEmpty() || outputSize.isEmpty())
+  if (!texture || sourceSize.isEmpty() || outputSize.isEmpty()) {
+    if (logOnce(m_loggedErrors, InvalidNativeFrame))
+      PLAYER_DIAGNOSTIC_LOG(
+          PLAYER_LOG_LEVEL_ERROR, "render",
+          "[RENDER_ERROR] invalid D3D11 frame texture=%p slice=%u source=%dx%d output=%dx%d",
+          texture, slice, sourceSize.width(), sourceSize.height(),
+          outputSize.width(), outputSize.height());
     return;
+  }
   if (m_native && (m_nativeSourceSize != sourceSize || m_size != outputSize)) {
     delete m_native;
     m_native = nullptr;
@@ -102,15 +148,44 @@ void PlaneTexture::setNativeNv12(void *texture, unsigned int slice,
 }
 
 void PlaneTexture::commitTextureOperations(QRhi *rhi, QRhiResourceUpdateBatch *batch) {
+  if (!rhi) {
+    if (logOnce(m_loggedErrors, RhiTextureCreate))
+      PLAYER_DIAGNOSTIC_LOG(PLAYER_LOG_LEVEL_ERROR, "render",
+                            "[RENDER_ERROR] QRhi is null during texture commit");
+    return;
+  }
   if (m_native && m_native->input) {
     if (!m_native->output) {
       m_native->input->GetDevice(&m_native->device);
-      if (FAILED(m_native->device->QueryInterface(IID_PPV_ARGS(&m_native->videoDevice))))
+      if (!m_native->device) {
+        if (logOnce(m_loggedErrors, MissingDevice))
+          PLAYER_DIAGNOSTIC_LOG(PLAYER_LOG_LEVEL_ERROR, "render",
+                                "[RENDER_ERROR] D3D11 input texture has no device");
         return;
+      }
+      HRESULT hr = m_native->device->QueryInterface(IID_PPV_ARGS(&m_native->videoDevice));
+      if (FAILED(hr)) {
+        if (logOnce(m_loggedErrors, VideoDeviceQuery))
+          PLAYER_DIAGNOSTIC_LOG(
+              PLAYER_LOG_LEVEL_ERROR, "render",
+              "[RENDER_ERROR] QueryInterface(ID3D11VideoDevice) failed hr=0x%08lx removed=0x%08lx",
+              (unsigned long)hr,
+              (unsigned long)m_native->device->GetDeviceRemovedReason());
+        return;
+      }
       ID3D11DeviceContext *context = nullptr;
       m_native->device->GetImmediateContext(&context);
-      if (FAILED(context->QueryInterface(IID_PPV_ARGS(&m_native->videoContext)))) {
-        context->Release();
+      hr = context ? context->QueryInterface(IID_PPV_ARGS(&m_native->videoContext))
+                   : E_POINTER;
+      if (FAILED(hr)) {
+        if (context)
+          context->Release();
+        if (logOnce(m_loggedErrors, VideoContextQuery))
+          PLAYER_DIAGNOSTIC_LOG(
+              PLAYER_LOG_LEVEL_ERROR, "render",
+              "[RENDER_ERROR] QueryInterface(ID3D11VideoContext) failed hr=0x%08lx removed=0x%08lx",
+              (unsigned long)hr,
+              (unsigned long)m_native->device->GetDeviceRemovedReason());
         return;
       }
       context->Release();
@@ -125,11 +200,30 @@ void PlaneTexture::commitTextureOperations(QRhi *rhi, QRhiResourceUpdateBatch *b
       content.OutputWidth = UINT(m_size.width());
       content.OutputHeight = UINT(m_size.height());
       content.Usage = D3D11_VIDEO_USAGE_PLAYBACK_NORMAL;
-      if (FAILED(m_native->videoDevice->CreateVideoProcessorEnumerator(
-              &content, &m_native->enumerator)) ||
-          FAILED(m_native->videoDevice->CreateVideoProcessor(
-              m_native->enumerator, 0, &m_native->processor)))
+      hr = m_native->videoDevice->CreateVideoProcessorEnumerator(
+          &content, &m_native->enumerator);
+      if (FAILED(hr)) {
+        if (logOnce(m_loggedErrors, EnumeratorCreate))
+          PLAYER_DIAGNOSTIC_LOG(
+              PLAYER_LOG_LEVEL_ERROR, "render",
+              "[RENDER_ERROR] CreateVideoProcessorEnumerator failed hr=0x%08lx removed=0x%08lx source=%dx%d output=%dx%d",
+              (unsigned long)hr,
+              (unsigned long)m_native->device->GetDeviceRemovedReason(),
+              m_nativeSourceSize.width(), m_nativeSourceSize.height(),
+              m_size.width(), m_size.height());
         return;
+      }
+      hr = m_native->videoDevice->CreateVideoProcessor(
+          m_native->enumerator, 0, &m_native->processor);
+      if (FAILED(hr)) {
+        if (logOnce(m_loggedErrors, ProcessorCreate))
+          PLAYER_DIAGNOSTIC_LOG(
+              PLAYER_LOG_LEVEL_ERROR, "render",
+              "[RENDER_ERROR] CreateVideoProcessor failed hr=0x%08lx removed=0x%08lx",
+              (unsigned long)hr,
+              (unsigned long)m_native->device->GetDeviceRemovedReason());
+        return;
+      }
 
       D3D11_TEXTURE2D_DESC outputDesc = {};
       outputDesc.Width = UINT(m_size.width());
@@ -140,20 +234,43 @@ void PlaneTexture::commitTextureOperations(QRhi *rhi, QRhiResourceUpdateBatch *b
       outputDesc.SampleDesc.Count = 1;
       outputDesc.Usage = D3D11_USAGE_DEFAULT;
       outputDesc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
-      if (FAILED(m_native->device->CreateTexture2D(
-              &outputDesc, nullptr, &m_native->output)))
+      hr = m_native->device->CreateTexture2D(
+          &outputDesc, nullptr, &m_native->output);
+      if (FAILED(hr)) {
+        if (logOnce(m_loggedErrors, OutputCreate))
+          PLAYER_DIAGNOSTIC_LOG(
+              PLAYER_LOG_LEVEL_ERROR, "render",
+              "[RENDER_ERROR] CreateTexture2D(render output) failed hr=0x%08lx removed=0x%08lx size=%ux%u",
+              (unsigned long)hr,
+              (unsigned long)m_native->device->GetDeviceRemovedReason(),
+              outputDesc.Width, outputDesc.Height);
         return;
+      }
 
       D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC viewDesc = {};
       viewDesc.ViewDimension = D3D11_VPOV_DIMENSION_TEXTURE2D;
-      if (FAILED(m_native->videoDevice->CreateVideoProcessorOutputView(
-              m_native->output, m_native->enumerator, &viewDesc,
-              &m_native->outputView)))
+      hr = m_native->videoDevice->CreateVideoProcessorOutputView(
+          m_native->output, m_native->enumerator, &viewDesc,
+          &m_native->outputView);
+      if (FAILED(hr)) {
+        if (logOnce(m_loggedErrors, OutputViewCreate))
+          PLAYER_DIAGNOSTIC_LOG(
+              PLAYER_LOG_LEVEL_ERROR, "render",
+              "[RENDER_ERROR] CreateVideoProcessorOutputView failed hr=0x%08lx removed=0x%08lx",
+              (unsigned long)hr,
+              (unsigned long)m_native->device->GetDeviceRemovedReason());
         return;
+      }
 
       m_texture = rhi->newTexture(QRhiTexture::BGRA8, m_size);
       if (!m_texture->createFrom(
               {quint64(reinterpret_cast<quintptr>(m_native->output)), 0})) {
+        if (logOnce(m_loggedErrors, RhiWrapCreate))
+          PLAYER_DIAGNOSTIC_LOG(
+              PLAYER_LOG_LEVEL_ERROR, "render",
+              "[RENDER_ERROR] QRhi createFrom(D3D11 texture) failed removed=0x%08lx size=%dx%d",
+              (unsigned long)m_native->device->GetDeviceRemovedReason(),
+              m_size.width(), m_size.height());
         delete m_texture;
         m_texture = nullptr;
         return;
@@ -164,9 +281,18 @@ void PlaneTexture::commitTextureOperations(QRhi *rhi, QRhiResourceUpdateBatch *b
     inputDesc.ViewDimension = D3D11_VPIV_DIMENSION_TEXTURE2D;
     inputDesc.Texture2D.ArraySlice = m_native->slice;
     ID3D11VideoProcessorInputView *inputView = nullptr;
-    if (FAILED(m_native->videoDevice->CreateVideoProcessorInputView(
-            m_native->input, m_native->enumerator, &inputDesc, &inputView)))
+    HRESULT hr = m_native->videoDevice->CreateVideoProcessorInputView(
+        m_native->input, m_native->enumerator, &inputDesc, &inputView);
+    if (FAILED(hr)) {
+      if (logOnce(m_loggedErrors, InputViewCreate))
+        PLAYER_DIAGNOSTIC_LOG(
+            PLAYER_LOG_LEVEL_ERROR, "render",
+            "[RENDER_ERROR] CreateVideoProcessorInputView failed hr=0x%08lx removed=0x%08lx slice=%u",
+            (unsigned long)hr,
+            (unsigned long)m_native->device->GetDeviceRemovedReason(),
+            m_native->slice);
       return;
+    }
 
     const RECT sourceRect = {0, 0, m_nativeSourceSize.width(),
                              m_nativeSourceSize.height()};
@@ -180,9 +306,19 @@ void PlaneTexture::commitTextureOperations(QRhi *rhi, QRhiResourceUpdateBatch *b
     D3D11_VIDEO_PROCESSOR_STREAM stream = {};
     stream.Enable = TRUE;
     stream.pInputSurface = inputView;
-    m_native->videoContext->VideoProcessorBlt(
+    hr = m_native->videoContext->VideoProcessorBlt(
         m_native->processor, m_native->outputView, 0, 1, &stream);
     inputView->Release();
+    if (FAILED(hr)) {
+      if (logOnce(m_loggedErrors, ProcessorBlt))
+        PLAYER_DIAGNOSTIC_LOG(
+            PLAYER_LOG_LEVEL_ERROR, "render",
+            "[RENDER_ERROR] VideoProcessorBlt failed hr=0x%08lx removed=0x%08lx slice=%u",
+            (unsigned long)hr,
+            (unsigned long)m_native->device->GetDeviceRemovedReason(),
+            m_native->slice);
+      return;
+    }
     m_dirty = false;
     return;
   }
@@ -193,6 +329,11 @@ void PlaneTexture::commitTextureOperations(QRhi *rhi, QRhiResourceUpdateBatch *b
   if (!m_texture) {
     m_texture = rhi->newTexture(m_format, m_size, 1);
     if (!m_texture || !m_texture->create()) {
+      if (logOnce(m_loggedErrors, RhiTextureCreate))
+        PLAYER_DIAGNOSTIC_LOG(
+            PLAYER_LOG_LEVEL_ERROR, "render",
+            "[RENDER_ERROR] QRhi software texture creation failed size=%dx%d format=%d",
+            m_size.width(), m_size.height(), int(m_format));
       delete m_texture;
       m_texture = nullptr;
       return;

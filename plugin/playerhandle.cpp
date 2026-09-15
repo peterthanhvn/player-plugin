@@ -296,8 +296,10 @@ void PlayerHandle::open(const PlayerOpenRequest &request) {
 }
 
 void PlayerHandle::reopen() {
+  /* Không gate bằng isRealtime(): cờ đó chỉ có sau lần mở thành công, và lease
+   * bị ẩn trong lúc open đang chạy. */
   if (!m_hasAppliedConfig || m_appliedConfig.request.url.isEmpty() ||
-      !isRealtime())
+      m_appliedConfig.request.urlSource == URL_SOURCE_VIDEOPLAYBACK)
     return;
 
   ++m_generation;

@@ -485,7 +485,7 @@ void video_refresh(Player *is, double *remaining_time) {
                      (long long)pipeline_ms, is->videoq.nb_packets);
             }
             double excess = FFMIN((double)(pipeline_ms - 700) / 1400.0, 1.0);
-            delay *= (1.0 - excess * 0.3);  /* 0 %→ 30 % speedup */
+            delay *= (1.0 - excess * 0.15);  /* 0 %→ 30 % speedup */
             if (delay < 0.0) delay = 0.0;
           } else if (is->softcatch_active && pipeline_ms < 500) {
             is->softcatch_active = 0;

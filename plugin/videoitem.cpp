@@ -53,6 +53,10 @@ VideoItem::VideoItem(QQuickItem *parent) : QQuickItem(parent) {
 
   connect(&m_handle, &PlayerHandle::stateChanged, this,
           [this](PlayerState playerState) {
+    PLAYER_DIAGNOSTIC_LOG(
+        PLAYER_LOG_LEVEL_INFO, "lifecycle",
+        "stateChanged=%d",
+        int(playerState));
     if (playerState == PLAYER_STATE_EOF ||
         playerState == PLAYER_STATE_ERROR ||
         playerState == PLAYER_STATE_STOPPED ||
@@ -210,6 +214,7 @@ void VideoItem::setSourceConfig(const QVariantMap &config) {
    * tới khi luồng mới có frame đầu, thay vì chớp trắng. */
   m_keepLastFrame.store(!m_openRequest.url.isEmpty());
   m_firstFrameLogged = false;
+  m_unsupportedFrameLogged = false;
   m_positionSeq = 0;
   m_pendingPositionSeq.store(0);
   m_position = 0.0;
@@ -246,6 +251,7 @@ void VideoItem::setHardwareDecode(bool enabled) {
   if (!m_openRequest.url.isEmpty()) {
     m_keepLastFrame.store(true);
     m_firstFrameLogged = false;
+    m_unsupportedFrameLogged = false;
     m_positionSeq = 0;
     m_pendingPositionSeq.store(0);
     m_position = 0.0;
@@ -350,7 +356,10 @@ bool VideoItem::reconnectEligible() const {
   if (m_cameraState != QStringLiteral("CONNECTED") ||
       m_openRequest.url.isEmpty())
     return false;
-  if (!m_handle.isRealtime())
+  /* Gate theo ý định của request, không theo player_is_realtime(): core chỉ
+   * gán realtime SAU khi mở nguồn thành công, nên luồng live lỗi ngay lần mở
+   * đầu sẽ không bao giờ đủ điều kiện reconnect. */
+  if (m_openRequest.urlSource == URL_SOURCE_VIDEOPLAYBACK)
     return false;
   const PlayerState st = m_handle.state();
   return st == PLAYER_STATE_ERROR || st == PLAYER_STATE_EOF ||
@@ -665,6 +674,15 @@ QSGNode *VideoItem::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
         device = ri->getResource(window(), QSGRendererInterface::DeviceResource);
     }
     m_d3d11Device.store(device);
+    if (!device) {
+      const QByteArray url = m_openRequest.url.toUtf8();
+      PLAYER_DIAGNOSTIC_LOG(
+          PLAYER_LOG_LEVEL_ERROR, "render",
+          "[RENDER_ERROR] Qt scene graph did not provide a D3D11 device graphicsApi=%d url=%.160s",
+          window() && window()->rendererInterface()
+              ? int(window()->rendererInterface()->graphicsApi()) : -1,
+          url.constData());
+    }
     QPointer<VideoItem> self(this);
     QMetaObject::invokeMethod(this, [self, device] {
       if (!self)
@@ -738,10 +756,10 @@ QSGNode *VideoItem::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
     m_firstFrameLogged = true;
     const QByteArray url = m_openRequest.url.toUtf8();
     const QByteArray backend = m_handle.decodeBackend().toUtf8();
-    // PLAYER_DIAGNOSTIC_LOG(PLAYER_LOG_LEVEL_INFO, "videoitem",
-    //                  "[VI_FIRST_FRAME] url=%s seq=%llu size=%dx%d fmt=%d backend=%s",
-    //                  url.constData(), (unsigned long long)info.seq,
-    //                  info.width, info.height, int(info.format), backend.constData());
+    PLAYER_DIAGNOSTIC_LOG(PLAYER_LOG_LEVEL_INFO, "render",
+                         "[VI_FIRST_FRAME] url=%.160s seq=%llu size=%dx%d fmt=%d backend=%s",
+                         url.constData(), (unsigned long long)info.seq,
+                         info.width, info.height, int(info.format), backend.constData());
   }
 
   if (info.format == PLAYER_PIX_BGRA) {
@@ -762,6 +780,15 @@ QSGNode *VideoItem::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
   }
 
   if (info.format != PLAYER_PIX_D3D11_NV12) {
+    if (!m_unsupportedFrameLogged) {
+      m_unsupportedFrameLogged = true;
+      const QByteArray url = m_openRequest.url.toUtf8();
+      PLAYER_DIAGNOSTIC_LOG(
+          PLAYER_LOG_LEVEL_ERROR, "render",
+          "[RENDER_ERROR] unsupported acquired frame format seq=%llu format=%d size=%dx%d url=%.160s",
+          (unsigned long long)info.seq, int(info.format), info.width, info.height,
+          url.constData());
+    }
     player_frame_release(frame);
     return old;
   }

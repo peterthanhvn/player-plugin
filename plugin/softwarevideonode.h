@@ -21,4 +21,6 @@ private:
   QQuickWindow *m_window = nullptr;
   QSGTexture   *m_ownedTexture = nullptr;
   PlayerFrame  *m_frame = nullptr;
+  bool          m_invalidFrameLogged = false;
+  bool          m_textureFailureLogged = false;
 };
