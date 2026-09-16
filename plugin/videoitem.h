@@ -154,6 +154,9 @@ signals:
    * GridItemCamera.qml bên iVMS đang bind. */
   void contentBoundsChanged(int x, int y, int width, int height);
   void playerStateChanged(int playerState);
+  /* RTMP session URLs carry an expiring VMS streaming token. The native
+   * player cannot refresh it, so ask the owning model for a new sourceConfig. */
+  void streamingTokenRefreshRequested(const QString &url);
   void statsEnabledChanged();
   void statsIntervalMsChanged();
   void recordingChanged();

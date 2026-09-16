@@ -10,6 +10,8 @@
 #include <QQuickWindow>
 #include <QRandomGenerator>
 #include <QSGRendererInterface>
+#include <QUrl>
+#include <QUrlQuery>
 #include <QtMath>
 
 namespace {
@@ -402,6 +404,22 @@ void VideoItem::attemptReconnect() {
     m_recording = false;
     m_recordingPath.clear();
     emit recordingChanged();
+  }
+
+  const QUrl reconnectUrl(m_openRequest.url);
+  const QUrlQuery reconnectQuery(reconnectUrl);
+  if (reconnectUrl.scheme().compare(QStringLiteral("rtmp"),
+                                    Qt::CaseInsensitive) == 0 &&
+      reconnectQuery.hasQueryItem(QStringLiteral("session"))) {
+    PLAYER_DIAGNOSTIC_LOG(
+        PLAYER_LOG_LEVEL_WARNING, "lifecycle",
+        "RTMP session expired; requesting fresh streaming token url=%.160s",
+        url.constData());
+    emit streamingTokenRefreshRequested(m_openRequest.url);
+    /* A changed sourceConfig cancels this timer. If token refresh fails, the
+     * normal bounded backoff provides another attempt. */
+    scheduleReconnect(false);
+    return;
   }
   m_handle.reopen();
 }
