@@ -85,6 +85,10 @@ public:
   QString     fallbackReason() const { return m_fallbackReason; }
   quint64 playerInstanceId() const { return m_playerInstanceId; }
   quint64 sourceGeneration() const { return m_generation; }
+  QString sourceUrl() const {
+    return m_hasAppliedConfig ? m_appliedConfig.request.url
+                              : m_pendingRequest.url;
+  }
 
   /* Làm mới decodeBackend/fallbackReason và thông tin audio. RenderClock gọi mỗi
    * tick, trên GUI thread.

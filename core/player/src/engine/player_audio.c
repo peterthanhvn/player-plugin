@@ -79,7 +79,9 @@ static int audio_decode_frame(Player *is) {
                         &af->frame->ch_layout, af->frame->format,
                         af->frame->sample_rate, 0, NULL);
     if (!is->swr_ctx || swr_init(is->swr_ctx) < 0) {
-      av_log(NULL, AV_LOG_ERROR, "Cannot create sample rate converter\n");
+      av_log(NULL, AV_LOG_ERROR,
+             "Cannot create sample rate converter url=%s\n",
+             is->filename ? is->filename : "(none)");
       swr_free(&is->swr_ctx);
       return -1;
     }
@@ -100,7 +102,9 @@ static int audio_decode_frame(Player *is) {
         av_samples_get_buffer_size(NULL, is->audio_tgt.ch_layout.nb_channels,
                                    out_count, is->audio_tgt.fmt, 0);
     if (out_size < 0) {
-      av_log(NULL, AV_LOG_ERROR, "av_samples_get_buffer_size() failed\n");
+      av_log(NULL, AV_LOG_ERROR,
+             "av_samples_get_buffer_size() failed url=%s\n",
+             is->filename ? is->filename : "(none)");
       return -1;
     }
     av_fast_malloc(&is->audio_buf1, &is->audio_buf1_size, out_size);
@@ -109,7 +113,8 @@ static int audio_decode_frame(Player *is) {
     int len2 =
         swr_convert(is->swr_ctx, out, out_count, in, af->frame->nb_samples);
     if (len2 < 0) {
-      av_log(NULL, AV_LOG_ERROR, "swr_convert() failed\n");
+      av_log(NULL, AV_LOG_ERROR, "swr_convert() failed url=%s\n",
+             is->filename ? is->filename : "(none)");
       return -1;
     }
     is->audio_buf = is->audio_buf1;
@@ -149,7 +154,8 @@ int audio_thread(void *arg) {
   int ret = 0;
 
   if (!frame) {
-    av_log(NULL, AV_LOG_ERROR, "audio_thread: frame alloc FAILED\n");
+    av_log(NULL, AV_LOG_ERROR, "audio_thread: frame alloc FAILED url=%s\n",
+           is->filename ? is->filename : "(none)");
     return AVERROR(ENOMEM);
   }
   av_log(NULL, AV_LOG_DEBUG, "audio_thread: frame allocated, entering loop\n");

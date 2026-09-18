@@ -173,7 +173,9 @@ static int audio_open(Player *is, AVChannelLayout *wanted_channel_layout,
   wanted_nb_channels = wanted_channel_layout->nb_channels;
 
   if (wanted_sample_rate <= 0 || wanted_nb_channels <= 0) {
-    av_log(NULL, AV_LOG_ERROR, "Invalid sample rate or channel count!\n");
+    av_log(NULL, AV_LOG_ERROR,
+           "Invalid sample rate or channel count! url=%s\n",
+           is->filename ? is->filename : "(none)");
     return -1;
   }
 
@@ -188,7 +190,9 @@ static int audio_open(Player *is, AVChannelLayout *wanted_channel_layout,
       NULL, audio_hw_params->ch_layout.nb_channels, audio_hw_params->freq,
       audio_hw_params->fmt, 1);
   if (audio_hw_params->bytes_per_sec <= 0 || audio_hw_params->frame_size <= 0) {
-    av_log(NULL, AV_LOG_ERROR, "av_samples_get_buffer_size failed\n");
+    av_log(NULL, AV_LOG_ERROR,
+           "av_samples_get_buffer_size failed url=%s\n",
+           is->filename ? is->filename : "(none)");
     return -1;
   }
 
@@ -227,8 +231,10 @@ int stream_component_open(Player *is, int stream_index) {
   codec = avcodec_find_decoder(avctx->codec_id);
 
   if (!codec) {
-    av_log(NULL, AV_LOG_WARNING, "No decoder could be found for codec %s\n",
-           avcodec_get_name(avctx->codec_id));
+    av_log(NULL, AV_LOG_WARNING,
+           "No decoder could be found for codec %s url=%s\n",
+           avcodec_get_name(avctx->codec_id),
+           is->filename ? is->filename : "(none)");
     ret = AVERROR(EINVAL);
     goto fail;
   }
@@ -236,8 +242,8 @@ int stream_component_open(Player *is, int stream_index) {
   avctx->codec_id = codec->id;
   if (stream_lowres > codec->max_lowres) {
     av_log(avctx, AV_LOG_WARNING,
-           "The maximum value for lowres supported by the decoder is %d\n",
-           codec->max_lowres);
+           "The maximum value for lowres supported by the decoder is %d url=%s\n",
+           codec->max_lowres, is->filename ? is->filename : "(none)");
     stream_lowres = codec->max_lowres;
   }
   avctx->lowres = stream_lowres;
@@ -288,14 +294,16 @@ int stream_component_open(Player *is, int stream_index) {
                                          : PLAYER_DECODE_MODE_SOFTWARE_ONLY);
     if (is->config.hwaccel && !wants_d3d11va)
       av_log(NULL, AV_LOG_WARNING,
-             "Unsupported hwaccel '%s' in the QRhi pipeline; using software\n",
-             is->config.hwaccel);
+             "Unsupported hwaccel '%s' in the QRhi pipeline; using software url=%s\n",
+             is->config.hwaccel,
+             is->filename ? is->filename : "(none)");
     AVRational guessed_rate =
         av_guess_frame_rate(ic, ic->streams[stream_index], NULL);
     double admission_fps = guessed_rate.den ? av_q2d(guessed_rate) : 0.0;
     if ((ret = hw_decoder_configure(is->hw_decoder, avctx, codec,
                                     admission_fps)) < 0) {
-      av_log(NULL, AV_LOG_WARNING, "Creating HW Accel failed\n");
+      av_log(NULL, AV_LOG_WARNING, "Creating HW Accel failed url=%s\n",
+             is->filename ? is->filename : "(none)");
       if (is->config.decode_mode == PLAYER_DECODE_MODE_HARDWARE_ONLY)
         goto fail;
       /* AUTO continues without HW accel. */
@@ -308,7 +316,8 @@ int stream_component_open(Player *is, int stream_index) {
     goto fail;
   }
   if ((t = av_dict_get(opts, "", NULL, AV_DICT_IGNORE_SUFFIX))) {
-    av_log(NULL, AV_LOG_WARNING, "Codec option %s not found.\n", t->key);
+    av_log(NULL, AV_LOG_WARNING, "Codec option %s not found. url=%s\n",
+           t->key, is->filename ? is->filename : "(none)");
     /* Note: Only log warning to mirror ffplay behavior, do not abort */
   }
 
@@ -335,7 +344,8 @@ int stream_component_open(Player *is, int stream_index) {
 
     if ((ret = audio_open(is, &ch_layout, sample_rate, &is->audio_tgt)) < 0) {
       av_log(NULL, AV_LOG_WARNING,
-             "Audio output unavailable, continuing without audio\n");
+             "Audio output unavailable, continuing without audio url=%s\n",
+             is->filename ? is->filename : "(none)");
       avcodec_free_context(&avctx);
       ret = 0; /* Not a fatal error */
       goto out;
@@ -368,7 +378,9 @@ int stream_component_open(Player *is, int stream_index) {
     is->audio_output_running = 1;
     is->audio_tid = ffp_thread_create(audio_output_thread, "audio_output", is);
     if (!is->audio_tid) {
-      av_log(NULL, AV_LOG_WARNING, "Could not create audio output thread\n");
+      av_log(NULL, AV_LOG_WARNING,
+             "Could not create audio output thread url=%s\n",
+             is->filename ? is->filename : "(none)");
     }
     break;
   case AVMEDIA_TYPE_VIDEO:
@@ -512,7 +524,7 @@ static int decode_interrupt_cb(void *ctx) {
     int64_t elapsed_ms = (av_gettime_relative() - is->open_start_time) / 1000;
     if (elapsed_ms > is->config.timeout_ms) {
       av_log(NULL, AV_LOG_ERROR,
-             "[LIFECYCLE] open timeout player=%p elapsed=%lldms limit=%dms url=%.160s\n",
+             "[LIFECYCLE] open timeout player=%p elapsed=%lldms limit=%dms url=%s\n",
              (void *)is, (long long)elapsed_ms, is->config.timeout_ms,
              is->filename ? is->filename : "(none)");
       player_set_state(is, PLAYER_STATE_ERROR);
@@ -529,7 +541,7 @@ static int decode_interrupt_cb(void *ctx) {
     int64_t elapsed_ms = (av_gettime_relative() - is->last_read_time) / 1000;
     if (elapsed_ms > is->config.timeout_ms) {
       av_log(NULL, AV_LOG_ERROR,
-             "[LIFECYCLE] network stall player=%p no_data=%lldms limit=%dms url=%.160s\n",
+             "[LIFECYCLE] network stall player=%p no_data=%lldms limit=%dms url=%s\n",
              (void *)is, (long long)elapsed_ms, is->config.timeout_ms,
              is->filename ? is->filename : "(none)");
       player_set_state(is, PLAYER_STATE_ERROR);
@@ -599,13 +611,14 @@ int avformat_source_read_thread(void *arg) {
     goto fail;
   }
   PLAYER_DIAGNOSTIC_LOG(PLAYER_LOG_LEVEL_INFO, "lifecycle",
-                        "player=%p input opened url=%.160s", (void *)is,
+                        "player=%p input opened url=%s", (void *)is,
                         is->filename ? is->filename : "(none)");
   if (scan_all_pmts_set)
     av_dict_set(&format_opts, "scan_all_pmts", NULL, AV_DICT_MATCH_CASE);
 
   if ((t = av_dict_get(format_opts, "", NULL, AV_DICT_IGNORE_SUFFIX))) {
-    av_log(NULL, AV_LOG_ERROR, "Option %s not found.\n", t->key);
+    av_log(NULL, AV_LOG_ERROR, "Option %s not found. url=%s\n", t->key,
+           is->filename ? is->filename : "(none)");
     ret = AVERROR_OPTION_NOT_FOUND;
     goto fail;
   }
@@ -615,8 +628,9 @@ int avformat_source_read_thread(void *arg) {
 
   err = avformat_find_stream_info(ic, NULL);
   if (err < 0) {
-    av_log(NULL, AV_LOG_WARNING, "%s: could not find codec parameters\n",
-           is->filename);
+    av_log(NULL, AV_LOG_WARNING,
+           "could not find codec parameters url=%s\n",
+           is->filename ? is->filename : "(none)");
   }
 
   if (ic->pb)
@@ -671,8 +685,10 @@ int avformat_source_read_thread(void *arg) {
            st_index[AVMEDIA_TYPE_AUDIO]);
     stream_component_open(is, st_index[AVMEDIA_TYPE_AUDIO]);
   } else {
-    av_log(NULL, AV_LOG_WARNING, "No audio stream found (audio_disable=%d)\n",
-           is->config.audio_disable);
+    av_log(NULL, AV_LOG_WARNING,
+           "No audio stream found (audio_disable=%d) url=%s\n",
+           is->config.audio_disable,
+           is->filename ? is->filename : "(none)");
   }
 
   ret = -1;
@@ -702,7 +718,7 @@ int avformat_source_read_thread(void *arg) {
   player_set_state(is, PLAYER_STATE_PLAYING);
   PLAYER_DIAGNOSTIC_LOG(
       PLAYER_LOG_LEVEL_INFO, "lifecycle",
-      "player=%p stream ready realtime=%d video=%d audio=%d url=%.160s",
+      "player=%p stream ready realtime=%d video=%d audio=%d url=%s",
       (void *)is, is->realtime, is->video_stream, is->audio_stream,
       is->filename ? is->filename : "(none)");
 
@@ -754,7 +770,8 @@ int avformat_source_read_thread(void *arg) {
       ret = avformat_seek_file(is->ic, stream_index, seek_min_sc,
                                seek_target_sc, seek_max_sc, is->seek_flags);
       if (ret < 0) {
-        av_log(NULL, AV_LOG_ERROR, "%s: error while seeking\n", is->ic->url);
+        av_log(NULL, AV_LOG_ERROR, "error while seeking url=%s\n",
+               is->filename ? is->filename : "(none)");
       } else {
         if (is->audio_stream >= 0) {
           packet_queue_flush(&is->audioq);
@@ -862,7 +879,8 @@ int avformat_source_read_thread(void *arg) {
 
       /* Case: hard I/O error (ECONNRESET, EPIPE, etc.) */
       if (ic->pb && ic->pb->error) {
-        av_log(NULL, AV_LOG_ERROR, "Stream I/O error: %d\n", ic->pb->error);
+        av_log(NULL, AV_LOG_ERROR, "Stream I/O error: %d url=%s\n",
+               ic->pb->error, is->filename ? is->filename : "(none)");
         ret = ic->pb->error; /* preserve non-zero so fail label sets ERROR */
         goto fail;
       }

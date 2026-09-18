@@ -44,7 +44,7 @@ VideoItem::VideoItem(QQuickItem *parent) : QQuickItem(parent) {
     const QByteArray url = m_openRequest.url.toUtf8();
     PLAYER_DIAGNOSTIC_LOG(
         PLAYER_LOG_LEVEL_WARNING, "lifecycle",
-        "camera disconnect confirmed; reconnect suspended url=%.160s",
+        "camera disconnect confirmed; reconnect suspended url=%s",
         url.constData());
     m_reconnectTimer.stop();
     AudioOutputManager::instance()->deactivate(&m_handle);
@@ -55,10 +55,11 @@ VideoItem::VideoItem(QQuickItem *parent) : QQuickItem(parent) {
 
   connect(&m_handle, &PlayerHandle::stateChanged, this,
           [this](PlayerState playerState) {
+    const QByteArray url = m_openRequest.url.toUtf8();
     PLAYER_DIAGNOSTIC_LOG(
         PLAYER_LOG_LEVEL_INFO, "lifecycle",
-        "stateChanged=%d",
-        int(playerState));
+        "stateChanged=%d url=%s",
+        int(playerState), url.constData());
     if (playerState == PLAYER_STATE_EOF ||
         playerState == PLAYER_STATE_ERROR ||
         playerState == PLAYER_STATE_STOPPED ||
@@ -229,7 +230,8 @@ void VideoItem::setSourceConfig(const QVariantMap &config) {
     m_recordingPath.clear();
     emit recordingChanged();
     PLAYER_DIAGNOSTIC_LOG(PLAYER_LOG_LEVEL_WARNING, "videoitem",
-                     "recording dropped: source changed mid-recording");
+                     "recording dropped: source changed mid-recording url=%s",
+                     m_openRequest.url.toUtf8().constData());
   }
   emit playbackPositionChanged();
   openCurrentSource();
@@ -334,7 +336,7 @@ void VideoItem::setCameraState(const QString &state) {
   const QByteArray url = m_openRequest.url.toUtf8();
   PLAYER_DIAGNOSTIC_LOG(
       PLAYER_LOG_LEVEL_INFO, "lifecycle",
-      "camera state=%s->%s player_state=%d url=%.160s",
+      "camera state=%s->%s player_state=%d url=%s",
       previousUtf8.constData(), nextUtf8.constData(),
       int(m_handle.state()), url.constData());
   emit cameraStateChanged();
@@ -382,7 +384,7 @@ void VideoItem::scheduleReconnect(bool resetBackoff) {
   const QByteArray url = m_openRequest.url.toUtf8();
   PLAYER_DIAGNOSTIC_LOG(
       PLAYER_LOG_LEVEL_WARNING, "lifecycle",
-      "reconnect scheduled attempt=%d delay_ms=%d player_state=%d url=%.160s",
+      "reconnect scheduled attempt=%d delay_ms=%d player_state=%d url=%s",
       m_reconnectAttempt + 1, delay, int(m_handle.state()), url.constData());
   m_reconnectTimer.start(delay);
 }
@@ -395,7 +397,7 @@ void VideoItem::attemptReconnect() {
   const QByteArray url = m_openRequest.url.toUtf8();
   PLAYER_DIAGNOSTIC_LOG(
       PLAYER_LOG_LEVEL_WARNING, "lifecycle",
-      "reconnect attempt=%d player_state=%d url=%.160s",
+      "reconnect attempt=%d player_state=%d url=%s",
       m_reconnectAttempt, int(m_handle.state()), url.constData());
   m_keepLastFrame.store(true);
   /* Core finalizes the old remux segment inside player_reopen(); reflect that
@@ -413,7 +415,7 @@ void VideoItem::attemptReconnect() {
       reconnectQuery.hasQueryItem(QStringLiteral("session"))) {
     PLAYER_DIAGNOSTIC_LOG(
         PLAYER_LOG_LEVEL_WARNING, "lifecycle",
-        "RTMP session expired; requesting fresh streaming token url=%.160s",
+        "RTMP session expired; requesting fresh streaming token url=%s",
         url.constData());
     emit streamingTokenRefreshRequested(m_openRequest.url);
     /* A changed sourceConfig cancels this timer. If token refresh fails, the
@@ -475,14 +477,16 @@ bool VideoItem::startRecording(const QString &path) {
   }
   if (result != 0) {
     PLAYER_DIAGNOSTIC_LOG(PLAYER_LOG_LEVEL_WARNING, "videoitem",
-                     "startRecording failed path=%s", utf8.constData());
+                     "startRecording failed path=%s url=%s", utf8.constData(),
+                     m_openRequest.url.toUtf8().constData());
     return false;
   }
   m_recordingPath = path;
   m_recording = true;
   emit recordingChanged();
   PLAYER_DIAGNOSTIC_LOG(PLAYER_LOG_LEVEL_INFO, "videoitem",
-                   "recording started path=%s", utf8.constData());
+                   "recording started path=%s url=%s", utf8.constData(),
+                   m_openRequest.url.toUtf8().constData());
   return true;
 }
 
@@ -501,7 +505,9 @@ QString VideoItem::stopRecording() {
   emit recordingChanged();
   const QByteArray utf8 = path.toUtf8();
   PLAYER_DIAGNOSTIC_LOG(PLAYER_LOG_LEVEL_INFO, "videoitem",
-                   "recording stopped path=%s ok=%d", utf8.constData(), int(ok));
+                   "recording stopped path=%s ok=%d url=%s",
+                   utf8.constData(), int(ok),
+                   m_openRequest.url.toUtf8().constData());
   /* Tra ve duong dan de UI hien ten file; rong = that bai. */
   return ok ? path : QString();
 }
@@ -696,7 +702,7 @@ QSGNode *VideoItem::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
       const QByteArray url = m_openRequest.url.toUtf8();
       PLAYER_DIAGNOSTIC_LOG(
           PLAYER_LOG_LEVEL_ERROR, "render",
-          "[RENDER_ERROR] Qt scene graph did not provide a D3D11 device graphicsApi=%d url=%.160s",
+          "[RENDER_ERROR] Qt scene graph did not provide a D3D11 device graphicsApi=%d url=%s",
           window() && window()->rendererInterface()
               ? int(window()->rendererInterface()->graphicsApi()) : -1,
           url.constData());
@@ -775,7 +781,7 @@ QSGNode *VideoItem::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
     const QByteArray url = m_openRequest.url.toUtf8();
     const QByteArray backend = m_handle.decodeBackend().toUtf8();
     PLAYER_DIAGNOSTIC_LOG(PLAYER_LOG_LEVEL_INFO, "render",
-                         "[VI_FIRST_FRAME] url=%.160s seq=%llu size=%dx%d fmt=%d backend=%s",
+                         "[VI_FIRST_FRAME] url=%s seq=%llu size=%dx%d fmt=%d backend=%s",
                          url.constData(), (unsigned long long)info.seq,
                          info.width, info.height, int(info.format), backend.constData());
   }
@@ -803,7 +809,7 @@ QSGNode *VideoItem::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
       const QByteArray url = m_openRequest.url.toUtf8();
       PLAYER_DIAGNOSTIC_LOG(
           PLAYER_LOG_LEVEL_ERROR, "render",
-          "[RENDER_ERROR] unsupported acquired frame format seq=%llu format=%d size=%dx%d url=%.160s",
+          "[RENDER_ERROR] unsupported acquired frame format seq=%llu format=%d size=%dx%d url=%s",
           (unsigned long long)info.seq, int(info.format), info.width, info.height,
           url.constData());
     }

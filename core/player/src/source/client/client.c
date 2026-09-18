@@ -256,7 +256,8 @@ void handle_packet(Client *c, PacketHeader *hdr, uint8_t *payload) {
   if (hdr->type == PACKET_DATA) {
     if (hdr->length < sizeof(DataHeader)) {
       PLAYER_DIAGNOSTIC_LOG(PLAYER_LOG_LEVEL_WARNING, "client",
-                       "[DATA] invalid payload size=%u", hdr->length);
+                       "[DATA] invalid payload size=%u url=%s", hdr->length,
+                       c->url ? c->url : "(none)");
       return;
     }
     /* ---- packet-per-second stats ---- */
@@ -313,7 +314,8 @@ void handle_packet(Client *c, PacketHeader *hdr, uint8_t *payload) {
     char *json = (char *)malloc(hdr->length + 1);
     memcpy(json, payload, hdr->length);
     json[hdr->length] = '\0';
-    PLAYER_DIAGNOSTIC_LOG(PLAYER_LOG_LEVEL_INFO, "client", "id %s [STATE] %s", c->id, json);
+    PLAYER_DIAGNOSTIC_LOG(PLAYER_LOG_LEVEL_INFO, "client",
+                          "url=%s [STATE] %s", c->url ? c->url : "(none)", json);
 
     /* readerConnected=false means camera is down — nothing to do. */
     int reader_connected = json_get_bool(json, "readerConnected");
@@ -328,8 +330,9 @@ void handle_packet(Client *c, PacketHeader *hdr, uint8_t *payload) {
     int state_codec = json_get_int(json, "codecId");
     if (state_codec > 0 && state_codec != c->codec_id) {
       PLAYER_DIAGNOSTIC_LOG(PLAYER_LOG_LEVEL_INFO, "client",
-                       "[STATE] codec changed: %d -> %d", c->codec_id,
-                       state_codec);
+                       "[STATE] codec changed: %d -> %d url=%s",
+                       c->codec_id, state_codec,
+                       c->url ? c->url : "(none)");
       c->codec_id = state_codec;
       if (c->codec_change_cb)
         c->codec_change_cb(c->user_data, state_codec);
@@ -343,12 +346,16 @@ static THREAD_RETURN read_loop(void *arg) {
   while (c->running) {
     PacketHeader hdr;
     if (read_exact(c->sock, &hdr, sizeof(hdr)) != 0) {
-      PLAYER_DIAGNOSTIC_LOG(PLAYER_LOG_LEVEL_WARNING, "client", "Disconnected");
+      PLAYER_DIAGNOSTIC_LOG(PLAYER_LOG_LEVEL_WARNING, "client",
+                            "Disconnected url=%s",
+                            c->url ? c->url : "(none)");
       break;
     }
 
     if (hdr.magic != MAGIC) {
-      PLAYER_DIAGNOSTIC_LOG(PLAYER_LOG_LEVEL_WARNING, "client", "Bad magic");
+      PLAYER_DIAGNOSTIC_LOG(PLAYER_LOG_LEVEL_WARNING, "client",
+                            "Bad magic url=%s",
+                            c->url ? c->url : "(none)");
       break;
     }
 
@@ -356,7 +363,8 @@ static THREAD_RETURN read_loop(void *arg) {
     if (read_exact(c->sock, payload, hdr.length) != 0) {
       free(payload);
       PLAYER_DIAGNOSTIC_LOG(PLAYER_LOG_LEVEL_WARNING, "client",
-                       "Disconnected during payload");
+                       "Disconnected during payload url=%s",
+                       c->url ? c->url : "(none)");
       break;
     }
 
@@ -405,7 +413,8 @@ char *client_send_request(Client *c, const char *json_body) {
 
   if (pending_request_wait(req, REQUEST_TIMEOUT_MS) != 0)
     PLAYER_DIAGNOSTIC_LOG(PLAYER_LOG_LEVEL_WARNING, "client",
-                     "request %u timed out", req_id);
+                     "request %u timed out url=%s", req_id,
+                     c->url ? c->url : "(none)");
 
   /* Remove from the pending list first: once it is unlinked, the read thread
      can no longer reference req, so reading its fields and freeing it is
@@ -498,7 +507,8 @@ int client_connect(Client *c, const char *ip, uint16_t port, const char *id,
   char *res = client_send_request(c, req);
   if (!res) {
     PLAYER_DIAGNOSTIC_LOG(PLAYER_LOG_LEVEL_WARNING, "client",
-                     "connect handshake failed (no response)");
+                     "connect handshake failed (no response) url=%s",
+                     c->url ? c->url : "(none)");
     client_disconnect(c);
     return -1;
   }
@@ -529,7 +539,8 @@ int client_connect(Client *c, const char *ip, uint16_t port, const char *id,
       }
     } else {
       PLAYER_DIAGNOSTIC_LOG(PLAYER_LOG_LEVEL_WARNING, "client",
-                       "failed to parse describe response");
+                       "failed to parse describe response url=%s",
+                       c->url ? c->url : "(none)");
       c->codec_id = json_get_int(res, "codecId");
     }
     free(res);

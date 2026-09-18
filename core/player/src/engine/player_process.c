@@ -29,7 +29,7 @@ int player_process_thread(void *arg) {
         is->video_stall_reported = 1;
         PLAYER_DIAGNOSTIC_LOG(
             PLAYER_LOG_LEVEL_WARNING, "lifecycle",
-            "player=%p video stalled frame_age=%lldms last_packet_age=%lldms vq=%d fq=%d url=%.160s",
+            "player=%p video stalled frame_age=%lldms last_packet_age=%lldms vq=%d fq=%d url=%s",
             (void *)is, (long long)frame_age_ms,
             (long long)(is->last_read_time > 0
                 ? (health_now - is->last_read_time) / 1000 : -1),
@@ -41,7 +41,7 @@ int player_process_thread(void *arg) {
       is->video_stall_reported = 0;
       PLAYER_DIAGNOSTIC_LOG(
           PLAYER_LOG_LEVEL_INFO, "lifecycle",
-          "player=%p video recovered frame_age=%lldms vq=%d fq=%d url=%.160s",
+          "player=%p video recovered frame_age=%lldms vq=%d fq=%d url=%s",
           (void *)is, (long long)frame_age_ms, is->videoq.nb_packets,
           frame_queue_nb_remaining(&is->pictq),
           is->filename ? is->filename : "(none)");

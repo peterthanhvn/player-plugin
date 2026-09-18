@@ -64,7 +64,9 @@ static int build_format_ctx(Player *is, DescribeStreamInfo *v,
   if (a && a->codec_id > 0 && a->sample_rate > 0) {
     AVStream *ast = avformat_new_stream(ic, NULL);
     if (!ast) {
-      av_log(NULL, AV_LOG_WARNING, "[ahihi] failed to allocate audio AVStream\n");
+      av_log(NULL, AV_LOG_WARNING,
+             "[ahihi] failed to allocate audio AVStream url=%s\n",
+             is->filename ? is->filename : "(none)");
       return 0; /* non-fatal: continue video-only */
     }
 
@@ -258,6 +260,7 @@ int client_source_read_thread(void *arg) {
     return 0;
   }
   src->audio_desc_index = -1; /* no audio until describe says otherwise */
+  src->client.url = is->filename;
   is->client_source = src;
 
   /* client_connect also performs describe and parses is->client.describe. */
@@ -312,7 +315,8 @@ int client_source_read_thread(void *arg) {
   if (is->audio_stream >= 0) {
     if (stream_component_open(is, is->audio_stream) < 0) {
       av_log(NULL, AV_LOG_WARNING,
-             "[ahihi] failed to open audio decoder — continuing without audio\n");
+             "[ahihi] failed to open audio decoder — continuing without audio url=%s\n",
+             is->filename ? is->filename : "(none)");
       is->audio_stream = -1;
       src->audio_desc_index = -1;
     }
@@ -328,7 +332,8 @@ int client_source_read_thread(void *arg) {
     free(play_res);
   else
     av_log(NULL, AV_LOG_WARNING,
-           "[ahihi] no response to play command (server may still stream)\n");
+           "[ahihi] no response to play command (server may still stream) url=%s\n",
+           is->filename ? is->filename : "(none)");
 
   player_set_state(is, PLAYER_STATE_PLAYING);
   is->last_read_time = av_gettime_relative();
@@ -338,8 +343,8 @@ int client_source_read_thread(void *arg) {
   for (;;) {
     if (is->abort_request || is->read_abort_request) break;
     if (!src->client.running) {
-      av_log(NULL, AV_LOG_WARNING, "[ahihi] client disconnected: %s\n",
-             is->filename ? is->filename : "?");
+      av_log(NULL, AV_LOG_WARNING, "[ahihi] client disconnected url=%s\n",
+             is->filename ? is->filename : "(none)");
       player_set_state(is, PLAYER_STATE_EOF);
       break;
     }

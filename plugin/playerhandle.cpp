@@ -366,6 +366,7 @@ void PlayerHandle::startPendingOpen() {
       Player *raw = player_create();
       if (raw) {
         audioBridge = std::make_shared<AudioBridge>();
+        audioBridge->setUrl(config.request.url.toUtf8());
         callbackGeneration =
             std::make_shared<std::atomic<quint64>>(gen);
         auto stateContext = std::make_shared<StateCallbackContext>();

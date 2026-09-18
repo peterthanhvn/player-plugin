@@ -112,9 +112,9 @@ void AudioBridge::push(const PlayerAudioFrame *frame) {
     return;
   if (!m_loggedFirstFrame.exchange(true, std::memory_order_relaxed))
     PLAYER_DIAGNOSTIC_LOG(PLAYER_LOG_LEVEL_INFO, "audio",
-                     "[AUDIO-PCM] first frame size=%d rate=%d channels=%d format=%d",
+                     "[AUDIO-PCM] first frame size=%d rate=%d channels=%d format=%d url=%s",
                      frame->size, frame->sample_rate, frame->channels,
-                     frame->format);
+                     frame->format, m_url.constData());
   const qint64 latency = session->write(frame->data, frame->size);
   if (auto player = m_player.lock())
     player_set_audio_render_latency_us(player.get(), latency);
@@ -223,6 +223,7 @@ bool AudioOutputManager::openSink(PlayerHandle *handle) {
     return false;
 
   const bool realtime = handle->isRealtime();
+  const QByteArray url = handle->sourceUrl().toUtf8();
   const int frameBytes = channels * 2;
   const int capacity = bytesPerSecond * (realtime ? 150 : 300) / 1000;
   const int prime = bytesPerSecond * (realtime ? 80 : 150) / 1000;
@@ -231,12 +232,12 @@ bool AudioOutputManager::openSink(PlayerHandle *handle) {
   m_device = new AudioRingDevice(m_session, this);
   m_sink = new QAudioSink(output, audioFormat, this);
   connect(m_sink, &QAudioSink::stateChanged, this,
-          [this, freq, channels](QAudio::State state) {
+          [this, freq, channels, url](QAudio::State state) {
             PLAYER_DIAGNOSTIC_LOG(PLAYER_LOG_LEVEL_INFO, "audio",
-                             "[AUDIO-SINK] state=%d error=%d rate=%d channels=%d",
+                             "[AUDIO-SINK] state=%d error=%d rate=%d channels=%d url=%s",
                              int(state),
                              int(m_sink ? m_sink->error() : QAudio::NoError),
-                             freq, channels);
+                             freq, channels, url.constData());
           });
   m_sink->setBufferSize(capacity);
   m_sink->setVolume(m_muted ? 0.0 : m_volume / 100.0);
@@ -246,8 +247,9 @@ bool AudioOutputManager::openSink(PlayerHandle *handle) {
   m_sink->start(m_device);
   const QByteArray deviceName = output.description().toUtf8();
   PLAYER_DIAGNOSTIC_LOG(PLAYER_LOG_LEVEL_INFO, "audio",
-                   "[AUDIO-SINK] started device=%s rate=%d channels=%d buffer=%d",
-                   deviceName.constData(), freq, channels, m_sink->bufferSize());
+                   "[AUDIO-SINK] started device=%s rate=%d channels=%d buffer=%d url=%s",
+                   deviceName.constData(), freq, channels, m_sink->bufferSize(),
+                   url.constData());
   m_latencyTimer.start();
   return true;
 }

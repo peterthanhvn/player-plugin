@@ -240,7 +240,7 @@ int packet_queue_put(PacketQueue *q, AVPacket *pkt) {
    * enqueue and the caller must not treat it as an error. */
   if (skip || ret < 0)
     {
-      av_log(NULL, AV_LOG_ERROR, "packet_queue_put: skip=%d ret=%d pkt->pts=%" PRId64 " pkt->dts=%" PRId64 " pkt->size=%d\n",
+      av_log(NULL, AV_LOG_INFO, "packet_queue_put: skip=%d ret=%d pkt->pts=%" PRId64 " pkt->dts=%" PRId64 " pkt->size=%d\n",
              skip, ret, pkt1->pts, pkt1->dts,q->nb_packets);
       av_packet_free(&pkt1);
     }

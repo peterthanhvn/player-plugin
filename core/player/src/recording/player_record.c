@@ -71,16 +71,22 @@ int player_start_recording(Player *player, const char *output_path) {
   ffp_mutex_lock(player->rec_mutex);
 
   if (player->rec_oc) { /* already recording */
-    av_log(NULL, AV_LOG_WARNING, "[REC] start ignored: already recording\n");
+    av_log(NULL, AV_LOG_WARNING,
+           "[REC] start ignored: already recording url=%s\n",
+           player->filename ? player->filename : "(none)");
     goto done;
   }
   if (!player->ic) {
-    av_log(NULL, AV_LOG_ERROR, "[REC] cannot start: no input opened\n");
+    av_log(NULL, AV_LOG_ERROR,
+           "[REC] cannot start: no input opened url=%s\n",
+           player->filename ? player->filename : "(none)");
     goto done;
   }
 
   if (avformat_alloc_output_context2(&oc, NULL, NULL, output_path) < 0 || !oc) {
-    av_log(NULL, AV_LOG_ERROR, "[REC] alloc output failed: %s\n", output_path);
+    av_log(NULL, AV_LOG_ERROR,
+           "[REC] alloc output failed: %s url=%s\n", output_path,
+           player->filename ? player->filename : "(none)");
     goto done;
   }
 
@@ -95,8 +101,10 @@ int player_start_recording(Player *player, const char *output_path) {
   if (player->video_st) {
     enum AVCodecID cid = player->video_st->codecpar->codec_id;
     if (!record_codec_supported(oc->oformat, cid)) {
-      av_log(NULL, AV_LOG_ERROR, "[REC] skipping video: %s not muxable into %s\n",
-             avcodec_get_name(cid), oc->oformat->name);
+      av_log(NULL, AV_LOG_ERROR,
+             "[REC] skipping video: %s not muxable into %s url=%s\n",
+             avcodec_get_name(cid), oc->oformat->name,
+             player->filename ? player->filename : "(none)");
     } else {
       int oi = record_add_stream(oc, player->video_st);
       if (oi < 0)
@@ -110,8 +118,10 @@ int player_start_recording(Player *player, const char *output_path) {
     if (!record_codec_supported(oc->oformat, cid)) {
       /* Common with IP cameras: G.711 audio into MP4. Record video only
        * rather than failing — the user gets a usable file, just no sound. */
-      av_log(NULL, AV_LOG_ERROR, "[REC] skipping audio: %s not muxable into %s\n",
-             avcodec_get_name(cid), oc->oformat->name);
+      av_log(NULL, AV_LOG_ERROR,
+             "[REC] skipping audio: %s not muxable into %s url=%s\n",
+             avcodec_get_name(cid), oc->oformat->name,
+             player->filename ? player->filename : "(none)");
     } else {
       int oi = record_add_stream(oc, player->audio_st);
       if (oi < 0)
@@ -122,13 +132,15 @@ int player_start_recording(Player *player, const char *output_path) {
   }
 
   if (player->rec_video_out_idx < 0 && player->rec_audio_out_idx < 0) {
-    av_log(NULL, AV_LOG_ERROR, "[REC] no recordable streams\n");
+    av_log(NULL, AV_LOG_ERROR, "[REC] no recordable streams url=%s\n",
+           player->filename ? player->filename : "(none)");
     goto fail;
   }
 
   if (!(oc->oformat->flags & AVFMT_NOFILE)) {
     if (avio_open(&oc->pb, output_path, AVIO_FLAG_WRITE) < 0) {
-      av_log(NULL, AV_LOG_ERROR, "[REC] avio_open failed: %s\n", output_path);
+      av_log(NULL, AV_LOG_ERROR, "[REC] avio_open failed: %s url=%s\n",
+             output_path, player->filename ? player->filename : "(none)");
       goto fail;
     }
   }
@@ -137,7 +149,8 @@ int player_start_recording(Player *player, const char *output_path) {
   av_dict_set(&mux_opts, "movflags",
               "frag_keyframe+empty_moov+default_base_moof", 0);
   if (avformat_write_header(oc, &mux_opts) < 0) {
-    av_log(NULL, AV_LOG_ERROR, "[REC] write_header failed: %s\n", output_path);
+    av_log(NULL, AV_LOG_ERROR, "[REC] write_header failed: %s url=%s\n",
+           output_path, player->filename ? player->filename : "(none)");
     av_dict_free(&mux_opts);
     if (!(oc->oformat->flags & AVFMT_NOFILE) && oc->pb)
       avio_closep(&oc->pb);
@@ -268,7 +281,8 @@ void player_record_write_packet(Player *is, AVPacket *pkt) {
   if (werr < 0) {
     char eb[128];
     av_strerror(werr, eb, sizeof(eb));
-    av_log(NULL, AV_LOG_WARNING, "[REC] write_frame error: %s\n", eb);
+    av_log(NULL, AV_LOG_WARNING, "[REC] write_frame error: %s url=%s\n",
+           eb, is->filename ? is->filename : "(none)");
   }
 
 unlock:
