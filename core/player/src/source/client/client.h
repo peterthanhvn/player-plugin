@@ -87,6 +87,7 @@ typedef struct {
   PendingRequest *pending_list;
   int codec_id;
   char *id;
+  const char *url; /* borrowed from Player::filename while connected */
   void *user_data;
   ClientDataCallback data_cb;
   ClientCodecChangeCallback codec_change_cb;

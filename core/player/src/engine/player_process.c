@@ -15,6 +15,38 @@ int player_process_thread(void *arg) {
     int64_t start = av_gettime_relative();
     double remaining = player_process(is);
 
+    /* Network timeout detects a dead source. This detects the complementary
+     * failure mode where packets still arrive but decode/render stops
+     * producing visible frames. Log transitions only to avoid loop spam. */
+    /* Reuse the cycle timestamp above: avoid an extra clock syscall on every
+     * render tick solely for diagnostics. */
+    const int64_t health_now = start;
+    const int64_t frame_age_ms = is->vidclk_set_us > 0
+        ? (health_now - is->vidclk_set_us) / 1000 : 0;
+    if (is->state == PLAYER_STATE_PLAYING && is->video_st &&
+        is->vidclk_set_us > 0 && frame_age_ms >= 5000) {
+      if (!is->video_stall_reported) {
+        is->video_stall_reported = 1;
+        PLAYER_DIAGNOSTIC_LOG(
+            PLAYER_LOG_LEVEL_WARNING, "lifecycle",
+            "player=%p video stalled frame_age=%lldms last_packet_age=%lldms vq=%d fq=%d url=%s",
+            (void *)is, (long long)frame_age_ms,
+            (long long)(is->last_read_time > 0
+                ? (health_now - is->last_read_time) / 1000 : -1),
+            is->videoq.nb_packets, frame_queue_nb_remaining(&is->pictq),
+            is->filename ? is->filename : "(none)");
+      }
+    } else if (is->video_stall_reported &&
+               is->vidclk_set_us > 0 && frame_age_ms < 1000) {
+      is->video_stall_reported = 0;
+      PLAYER_DIAGNOSTIC_LOG(
+          PLAYER_LOG_LEVEL_INFO, "lifecycle",
+          "player=%p video recovered frame_age=%lldms vq=%d fq=%d url=%s",
+          (void *)is, (long long)frame_age_ms, is->videoq.nb_packets,
+          frame_queue_nb_remaining(&is->pictq),
+          is->filename ? is->filename : "(none)");
+    }
+
     ffp_mutex_lock(is->wait_mutex);
     is->process_active = 0;
     /* continue_read_thread is also the 100 ms sleep condition used by the

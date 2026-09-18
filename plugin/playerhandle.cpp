@@ -296,8 +296,10 @@ void PlayerHandle::open(const PlayerOpenRequest &request) {
 }
 
 void PlayerHandle::reopen() {
+  /* Không gate bằng isRealtime(): cờ đó chỉ có sau lần mở thành công, và lease
+   * bị ẩn trong lúc open đang chạy. */
   if (!m_hasAppliedConfig || m_appliedConfig.request.url.isEmpty() ||
-      !isRealtime())
+      m_appliedConfig.request.urlSource == URL_SOURCE_VIDEOPLAYBACK)
     return;
 
   ++m_generation;
@@ -364,6 +366,7 @@ void PlayerHandle::startPendingOpen() {
       Player *raw = player_create();
       if (raw) {
         audioBridge = std::make_shared<AudioBridge>();
+        audioBridge->setUrl(config.request.url.toUtf8());
         callbackGeneration =
             std::make_shared<std::atomic<quint64>>(gen);
         auto stateContext = std::make_shared<StateCallbackContext>();
@@ -437,11 +440,11 @@ void PlayerHandle::startPendingOpen() {
         const bool fastPath = sameMedia && samePipeline &&
                               (activeState || playbackEnded);
 
-        qInfo().nospace()
-            << "[PLAYER_OPEN_PATH] player=" << playerInstanceId
-            << " generation=" << gen
-            << " path=" << (fastPath ? "fast" : "full")
-            << " url=" << config.request.url;
+        // qInfo().nospace()
+        //     << "[PLAYER_OPEN_PATH] player=" << playerInstanceId
+        //     << " generation=" << gen
+        //     << " path=" << (fastPath ? "fast" : "full")
+        //     << " url=" << config.request.url;
 
         if (!fastPath) {
           /* Chỉ teardown khi source/pipeline thực sự đổi hoặc stream cũ không

@@ -5,17 +5,16 @@
 #include "videogeometry.h"
 #include "videonode.h"
 
-#include <QLoggingCategory>
 #include <QMetaObject>
 #include <QPointer>
 #include <QQuickWindow>
 #include <QRandomGenerator>
 #include <QSGRendererInterface>
+#include <QUrl>
+#include <QUrlQuery>
 #include <QtMath>
 
 namespace {
-
-Q_LOGGING_CATEGORY(lcVideoItem, "player.videoitem")
 
 PlayerSourceType parsePlayerSource(const QVariant &value) {
   const int source = value.toInt();
@@ -42,6 +41,11 @@ VideoItem::VideoItem(QQuickItem *parent) : QQuickItem(parent) {
   connect(&m_disconnectDebounce, &QTimer::timeout, this, [this] {
     if (m_cameraState != QStringLiteral("DISCONNECTED"))
       return;
+    const QByteArray url = m_openRequest.url.toUtf8();
+    PLAYER_DIAGNOSTIC_LOG(
+        PLAYER_LOG_LEVEL_WARNING, "lifecycle",
+        "camera disconnect confirmed; reconnect suspended url=%s",
+        url.constData());
     m_reconnectTimer.stop();
     AudioOutputManager::instance()->deactivate(&m_handle);
     m_keepLastFrame.store(true);
@@ -51,6 +55,11 @@ VideoItem::VideoItem(QQuickItem *parent) : QQuickItem(parent) {
 
   connect(&m_handle, &PlayerHandle::stateChanged, this,
           [this](PlayerState playerState) {
+    const QByteArray url = m_openRequest.url.toUtf8();
+    PLAYER_DIAGNOSTIC_LOG(
+        PLAYER_LOG_LEVEL_INFO, "lifecycle",
+        "stateChanged=%d url=%s",
+        int(playerState), url.constData());
     if (playerState == PLAYER_STATE_EOF ||
         playerState == PLAYER_STATE_ERROR ||
         playerState == PLAYER_STATE_STOPPED ||
@@ -208,6 +217,7 @@ void VideoItem::setSourceConfig(const QVariantMap &config) {
    * tới khi luồng mới có frame đầu, thay vì chớp trắng. */
   m_keepLastFrame.store(!m_openRequest.url.isEmpty());
   m_firstFrameLogged = false;
+  m_unsupportedFrameLogged = false;
   m_positionSeq = 0;
   m_pendingPositionSeq.store(0);
   m_position = 0.0;
@@ -219,7 +229,9 @@ void VideoItem::setSourceConfig(const QVariantMap &config) {
     m_recording = false;
     m_recordingPath.clear();
     emit recordingChanged();
-    qCWarning(lcVideoItem) << "recording dropped: source changed mid-recording";
+    PLAYER_DIAGNOSTIC_LOG(PLAYER_LOG_LEVEL_WARNING, "videoitem",
+                     "recording dropped: source changed mid-recording url=%s",
+                     m_openRequest.url.toUtf8().constData());
   }
   emit playbackPositionChanged();
   openCurrentSource();
@@ -243,6 +255,7 @@ void VideoItem::setHardwareDecode(bool enabled) {
   if (!m_openRequest.url.isEmpty()) {
     m_keepLastFrame.store(true);
     m_firstFrameLogged = false;
+    m_unsupportedFrameLogged = false;
     m_positionSeq = 0;
     m_pendingPositionSeq.store(0);
     m_position = 0.0;
@@ -316,7 +329,16 @@ void VideoItem::setCameraState(const QString &state) {
   if (m_cameraState == next)
     return;
 
+  const QString previous = m_cameraState;
   m_cameraState = next;
+  const QByteArray previousUtf8 = previous.toUtf8();
+  const QByteArray nextUtf8 = next.toUtf8();
+  const QByteArray url = m_openRequest.url.toUtf8();
+  PLAYER_DIAGNOSTIC_LOG(
+      PLAYER_LOG_LEVEL_INFO, "lifecycle",
+      "camera state=%s->%s player_state=%d url=%s",
+      previousUtf8.constData(), nextUtf8.constData(),
+      int(m_handle.state()), url.constData());
   emit cameraStateChanged();
 
   if (next == QStringLiteral("DISCONNECTED")) {
@@ -338,7 +360,10 @@ bool VideoItem::reconnectEligible() const {
   if (m_cameraState != QStringLiteral("CONNECTED") ||
       m_openRequest.url.isEmpty())
     return false;
-  if (!m_handle.isRealtime())
+  /* Gate theo ý định của request, không theo player_is_realtime(): core chỉ
+   * gán realtime SAU khi mở nguồn thành công, nên luồng live lỗi ngay lần mở
+   * đầu sẽ không bao giờ đủ điều kiện reconnect. */
+  if (m_openRequest.urlSource == URL_SOURCE_VIDEOPLAYBACK)
     return false;
   const PlayerState st = m_handle.state();
   return st == PLAYER_STATE_ERROR || st == PLAYER_STATE_EOF ||
@@ -355,7 +380,13 @@ void VideoItem::scheduleReconnect(bool resetBackoff) {
   const int count = int(sizeof(delays) / sizeof(delays[0]));
   const int index = qMin(m_reconnectAttempt, count - 1);
   const int jitter = int(QRandomGenerator::global()->bounded(501u));
-  m_reconnectTimer.start(delays[index] + jitter);
+  const int delay = delays[index] + jitter;
+  const QByteArray url = m_openRequest.url.toUtf8();
+  PLAYER_DIAGNOSTIC_LOG(
+      PLAYER_LOG_LEVEL_WARNING, "lifecycle",
+      "reconnect scheduled attempt=%d delay_ms=%d player_state=%d url=%s",
+      m_reconnectAttempt + 1, delay, int(m_handle.state()), url.constData());
+  m_reconnectTimer.start(delay);
 }
 
 void VideoItem::attemptReconnect() {
@@ -363,6 +394,11 @@ void VideoItem::attemptReconnect() {
     return;
 
   ++m_reconnectAttempt;
+  const QByteArray url = m_openRequest.url.toUtf8();
+  PLAYER_DIAGNOSTIC_LOG(
+      PLAYER_LOG_LEVEL_WARNING, "lifecycle",
+      "reconnect attempt=%d player_state=%d url=%s",
+      m_reconnectAttempt, int(m_handle.state()), url.constData());
   m_keepLastFrame.store(true);
   /* Core finalizes the old remux segment inside player_reopen(); reflect that
    * transition immediately so QML never claims recording survived reconnect. */
@@ -370,6 +406,22 @@ void VideoItem::attemptReconnect() {
     m_recording = false;
     m_recordingPath.clear();
     emit recordingChanged();
+  }
+
+  const QUrl reconnectUrl(m_openRequest.url);
+  const QUrlQuery reconnectQuery(reconnectUrl);
+  if (reconnectUrl.scheme().compare(QStringLiteral("rtmp"),
+                                    Qt::CaseInsensitive) == 0 &&
+      reconnectQuery.hasQueryItem(QStringLiteral("session"))) {
+    PLAYER_DIAGNOSTIC_LOG(
+        PLAYER_LOG_LEVEL_WARNING, "lifecycle",
+        "RTMP session expired; requesting fresh streaming token url=%s",
+        url.constData());
+    emit streamingTokenRefreshRequested(m_openRequest.url);
+    /* A changed sourceConfig cancels this timer. If token refresh fails, the
+     * normal bounded backoff provides another attempt. */
+    scheduleReconnect(false);
+    return;
   }
   m_handle.reopen();
 }
@@ -392,7 +444,9 @@ void VideoItem::setStatsIntervalMs(int ms) {
 }
 
 void VideoItem::setSpeed(double speed) {
-  speed = qBound(0.5, speed, 2.0);
+  /* Dai hop le lay theo core (player_set_speed -> av_clipd 0.25..4.0).
+   * Kep hep hon core o day chi lam nut 4X cua NavPanel chay o 2x. */
+  speed = qBound(0.25, speed, 4.0);
   if (qFuzzyCompare(m_speed, speed))
     return;
   m_speed = speed;
@@ -422,13 +476,17 @@ bool VideoItem::startRecording(const QString &path) {
       result = player_start_recording(lease.get(), utf8.constData());
   }
   if (result != 0) {
-    qCWarning(lcVideoItem) << "startRecording failed" << path;
+    PLAYER_DIAGNOSTIC_LOG(PLAYER_LOG_LEVEL_WARNING, "videoitem",
+                     "startRecording failed path=%s url=%s", utf8.constData(),
+                     m_openRequest.url.toUtf8().constData());
     return false;
   }
   m_recordingPath = path;
   m_recording = true;
   emit recordingChanged();
-  qCInfo(lcVideoItem) << "recording started" << path;
+  PLAYER_DIAGNOSTIC_LOG(PLAYER_LOG_LEVEL_INFO, "videoitem",
+                   "recording started path=%s url=%s", utf8.constData(),
+                   m_openRequest.url.toUtf8().constData());
   return true;
 }
 
@@ -445,7 +503,11 @@ QString VideoItem::stopRecording() {
   m_recordingPath.clear();
   m_recording = false;
   emit recordingChanged();
-  qCInfo(lcVideoItem) << "recording stopped" << path << "ok" << ok;
+  const QByteArray utf8 = path.toUtf8();
+  PLAYER_DIAGNOSTIC_LOG(PLAYER_LOG_LEVEL_INFO, "videoitem",
+                   "recording stopped path=%s ok=%d url=%s",
+                   utf8.constData(), int(ok),
+                   m_openRequest.url.toUtf8().constData());
   /* Tra ve duong dan de UI hien ten file; rong = that bai. */
   return ok ? path : QString();
 }
@@ -636,6 +698,15 @@ QSGNode *VideoItem::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
         device = ri->getResource(window(), QSGRendererInterface::DeviceResource);
     }
     m_d3d11Device.store(device);
+    if (!device) {
+      const QByteArray url = m_openRequest.url.toUtf8();
+      PLAYER_DIAGNOSTIC_LOG(
+          PLAYER_LOG_LEVEL_ERROR, "render",
+          "[RENDER_ERROR] Qt scene graph did not provide a D3D11 device graphicsApi=%d url=%s",
+          window() && window()->rendererInterface()
+              ? int(window()->rendererInterface()->graphicsApi()) : -1,
+          url.constData());
+    }
     QPointer<VideoItem> self(this);
     QMetaObject::invokeMethod(this, [self, device] {
       if (!self)
@@ -707,10 +778,12 @@ QSGNode *VideoItem::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
    * nhưng màn hình đen" không phân biệt được với "chưa có frame nào về". */
   if (!m_firstFrameLogged) {
     m_firstFrameLogged = true;
-    qInfo("[VI_FIRST_FRAME] url=%s seq=%llu size=%dx%d fmt=%d backend=%s",
-          qPrintable(m_openRequest.url), (unsigned long long)info.seq,
-          info.width, info.height, int(info.format),
-          qPrintable(m_handle.decodeBackend()));
+    const QByteArray url = m_openRequest.url.toUtf8();
+    const QByteArray backend = m_handle.decodeBackend().toUtf8();
+    PLAYER_DIAGNOSTIC_LOG(PLAYER_LOG_LEVEL_INFO, "render",
+                         "[VI_FIRST_FRAME] url=%s seq=%llu size=%dx%d fmt=%d backend=%s",
+                         url.constData(), (unsigned long long)info.seq,
+                         info.width, info.height, int(info.format), backend.constData());
   }
 
   if (info.format == PLAYER_PIX_BGRA) {
@@ -731,6 +804,15 @@ QSGNode *VideoItem::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
   }
 
   if (info.format != PLAYER_PIX_D3D11_NV12) {
+    if (!m_unsupportedFrameLogged) {
+      m_unsupportedFrameLogged = true;
+      const QByteArray url = m_openRequest.url.toUtf8();
+      PLAYER_DIAGNOSTIC_LOG(
+          PLAYER_LOG_LEVEL_ERROR, "render",
+          "[RENDER_ERROR] unsupported acquired frame format seq=%llu format=%d size=%dx%d url=%s",
+          (unsigned long long)info.seq, int(info.format), info.width, info.height,
+          url.constData());
+    }
     player_frame_release(frame);
     return old;
   }

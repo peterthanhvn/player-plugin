@@ -154,6 +154,9 @@ signals:
    * GridItemCamera.qml bên iVMS đang bind. */
   void contentBoundsChanged(int x, int y, int width, int height);
   void playerStateChanged(int playerState);
+  /* RTMP session URLs carry an expiring VMS streaming token. The native
+   * player cannot refresh it, so ask the owning model for a new sourceConfig. */
+  void streamingTokenRefreshRequested(const QString &url);
   void statsEnabledChanged();
   void statsIntervalMsChanged();
   void recordingChanged();
@@ -189,6 +192,7 @@ private:
   int m_contentX = 0, m_contentY = 0, m_contentW = 0, m_contentH = 0;
   /* Chỉ để log mốc frame đầu; render thread ghi, và chỉ ghi một lần mỗi nguồn. */
   bool m_firstFrameLogged = false;
+  bool m_unsupportedFrameLogged = false;
   /* Chỉ render thread đụng tới, giống m_firstFrameLogged: kích thước frame đã
    * vẽ và bounds đã áp cho node. Cần để khi ô đổi kích thước mà chưa có frame
    * mới thì vẫn đặt lại rect được. */

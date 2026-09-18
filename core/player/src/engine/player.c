@@ -1,5 +1,6 @@
 
 #include "player_private.h"
+#include "player_log.h"
 #include <libavutil/log.h>
 #include <libavutil/opt.h>
 #include <math.h>
@@ -116,6 +117,9 @@ static void player_init_libxml2(void) {
    * other cameras parse -> crash. Turn it into a no-op so libxml2 stays up for the whole
    * process (freed by the OS at exit). */
   player_patch_ret(player_libxml2_sym("xmlCleanupParser"));
+  /* This function is protected by InitOnce/pthread_once, so native logging
+   * initialization is safe even when many cameras create players together. */
+  player_log_init(0);
 }
 
 /* pthread_once: runs player_init_libxml2 exactly once even if many players are created
@@ -146,7 +150,7 @@ int player_global_init(void) {
   if (g_initialized)
     return 0;
 
-  av_log_set_level(AV_LOG_ERROR); /* default log level, can be overridden by player_set_log_level() */
+  // av_log_set_level(AV_LOG_ERROR); /* default log level, can be overridden by player_set_log_level() */
 
   /* Initialize network */
   avformat_network_init();
@@ -160,6 +164,10 @@ void player_global_deinit(void) {
     return;
 
   avformat_network_deinit();
+  /* Logger storage is process-lifetime, like the libxml state protected by
+   * g_xml_once. Quiesce disk export but keep buffers valid for a later init. */
+  player_log_stop_export();
+  player_log_wait_for_stop(3000);
   g_initialized = 0;
 }
 
@@ -168,8 +176,32 @@ void player_global_deinit(void) {
  * ============================================================================
  */
 
+static const char *player_state_name(PlayerState state) {
+  switch (state) {
+  case PLAYER_STATE_IDLE: return "IDLE";
+  case PLAYER_STATE_OPENING: return "OPENING";
+  case PLAYER_STATE_SWITCHING: return "SWITCHING";
+  case PLAYER_STATE_PLAYING: return "PLAYING";
+  case PLAYER_STATE_PAUSED: return "PAUSED";
+  case PLAYER_STATE_STOPPED: return "STOPPED";
+  case PLAYER_STATE_NODATA: return "NODATA";
+  case PLAYER_STATE_ERROR: return "ERROR";
+  case PLAYER_STATE_EOF: return "EOF";
+  default: return "UNKNOWN";
+  }
+}
+
 void player_set_state(Player *player, PlayerState state) {
+  if (!player)
+    return;
   if (player->state != state) {
+    PlayerState previous = player->state;
+    PLAYER_DIAGNOSTIC_LOG(
+        state == PLAYER_STATE_ERROR ? PLAYER_LOG_LEVEL_ERROR
+                                    : PLAYER_LOG_LEVEL_INFO,
+        "lifecycle", "player=%p state=%s->%s url=%s", (void *)player,
+        player_state_name(previous), player_state_name(state),
+        player->filename ? player->filename : "(none)");
     if ((player->state == PLAYER_STATE_EOF &&
          state == PLAYER_STATE_ERROR) ||
         (player->state == PLAYER_STATE_ERROR &&
@@ -181,8 +213,8 @@ void player_set_state(Player *player, PlayerState state) {
         player->state_callback(player->state_callback_data, state);
       }
     }
-  }else{
-    if (player->state == PLAYER_STATE_NODATA){
+  } else {
+    if (player->state == PLAYER_STATE_NODATA && player->state_callback) {
       player->state_callback(player->state_callback_data, state);
     }
   }
@@ -202,7 +234,12 @@ void player_report_error(Player *player, int error_code, const char *fmt,
   av_strlcpy(player->last_error, buf, sizeof(player->last_error));
   ffp_mutex_unlock(player->state_mutex);
 
-  av_log(NULL, AV_LOG_ERROR, "Player error: %s\n", buf);
+  PLAYER_DIAGNOSTIC_LOG(PLAYER_LOG_LEVEL_ERROR, "lifecycle",
+                        "player=%p error_code=%d message=%s url=%s",
+                        (void *)player, error_code, buf,
+                        player->filename ? player->filename : "(none)");
+  av_log(NULL, AV_LOG_ERROR, "Player error: %s url=%s\n", buf,
+         player->filename ? player->filename : "(none)");
 
   if (player->error_callback) {
     player->error_callback(player->error_callback_data, error_code, buf);
@@ -228,7 +265,7 @@ int stream_has_enough_packets(AVStream *st, int stream_id, PacketQueue *queue) {
 }
 
 int is_realtime(AVFormatContext *s) {
-  av_log(NULL, AV_LOG_INFO, "is_realtime: %s\n", s->iformat->name);
+  av_log(NULL, AV_LOG_DEBUG, "is_realtime: %s\n", s->iformat->name);
   if (!strcmp(s->iformat->name, "rtp") || !strcmp(s->iformat->name, "rtsp") ||
       !strcmp(s->iformat->name, "sdp") || !strcmp(s->iformat->name, "flv"))
     return 1;
@@ -493,12 +530,23 @@ Player *player_create(void) {
   is->rec_audio_out_idx = -1;
   is->rec_start_time_us = AV_NOPTS_VALUE;
 
+  PLAYER_DIAGNOSTIC_LOG(PLAYER_LOG_LEVEL_INFO, "lifecycle",
+                        "player=%p created timeout_ms=%d url=(none)",
+                        (void *)is, is->config.timeout_ms);
+
   return is;
 }
 
 void player_destroy(Player *player) {
   if (!player)
     return;
+
+  char *destroy_url = av_strdup(player->filename ? player->filename : "(none)");
+
+  PLAYER_DIAGNOSTIC_LOG(PLAYER_LOG_LEVEL_INFO, "lifecycle",
+                        "player=%p destroy begin state=%s url=%s",
+                        (void *)player, player_state_name(player->state),
+                        player->filename ? player->filename : "(none)");
 
   /* Stop playback first */
   player_stop(player);
@@ -531,9 +579,13 @@ void player_destroy(Player *player) {
   if (player->state_mutex)
     ffp_mutex_destroy(player->state_mutex);
 
+  PLAYER_DIAGNOSTIC_LOG(PLAYER_LOG_LEVEL_INFO, "lifecycle",
+                        "player=%p destroy complete url=%s", (void *)player,
+                        destroy_url ? destroy_url : "(none)");
+  av_free(destroy_url);
   av_free(player->filename);
   av_free(player);
-  av_log(NULL, AV_LOG_INFO, "Player destroyed\n");
+  av_log(NULL, AV_LOG_DEBUG, "Player destroyed\n");
 }
 
 int player_acquire_frame(Player *player, uint64_t last_seq,
@@ -548,4 +600,11 @@ uint64_t player_latest_seq(Player *player) {
   return player ? frame_slot_seq(&player->frame_slot) : 0;
 }
 
-void player_set_log_level(int level) { av_log_set_level(level); }
+void player_set_log_level(int level) {
+#if PLAYER_ENABLE_DIAGNOSTIC_LOG
+  av_log_set_level(level);
+#else
+  (void)level;
+  av_log_set_level(AV_LOG_QUIET);
+#endif
+}

@@ -72,6 +72,17 @@ int ffp_mutex_lock(FFPMutex *mutex) {
 #endif
 }
 
+int ffp_mutex_trylock(FFPMutex *mutex) {
+  if (!mutex)
+    return -1;
+#ifdef _WIN32
+  return TryEnterCriticalSection(&mutex->mutex) ? 0 : 1;
+#else
+  int ret = pthread_mutex_trylock(&mutex->mutex);
+  return ret == 0 ? 0 : (ret == EBUSY ? 1 : -1);
+#endif
+}
+
 int ffp_mutex_unlock(FFPMutex *mutex) {
   if (!mutex)
     return -1;

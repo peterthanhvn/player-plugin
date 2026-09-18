@@ -6,6 +6,7 @@
 #include <rhi/qrhi.h>
 
 #include <vector>
+#include <cstdint>
 
 /*
  * Một plane của frame YUV, nằm trong một QRhiTexture tái sử dụng.
@@ -54,6 +55,7 @@ private:
   int                 m_stride = 0;
   std::vector<uchar>  m_staging; /* fallback nếu backend không hỗ trợ stride */
   bool                m_dirty = false;
+  uint32_t            m_loggedErrors = 0;
   struct NativeVideo;
   NativeVideo         *m_native = nullptr;
 };

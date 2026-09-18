@@ -56,6 +56,7 @@ typedef struct FFPMutex {
 FFPMutex *ffp_mutex_create(void);
 void ffp_mutex_destroy(FFPMutex *mutex);
 int ffp_mutex_lock(FFPMutex *mutex);
+int ffp_mutex_trylock(FFPMutex *mutex);
 int ffp_mutex_unlock(FFPMutex *mutex);
 
 /* ============================================================================

@@ -12,6 +12,13 @@ if(NOT WIN32)
     find_package(Threads REQUIRED)
 endif()
 
+# Single source of truth for native diagnostics. Change only OFF <-> ON here,
+# then run scripts/build_window.sh. FORCE intentionally replaces an old CMake
+# cache value so a normal rebuild always follows this file.
+set(PLAYER_ENABLE_DIAGNOSTIC_LOG ON CACHE BOOL
+    "Enable native player/FFmpeg diagnostic logging" FORCE)
+message(STATUS "Player diagnostic log: ${PLAYER_ENABLE_DIAGNOSTIC_LOG}")
+
 if(WIN32 AND NOT MSVC)
     message(FATAL_ERROR
         "Trên Windows project này chỉ build bằng MSVC. Plugin Qt phải khớp ABI "
@@ -230,6 +237,16 @@ else()
 endif()
 player_copy_runtime(test_player_lifecycle)
 
+add_executable(test_player_log tests/test_player_log.c)
+target_include_directories(test_player_log PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+target_link_libraries(test_player_log PRIVATE player ffmpeg)
+add_test(NAME test_player_log
+    COMMAND ${CMAKE_COMMAND} -E env
+        "PATH=${CMAKE_BINARY_DIR}/qml/Player;${FFMPEG_ROOT}/bin;C:/msys64/mingw64/bin;$ENV{PATH}"
+        $<TARGET_FILE:test_player_log>)
+player_copy_runtime(test_player_log)
+
 add_executable(test_player_source
     tests/test_player_source.c
     core/player/src/source/player_url.c)
@@ -241,7 +258,7 @@ target_include_directories(test_player_source PRIVATE
 add_test(NAME test_player_source COMMAND test_player_source)
 
 set_tests_properties(test_frame_slot test_packet_queue test_hw_decoder
-    test_player_lifecycle test_player_source test_output_scaler
+    test_player_lifecycle test_player_log test_player_source test_output_scaler
     PROPERTIES TIMEOUT 30)
 
 # ============================================================================

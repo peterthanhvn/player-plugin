@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QByteArray>
 #include <QIODevice>
 #include <QObject>
 #include <QPointer>
@@ -41,6 +42,7 @@ private:
 class AudioBridge {
 public:
   void setPlayer(const std::weak_ptr<Player> &player);
+  void setUrl(const QByteArray &url) { m_url = url; }
   void attach(const std::shared_ptr<AudioPcmSession> &session);
   void detach();
   void push(const PlayerAudioFrame *frame);
@@ -48,6 +50,7 @@ public:
 private:
   std::shared_ptr<AudioPcmSession> m_session;
   std::weak_ptr<Player> m_player;
+  QByteArray m_url;
   std::atomic<bool> m_loggedFirstFrame{false};
 };
 

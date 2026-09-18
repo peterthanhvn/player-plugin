@@ -129,21 +129,39 @@ static int codec_supports_d3d11va(const AVCodec *codec,
 static enum AVPixelFormat select_format(AVCodecContext *context,
                                         const enum AVPixelFormat *formats) {
   HwDecoder *hw = context->opaque;
-  for (const enum AVPixelFormat *format = formats;
-       *format != AV_PIX_FMT_NONE; ++format) {
-    if (*format == hw->pixel_format) {
-      /* Keep an earlier Qt-device failure reason when shared D3D11VA is the
-       * backend that succeeded. QML needs that reason to explain fallback. */
-      set_active_backend(hw, hw->configured_backend);
-      return *format;
+  if (!hw)
+    return AV_PIX_FMT_NONE;
+
+  /* FFmpeg removes a failed hardware format only from the local choices of
+   * the current ff_get_format() call. A later codec reconfiguration creates a
+   * fresh list containing D3D11 again. Keep the fallback sticky for this
+   * decoder session; otherwise a software stream retries D3D11 indefinitely
+   * and can become hardware-backed after its admission reservation was
+   * already released. release_session() clears the latch on a real reopen. */
+  if (!hw->format_rejected) {
+    for (const enum AVPixelFormat *format = formats;
+         *format != AV_PIX_FMT_NONE; ++format) {
+      if (*format == hw->pixel_format) {
+        /* Keep an earlier Qt-device failure reason when shared D3D11VA is the
+         * backend that succeeded. QML needs that reason to explain fallback. */
+        set_active_backend(hw, hw->configured_backend);
+        return *format;
+      }
+    }
+
+    hw->format_rejected = 1;
+    if (hw->admission_cost > 0.0) {
+      decode_scheduler_release_hardware(hw->admission_cost);
+      hw->admission_cost = 0.0;
+    }
+    if (!hw->fallback_logged) {
+      hw->fallback_logged = 1;
+      av_log(NULL, AV_LOG_WARNING,
+             "[hwdecode] D3D11 runtime format rejected; "
+             "locking decoder session to software\n");
     }
   }
 
-  hw->format_rejected = 1;
-  if (hw->admission_cost > 0.0) {
-    decode_scheduler_release_hardware(hw->admission_cost);
-    hw->admission_cost = 0.0;
-  }
   if (hw->mode == PLAYER_DECODE_MODE_HARDWARE_ONLY) {
     set_status(hw, PLAYER_DECODE_SOFTWARE,
                "D3D11VA runtime format unavailable; software fallback disabled");
