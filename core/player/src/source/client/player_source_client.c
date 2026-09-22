@@ -59,6 +59,11 @@ static int build_format_ctx(Player *is, DescribeStreamInfo *v,
   is->ic           = ic;
   is->video_stream = vst->index; /* 0 */
   is->audio_stream = -1;
+  is->videoq.key_probe_codec_id =
+      (vst->codecpar->codec_id == AV_CODEC_ID_H264 ||
+       vst->codecpar->codec_id == AV_CODEC_ID_HEVC)
+          ? vst->codecpar->codec_id
+          : AV_CODEC_ID_NONE;
 
   /* ---- audio stream (optional) ---- */
   if (a && a->codec_id > 0 && a->sample_rate > 0) {

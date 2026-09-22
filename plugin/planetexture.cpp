@@ -3,7 +3,9 @@
 #include "player.h"
 
 #include <cstring>
+#ifdef _WIN32
 #include <d3d11.h>
+#endif
 
 namespace {
 enum RenderError : uint32_t {
@@ -31,6 +33,7 @@ bool logOnce(uint32_t &mask, uint32_t bit) {
 } // namespace
 
 struct PlaneTexture::NativeVideo {
+#ifdef _WIN32
   ID3D11Texture2D *input = nullptr;
   unsigned int slice = 0;
   ID3D11Device *device = nullptr;
@@ -50,6 +53,11 @@ struct PlaneTexture::NativeVideo {
     if (videoDevice) videoDevice->Release();
     if (device) device->Release();
   }
+#endif
+  /* Non-Windows: empty. D3D11VA-QT zero-copy is a Windows-only decode
+   * backend (see hw_decoder.c vs hw_decoder_none.c) — the format that
+   * would route frames through setNativeNv12()/this struct never occurs
+   * off Windows, so PlaneTexture never actually allocates one there. */
 };
 
 PlaneTexture::PlaneTexture() {
@@ -116,6 +124,7 @@ void PlaneTexture::setPlane(const uchar *data, int stride, const QSize &size,
 void PlaneTexture::setNativeNv12(void *texture, unsigned int slice,
                                  const QSize &sourceSize,
                                  const QSize &outputSize) {
+#ifdef _WIN32
   if (!texture || sourceSize.isEmpty() || outputSize.isEmpty()) {
     if (logOnce(m_loggedErrors, InvalidNativeFrame))
       PLAYER_DIAGNOSTIC_LOG(
@@ -145,15 +154,27 @@ void PlaneTexture::setNativeNv12(void *texture, unsigned int slice,
   m_data = nullptr;
   m_stride = 0;
   m_dirty = true;
+#else
+  /* D3D11VA-QT zero-copy is Windows-only; hw_decoder_none.c never reports
+   * PLAYER_PIX_D3D11_NV12, so YuvMaterial never calls this off Windows. */
+  (void)texture;
+  (void)slice;
+  (void)sourceSize;
+  (void)outputSize;
+#endif
 }
 
 void PlaneTexture::commitTextureOperations(QRhi *rhi, QRhiResourceUpdateBatch *batch) {
+  /* Applies to both the D3D11 zero-copy path below and the generic QRhi
+   * upload path further down (rhi->newTexture/isFeatureSupported) — not
+   * Windows-specific, so it stays outside the #ifdef _WIN32 block. */
   if (!rhi) {
     if (logOnce(m_loggedErrors, RhiTextureCreate))
       PLAYER_DIAGNOSTIC_LOG(PLAYER_LOG_LEVEL_ERROR, "render",
                             "[RENDER_ERROR] QRhi is null during texture commit");
     return;
   }
+#ifdef _WIN32
   if (m_native && m_native->input) {
     if (!m_native->output) {
       m_native->input->GetDevice(&m_native->device);
@@ -322,6 +343,7 @@ void PlaneTexture::commitTextureOperations(QRhi *rhi, QRhiResourceUpdateBatch *b
     m_dirty = false;
     return;
   }
+#endif
 
   if (m_size.isEmpty() || !m_data || m_stride <= 0)
     return;

@@ -5,6 +5,13 @@
 
 #include <string.h>
 
+/* Exercises context->get_format, the callback the real D3D11VA hw_decoder.c
+ * installs on the AVCodecContext to negotiate/reject the hardware pixel
+ * format at runtime. hw_decoder_none.c (non-Windows) never touches
+ * get_format — hw_decoder_configure() just reports "not supported" and lets
+ * the engine's existing AUTO-mode fallback go straight to software decode
+ * (see hw_decoder_none.c) — so this scenario is Windows-only by construction. */
+#ifdef _WIN32
 static void test_sticky_runtime_fallback(void) {
   const AVCodec *codec = avcodec_find_decoder(AV_CODEC_ID_H264);
   CHECK(codec != NULL);
@@ -46,6 +53,7 @@ static void test_sticky_runtime_fallback(void) {
   hw_decoder_destroy(hw);
   avcodec_free_context(&context);
 }
+#endif
 
 int main(void) {
   decode_scheduler_configure(32.0, 1000.0);
@@ -78,6 +86,8 @@ int main(void) {
   CHECK(hw_decoder_fallback_reason(hw, reason, sizeof(reason)) == 0);
   hw_decoder_destroy(hw);
 
+#ifdef _WIN32
   test_sticky_runtime_fallback();
+#endif
   TEST_MAIN_END();
 }
