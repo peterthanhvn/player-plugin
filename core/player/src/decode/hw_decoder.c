@@ -142,6 +142,23 @@ static enum AVPixelFormat select_format(AVCodecContext *context,
     for (const enum AVPixelFormat *format = formats;
          *format != AV_PIX_FMT_NONE; ++format) {
       if (*format == hw->pixel_format) {
+        /* Camera IP thuong phat profile_idc=66 ma khong bat
+         * constraint_set1_flag, nen ff_h264_get_profile() tra ve BASELINE
+         * (66) thay vi CONSTRAINED_BASELINE (578). dxva2.c chi chap nhan
+         * 578/77/100 (prof_h264_high) nen loai sach moi GUID H.264 va ca
+         * fleet camera roi ve software du GPU thua suc giai ma. Noi dung
+         * stream van la constrained baseline (khong FMO/ASO) -- da kiem
+         * chung PPS num_slice_groups_minus1=0. Co nay chi tat dung buoc so
+         * khop profile; kiem tra GUID va surface format cua driver van giu
+         * nguyen, nen stream that su khong hop van fallback software sach. */
+        if (context->codec_id == AV_CODEC_ID_H264 &&
+            context->profile == AV_PROFILE_H264_BASELINE) {
+          context->hwaccel_flags |= AV_HWACCEL_FLAG_ALLOW_PROFILE_MISMATCH;
+          av_log(NULL, AV_LOG_INFO,
+                 "[hwdecode] H.264 baseline without constraint_set1; "
+                 "allowing DXVA profile mismatch %dx%d\n",
+                 context->width, context->height);
+        }
         /* Keep an earlier Qt-device failure reason when shared D3D11VA is the
          * backend that succeeded. QML needs that reason to explain fallback. */
         set_active_backend(hw, hw->configured_backend);
@@ -156,9 +173,16 @@ static enum AVPixelFormat select_format(AVCodecContext *context,
     }
     if (!hw->fallback_logged) {
       hw->fallback_logged = 1;
+      /* Ly do that cua DXVA (vi du "No decoder device for codec found" khi
+       * camera phat H.264 profile_idc=66 ma khong bat constraint_set1_flag)
+       * nam o muc AV_LOG_VERBOSE nen bi capture_level=AV_LOG_INFO nuot mat.
+       * In kem codec/profile/kich thuoc de chan doan ngay tu log nay. */
       av_log(NULL, AV_LOG_WARNING,
-             "[hwdecode] D3D11 runtime format rejected; "
-             "locking decoder session to software\n");
+             "[hwdecode] D3D11 runtime format rejected; locking decoder "
+             "session to software codec=%s profile=%d %dx%d "
+             "(dxva reason at -loglevel verbose)\n",
+             avcodec_get_name(context->codec_id), context->profile,
+             context->width, context->height);
     }
   }
 
