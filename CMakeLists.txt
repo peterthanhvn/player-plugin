@@ -96,6 +96,13 @@ foreach(_name IN LISTS PLAYER_SUPPORT_DLL_NAMES)
 endforeach()
 
 function(player_copy_runtime target)
+    get_target_property(runtime_libs ${target} LINK_LIBRARIES)
+    if("player" IN_LIST runtime_libs)
+      add_custom_command(TARGET ${target} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        $<TARGET_FILE:player> $<TARGET_FILE_DIR:${target}>)
+    endif()
+
     add_custom_command(TARGET ${target} POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 ${FFMPEG_RUNTIME_DLLS} ${PLAYER_SUPPORT_DLLS}
@@ -154,6 +161,7 @@ add_executable(test_hw_decoder
     tests/test_hw_decoder.c
     core/player/src/decode/gpu_probe.c
     core/player/src/decode/hw_decoder.c
+    core/player/src/decode/decode_scheduler.c
     core/player/src/platform/player_compat.c)
 target_compile_definitions(test_hw_decoder PRIVATE PLAYER_STATIC)
 target_include_directories(test_hw_decoder PRIVATE
@@ -223,3 +231,11 @@ install(DIRECTORY python/player_plugin
 install(DIRECTORY sdk/examples DESTINATION .
     PATTERN "__pycache__" EXCLUDE)
 install(FILES sdk/README.md DESTINATION .)
+
+add_executable(test_cpu_gate tests/test_cpu_gate.c core/player/src/decode/decode_scheduler.c)
+target_include_directories(test_cpu_gate PRIVATE core/player/src/decode)
+add_test(NAME test_cpu_gate COMMAND test_cpu_gate)
+set_tests_properties(test_cpu_gate PROPERTIES TIMEOUT 30)
+add_executable(test_load_runtime tests/test_load_runtime.c)
+target_link_libraries(test_load_runtime PRIVATE player)
+player_copy_runtime(test_load_runtime)

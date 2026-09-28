@@ -29,6 +29,7 @@ struct HwDecoder {
   PlayerDecodeBackend configured_backend;
   int format_rejected;
   int fallback_logged;
+  int gpu_slot_reserved;
 
   char reason[HW_REASON_SIZE];
   FFPMutex *mutex;
@@ -167,6 +168,10 @@ static enum AVPixelFormat select_format(AVCodecContext *context,
     }
 
     hw->format_rejected = 1;
+    if (hw->gpu_slot_reserved) {
+      decode_scheduler_release_gpu_slot();
+      hw->gpu_slot_reserved = 0;
+    }
     if (!hw->fallback_logged) {
       hw->fallback_logged = 1;
       /* Ly do that cua DXVA (vi du "No decoder device for codec found" khi
@@ -199,6 +204,10 @@ static enum AVPixelFormat select_format(AVCodecContext *context,
 }
 
 static void release_session(HwDecoder *hw) {
+  if (hw->gpu_slot_reserved) {
+    decode_scheduler_release_gpu_slot();
+    hw->gpu_slot_reserved = 0;
+  }
   av_frame_free(&hw->transfer_frame);
   av_buffer_unref(&hw->device_ctx);
   hw->pixel_format = AV_PIX_FMT_NONE;
@@ -250,6 +259,11 @@ int hw_decoder_configure(HwDecoder *hw, AVCodecContext *context,
   release_session(hw);
   if (hw->mode == PLAYER_DECODE_MODE_SOFTWARE_ONLY)
     return 0;
+  if (!decode_scheduler_reserve_gpu_slot()) {
+    set_status(hw, PLAYER_DECODE_SOFTWARE, "four GPU decoder slots occupied");
+    return hw->mode == PLAYER_DECODE_MODE_HARDWARE_ONLY ? AVERROR(ENOSPC) : 0;
+  }
+  hw->gpu_slot_reserved = 1;
   if (!codec_supports_d3d11va(codec, &hw->pixel_format)) {
     set_status(hw, PLAYER_DECODE_SOFTWARE,
                "decoder does not support D3D11VA; using software decode");

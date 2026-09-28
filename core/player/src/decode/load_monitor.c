@@ -32,13 +32,18 @@ static int run(void *arg) {
       }
       last_total=total; last_idle=id;
     }
+    decode_scheduler_cpu_sample(cpu,valid);
     gpu_probe_poll();
     if (++samples % 5 == 0) {
+      int used,waiting,cap,delay;
+      int slots,maxslots;
       GpuSample gpu={0};
+      decode_scheduler_stats(&used,&waiting,&cap,&delay);
+      decode_scheduler_gpu_slots(&slots,&maxslots);
       gpu_probe_get(0,&gpu);
       av_log(NULL,AV_LOG_INFO,
-        "[load-control] cpu_valid=%d cpu=%.1f process_cpu=%.1f probe=%s decode=%.1f render=%.1f mem=%.0f/%.0f\n",
-        valid,cpu,process,
+        "[load-control] cpu_valid=%d cpu=%.1f process_cpu=%.1f sw_active=%d waiting=%d concurrency=%d spacing_ms=%d gpu_slots=%d/4 probe=%s decode=%.1f render=%.1f mem=%.0f/%.0f\n",
+        valid,cpu,process,used,waiting,cap,delay,slots,
         gpu.valid?"valid":"unknown",gpu.decode_pct,gpu.render_pct,gpu.used_mib,gpu.budget_mib);
     }
   }
@@ -48,6 +53,7 @@ void load_monitor_start(void) {
   AcquireSRWLockExclusive(&lock);
   if (!thread) {
     InterlockedExchange(&stop,0);
+    decode_scheduler_cpu_sample(0,0);
     thread=ffp_thread_create(run,"decode-load",NULL);
   }
   ReleaseSRWLockExclusive(&lock);
@@ -62,4 +68,5 @@ void load_monitor_stop(void) {
   thread=NULL;
   ReleaseSRWLockExclusive(&lock);
   gpu_probe_shutdown();
+  decode_scheduler_cpu_sample(0,0);
 }

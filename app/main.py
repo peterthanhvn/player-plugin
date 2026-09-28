@@ -9,11 +9,12 @@ Sửa danh sách camera trong app/cameras.json.
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-PLAYER_PLUGIN_DIR = ROOT.parent / "player-plugin"
+PLAYER_PLUGIN_DIR = Path(os.environ.get("PLAYER_PLUGIN_ROOT", str(ROOT.parent / "player-plugin")))
 SDK_PYTHON_DIR = PLAYER_PLUGIN_DIR / "python"
 if not SDK_PYTHON_DIR.is_dir():
     raise RuntimeError(
@@ -122,7 +123,11 @@ class MainWindow(QMainWindow):
         # setContextProperty phải chạy TRƯỚC setSource, vì Grid.qml tham chiếu
         # `bridge` ngay lúc dựng cây đối tượng.
         self.view.rootContext().setContextProperty("bridge", self.bridge)
-        configure_engine(self.view.engine())
+        runtime = configure_engine(self.view.engine())
+        if os.environ.get("PLAYER_PLUGIN_ROOT"):
+            import ctypes
+            self._trial_native = ctypes.CDLL(str(runtime.module_path / "player.dll"))
+            self._trial_native.player_log_set_console_enabled(1)
         self.view.setResizeMode(QQuickWidget.ResizeMode.SizeRootObjectToView)
         self.view.setSource(QUrl.fromLocalFile(str(QML_FILE)))
 

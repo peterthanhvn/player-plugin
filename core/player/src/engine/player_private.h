@@ -28,6 +28,7 @@
 #include "frame_slot.h"
 #include "output_scaler.h"
 #include "hw_decoder.h"
+#include "decode_scheduler.h"
 
 
 #define MAX_QUEUE_SIZE (15 * 1024 * 1024)

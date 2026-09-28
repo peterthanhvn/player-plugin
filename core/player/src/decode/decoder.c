@@ -1,6 +1,12 @@
 
 #include "player_private.h"
 
+static DecodeWorkClass decoder_work_class(Decoder *d) {
+  return d->hw_decoder &&
+                 hw_decoder_backend(d->hw_decoder) != PLAYER_DECODE_SOFTWARE
+             ? DECODE_WORK_HARDWARE : DECODE_WORK_SOFTWARE;
+}
+
 int decoder_init(Decoder *d, AVCodecContext *avctx, PacketQueue *queue,
                  FFPCond *empty_queue_cond) {
   memset(d, 0, sizeof(Decoder));
@@ -26,7 +32,12 @@ int decoder_decode_frame(Decoder *d, AVFrame *frame, AVSubtitle *sub) {
         switch (d->avctx->codec_type) {
         case AVMEDIA_TYPE_VIDEO:
           {
+          DecodeWorkClass work_class = decoder_work_class(d);
+          if (decode_scheduler_acquire(work_class,
+                                       &d->queue->abort_request) < 0)
+            return -1;
           ret = avcodec_receive_frame(d->avctx, frame);
+          decode_scheduler_release(work_class);
           if (ret >= 0) {
             frame->pts = frame->best_effort_timestamp;
           }
@@ -107,7 +118,16 @@ int decoder_decode_frame(Decoder *d, AVFrame *frame, AVSubtitle *sub) {
         fd->pkt_pos = d->pkt->pos;
       }
 
+      DecodeWorkClass send_class = DECODE_WORK_SOFTWARE;
+      if (d->avctx->codec_type == AVMEDIA_TYPE_VIDEO) {
+        send_class = decoder_work_class(d);
+        if (decode_scheduler_acquire(send_class,
+                                     &d->queue->abort_request) < 0)
+          return -1;
+      }
       int send_ret = avcodec_send_packet(d->avctx, d->pkt);
+      if (d->avctx->codec_type == AVMEDIA_TYPE_VIDEO)
+        decode_scheduler_release(send_class);
       if (send_ret == AVERROR(EAGAIN)) {
         av_log(d->avctx, AV_LOG_ERROR,
                "Receive_frame and send_packet both returned EAGAIN, which is "

@@ -1,6 +1,7 @@
 #include "test_util.h"
 
 #include "hw_decoder.h"
+#include "decode_scheduler.h"
 
 #include <string.h>
 
@@ -43,12 +44,26 @@ static void test_sticky_runtime_fallback(void) {
   CHECK(context->get_format(context, first_choices) == AV_PIX_FMT_YUV420P);
   CHECK(hw_decoder_backend(hw) == PLAYER_DECODE_SOFTWARE);
 
+  /* Runtime fallback released the hardware admission exactly once. */
+  CHECK(decode_scheduler_reserve_gpu_slot() == 1);
+  decode_scheduler_release_gpu_slot();
+
   hw_decoder_destroy(hw);
   avcodec_free_context(&context);
 }
 #endif
 
 int main(void) {
+  CHECK(decode_scheduler_reserve_gpu_slot() == 1);
+  CHECK(decode_scheduler_reserve_gpu_slot() == 1);
+  CHECK(decode_scheduler_reserve_gpu_slot() == 1);
+  CHECK(decode_scheduler_reserve_gpu_slot() == 1);
+  CHECK(decode_scheduler_reserve_gpu_slot() == 0);
+  decode_scheduler_release_gpu_slot();
+  CHECK(decode_scheduler_reserve_gpu_slot() == 1);
+  for (int i = 0; i < 4; ++i)
+    decode_scheduler_release_gpu_slot();
+
   HwDecoder *hw = hw_decoder_create();
   CHECK(hw != NULL);
   CHECK(hw_decoder_backend(hw) == PLAYER_DECODE_SOFTWARE);
