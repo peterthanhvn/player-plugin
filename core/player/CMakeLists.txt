@@ -29,6 +29,8 @@ add_library(player SHARED
     src/queue/frame_queue.c
     src/output/frame_slot.c
     src/output/output_scaler.c
+    src/decode/load_monitor.c
+    src/decode/gpu_probe.c
     src/decode/decoder.c
     src/decode/hw_decoder.c
     src/platform/player_compat.c
@@ -48,7 +50,7 @@ target_include_directories(player
         $<BUILD_INTERFACE:${PLAYER_CORE_DIR}/include>
         $<INSTALL_INTERFACE:include>
     PRIVATE ${PLAYER_CORE_PRIVATE_INCLUDE_DIRS})
-target_link_libraries(player PRIVATE ffmpeg ws2_32 bcrypt dxguid)
+target_link_libraries(player PRIVATE ffmpeg ws2_32 bcrypt dxguid pdh)
 
 install(FILES
     include/player.h

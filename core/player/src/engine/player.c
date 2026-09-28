@@ -1,5 +1,6 @@
 
 #include "player_private.h"
+#include "load_monitor.h"
 #include "player_log.h"
 #include <libavutil/log.h>
 #include <libavutil/opt.h>
@@ -163,6 +164,7 @@ void player_global_deinit(void) {
   if (!g_initialized)
     return;
 
+  load_monitor_stop();
   avformat_network_deinit();
   /* Logger storage is process-lifetime, like the libxml state protected by
    * g_xml_once. Quiesce disk export but keep buffers valid for a later init. */
@@ -534,6 +536,7 @@ Player *player_create(void) {
                         "player=%p created timeout_ms=%d url=(none)",
                         (void *)is, is->config.timeout_ms);
 
+  load_monitor_start();
   return is;
 }
 

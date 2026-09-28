@@ -1,4 +1,5 @@
 #include "hw_decoder.h"
+#include "gpu_probe.h"
 #include "player_private.h"
 
 #include <stdio.h>
@@ -276,6 +277,9 @@ int hw_decoder_configure(HwDecoder *hw, AVCodecContext *context,
     return result;
   }
 
+  AVHWDeviceContext *base = (AVHWDeviceContext *)hw->device_ctx->data;
+  AVD3D11VADeviceContext *d3d = base->hwctx;
+  gpu_probe_attach(d3d->device);
   context->opaque = hw;
   context->get_format = select_format;
   context->hw_device_ctx = av_buffer_ref(hw->device_ctx);

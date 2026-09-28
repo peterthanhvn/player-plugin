@@ -152,6 +152,7 @@ player_copy_runtime(test_packet_queue)
 
 add_executable(test_hw_decoder
     tests/test_hw_decoder.c
+    core/player/src/decode/gpu_probe.c
     core/player/src/decode/hw_decoder.c
     core/player/src/platform/player_compat.c)
 target_compile_definitions(test_hw_decoder PRIVATE PLAYER_STATIC)
@@ -159,7 +160,7 @@ target_include_directories(test_hw_decoder PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/core/player/include
     ${PLAYER_CORE_PRIVATE_INCLUDE_DIRS}
     ${CMAKE_CURRENT_SOURCE_DIR}/tests)
-target_link_libraries(test_hw_decoder PRIVATE ffmpeg dxguid)
+target_link_libraries(test_hw_decoder PRIVATE ffmpeg dxguid pdh)
 add_test(NAME test_hw_decoder COMMAND test_hw_decoder)
 player_copy_runtime(test_hw_decoder)
 
