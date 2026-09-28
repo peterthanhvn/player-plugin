@@ -239,3 +239,13 @@ set_tests_properties(test_cpu_gate PROPERTIES TIMEOUT 30)
 add_executable(test_load_runtime tests/test_load_runtime.c)
 target_link_libraries(test_load_runtime PRIVATE player)
 player_copy_runtime(test_load_runtime)
+
+add_executable(test_load_monitor_wait tests/test_load_monitor_wait.c
+    core/player/src/platform/player_compat.c)
+target_compile_definitions(test_load_monitor_wait PRIVATE PLAYER_STATIC)
+target_include_directories(test_load_monitor_wait PRIVATE
+    core/player/include ${PLAYER_CORE_PRIVATE_INCLUDE_DIRS})
+target_link_libraries(test_load_monitor_wait PRIVATE ffmpeg)
+player_copy_runtime(test_load_monitor_wait)
+add_test(NAME test_load_monitor_wait COMMAND test_load_monitor_wait)
+set_tests_properties(test_load_monitor_wait PROPERTIES TIMEOUT 15)

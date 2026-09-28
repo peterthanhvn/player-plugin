@@ -3,9 +3,13 @@
 #include "player_private.h"
 #include "gpu_probe.h"
 #include <windows.h>
-static SRWLOCK lock = SRWLOCK_INIT;
+/* Lifecycle serialization is separate from the worker's wait predicate. */
+static SRWLOCK lifecycle_lock = SRWLOCK_INIT;
+static SRWLOCK wait_lock = SRWLOCK_INIT;
+static CONDITION_VARIABLE wake = CONDITION_VARIABLE_INIT;
 static FFPThread *thread;
-static volatile LONG stop;
+static int stop = 1; /* protected by wait_lock */
+#define SAMPLE_INTERVAL_MS 1000ULL
 static ULONGLONG ticks(FILETIME t) {
   return ((ULONGLONG)t.dwHighDateTime << 32) | t.dwLowDateTime;
 }
@@ -13,11 +17,17 @@ static int run(void *arg) {
   (void)arg;
   ULONGLONG last_idle=0, last_total=0, last_process=0;
   unsigned samples=0;
-  SYSTEM_INFO si; GetSystemInfo(&si);
-  while (!InterlockedCompareExchange(&stop,0,0)) {
-    for (int i=0;i<10 && !InterlockedCompareExchange(&stop,0,0);++i)
-      av_usleep(100000);
-    if (InterlockedCompareExchange(&stop,0,0)) break;
+  ULONGLONG deadline = GetTickCount64() + SAMPLE_INTERVAL_MS;
+  AcquireSRWLockExclusive(&wait_lock);
+  while (!stop) {
+    ULONGLONG now = GetTickCount64();
+    while (!stop && now < deadline) {
+      SleepConditionVariableSRW(&wake, &wait_lock, (DWORD)(deadline - now), 0);
+      now = GetTickCount64(); /* recheck after timeout or spurious wake */
+    }
+    if (stop) break;
+    ReleaseSRWLockExclusive(&wait_lock);
+    /* Never hold the wait lock across CPU, PDH, DXGI or logging calls. */
     FILETIME idle,kernel,user,created,ended,pk,pu;
     double cpu=0, process=0; int valid=0;
     if (GetSystemTimes(&idle,&kernel,&user)) {
@@ -46,27 +56,36 @@ static int run(void *arg) {
         valid,cpu,process,used,waiting,cap,delay,slots,
         gpu.valid?"valid":"unknown",gpu.decode_pct,gpu.render_pct,gpu.used_mib,gpu.budget_mib);
     }
+    AcquireSRWLockExclusive(&wait_lock);
+    now = GetTickCount64();
+    /* Advance on the original cadence, skipping every expired deadline. */
+    deadline += ((now - deadline) / SAMPLE_INTERVAL_MS + 1) * SAMPLE_INTERVAL_MS;
   }
+  ReleaseSRWLockExclusive(&wait_lock);
   return 0;
 }
 void load_monitor_start(void) {
-  AcquireSRWLockExclusive(&lock);
+  AcquireSRWLockExclusive(&lifecycle_lock);
   if (!thread) {
-    InterlockedExchange(&stop,0);
+    AcquireSRWLockExclusive(&wait_lock);
+    stop = 0;
     decode_scheduler_cpu_sample(0,0);
-    thread=ffp_thread_create(run,"decode-load",NULL);
+    thread = ffp_thread_create(run,"decode-load",NULL);
+    if (!thread) stop = 1;
+    ReleaseSRWLockExclusive(&wait_lock);
   }
-  ReleaseSRWLockExclusive(&lock);
+  ReleaseSRWLockExclusive(&lifecycle_lock);
 }
 void load_monitor_stop(void) {
-  AcquireSRWLockExclusive(&lock);
-  InterlockedExchange(&stop,1);
-  FFPThread *old=thread;
-  ReleaseSRWLockExclusive(&lock);
-  if(old) ffp_thread_wait(old,NULL);
-  AcquireSRWLockExclusive(&lock);
-  thread=NULL;
-  ReleaseSRWLockExclusive(&lock);
+  AcquireSRWLockExclusive(&lifecycle_lock);
+  AcquireSRWLockExclusive(&wait_lock);
+  stop = 1;
+  WakeAllConditionVariable(&wake);
+  ReleaseSRWLockExclusive(&wait_lock);
+  /* Worker never takes lifecycle_lock; concurrent starts/stops wait here. */
+  if (thread) ffp_thread_wait(thread,NULL);
+  thread = NULL;
   gpu_probe_shutdown();
   decode_scheduler_cpu_sample(0,0);
+  ReleaseSRWLockExclusive(&lifecycle_lock);
 }

@@ -65,3 +65,9 @@ smoke passed. Six local streams showed four GPU/two CPU backends and roughly
 25 fps output each. CPU/GPU telemetry was valid. Runtime harness reported zero
 failures; the input log also contains packet/NAL warnings near shutdown, so
 this run is not evidence of error-free input or long-duration stability.
+
+Monitor scheduling uses a dedicated condition variable with monotonic one-second
+deadlines shared by CPU/GPU. Spurious wakes recheck the deadline; slow probes skip
+missed ticks rather than catching up. Shutdown signals the condition and joins
+outside the wait lock. In-progress driver calls must still finish. Lifecycle
+calls are serialized separately from the sampling/wait predicate.
