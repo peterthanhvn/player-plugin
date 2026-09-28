@@ -58,11 +58,7 @@ public:
   void reopen();
   void setHardwareDecode(bool enabled) { m_hardwareDecode = enabled; }
   void setDecodeMode(PlayerDecodeMode mode) { m_decodeMode = mode; }
-  void setDecodeScheduler(double swBudget, double budget, int softwareThreads) {
-    m_swBudget = swBudget; m_hwBudget = budget;
-    m_softwareThreads = softwareThreads;
-  }
-  void setSoftwareDecodeBudget(double units) { m_swBudget = units; }
+  void setSoftwareCodecThreads(int threads) { m_softwareThreads=threads; }
   void setD3D11Device(void *device) { m_d3d11Device = device; }
   void setPerformanceLog(bool enabled) { m_performanceLog = enabled; }
   /* Bật/tắt cả báo cáo lẫn bộ đếm hot-path; interval được áp dụng runtime. */
@@ -113,9 +109,7 @@ private:
   struct RuntimeConfig {
     PlayerOpenRequest request;
     PlayerDecodeMode decodeMode = PLAYER_DECODE_MODE_SOFTWARE_ONLY;
-    double swBudget = 32.0;
     int softwareThreads = 1;
-    double hwBudget = 1000.0;
     void *d3d11Device = nullptr;
     bool performanceLog = false;
   };
@@ -158,9 +152,7 @@ private:
   QString     m_fallbackReason;
   bool        m_hardwareDecode = false;
   PlayerDecodeMode m_decodeMode = PLAYER_DECODE_MODE_SOFTWARE_ONLY;
-  double m_swBudget = 32.0;
   int m_softwareThreads = 1;
-  double m_hwBudget = 1000.0;
   void       *m_d3d11Device = nullptr;
   bool        m_performanceLog = false;
   /* Cổng bật/tắt stats, process thread đọc còn GUI thread ghi -> shared_ptr

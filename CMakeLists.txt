@@ -153,7 +153,6 @@ player_copy_runtime(test_packet_queue)
 add_executable(test_hw_decoder
     tests/test_hw_decoder.c
     core/player/src/decode/hw_decoder.c
-    core/player/src/decode/decode_scheduler.c
     core/player/src/platform/player_compat.c)
 target_compile_definitions(test_hw_decoder PRIVATE PLAYER_STATIC)
 target_include_directories(test_hw_decoder PRIVATE

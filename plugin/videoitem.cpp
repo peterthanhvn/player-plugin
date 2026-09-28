@@ -207,12 +207,8 @@ void VideoItem::setSourceConfig(const QVariantMap &config) {
                            : PLAYER_DECODE_MODE_SOFTWARE_ONLY;
   m_hardwareDecode = m_decodeMode != PLAYER_DECODE_MODE_SOFTWARE_ONLY;
   m_handle.setDecodeMode(m_decodeMode);
-  m_handle.setDecodeScheduler(
-      qMax(0.25, config.value(QStringLiteral("softwareDecodeBudgetUnits"), 32.0).toDouble()),
-      qMax(0.0, config.value(QStringLiteral("hardwareDecodeBudgetMPixelsPerSecond"), 1000.0).toDouble()),
+  m_handle.setSoftwareCodecThreads(
       qMax(1, config.value(QStringLiteral("softwareCodecThreadCount"), 1).toInt()));
-  setSoftwareDecodeBudgetUnits(qMax(
-      0.25, config.value(QStringLiteral("softwareDecodeBudgetUnits"), 64.0).toDouble()));
   /* Còn url nghĩa là đang ĐỔI nguồn chứ không phải đóng -> giữ hình cuối cho
    * tới khi luồng mới có frame đầu, thay vì chớp trắng. */
   m_keepLastFrame.store(!m_openRequest.url.isEmpty());
@@ -541,15 +537,6 @@ void VideoItem::setMaxRenderFps(int fps) {
   emit maxRenderFpsChanged();
 }
 
-void VideoItem::setSoftwareDecodeBudgetUnits(double units) {
-  units = qMax(0.25, units);
-  if (qFuzzyCompare(m_softwareDecodeBudgetUnits, units))
-    return;
-  m_softwareDecodeBudgetUnits = units;
-  m_handle.setSoftwareDecodeBudget(units);
-  player_set_software_decode_budget(units);
-  emit softwareDecodeBudgetUnitsChanged();
-}
 
 /*
  * Ba điều kiện, theo thứ tự từ rẻ tới đắt: item có đang hiển thị không, có

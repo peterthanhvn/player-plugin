@@ -7,13 +7,6 @@ static void stream_close(Player *is) {
   packet_queue_abort(&is->audioq);
   packet_queue_abort(&is->subtitleq);
 
-  /* A software video decoder may be asleep in the global weighted gate rather
-   * than in its packet queue.  Setting videoq.abort_request is the predicate
-   * that makes it leave, but the scheduler condition must also be signalled;
-   * otherwise closing this cell relies on an unrelated decoder releasing a
-   * slot and can stall forever when no such release occurs. */
-  decode_scheduler_wake_all();
-
   if (is->continue_read_thread)
     ffp_cond_broadcast(is->continue_read_thread);
 

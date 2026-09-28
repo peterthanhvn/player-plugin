@@ -297,11 +297,7 @@ int stream_component_open(Player *is, int stream_index) {
              "Unsupported hwaccel '%s' in the QRhi pipeline; using software url=%s\n",
              is->config.hwaccel,
              is->filename ? is->filename : "(none)");
-    AVRational guessed_rate =
-        av_guess_frame_rate(ic, ic->streams[stream_index], NULL);
-    double admission_fps = guessed_rate.den ? av_q2d(guessed_rate) : 0.0;
-    if ((ret = hw_decoder_configure(is->hw_decoder, avctx, codec,
-                                    admission_fps)) < 0) {
+    if ((ret = hw_decoder_configure(is->hw_decoder, avctx, codec)) < 0) {
       av_log(NULL, AV_LOG_WARNING, "Creating HW Accel failed url=%s\n",
              is->filename ? is->filename : "(none)");
       if (is->config.decode_mode == PLAYER_DECODE_MODE_HARDWARE_ONLY)
@@ -417,13 +413,6 @@ int stream_component_open(Player *is, int stream_index) {
                             is->continue_read_thread)) < 0)
       goto fail;
     is->viddec.hw_decoder = is->hw_decoder;
-    AVRational software_rate =
-        av_guess_frame_rate(ic, ic->streams[stream_index], NULL);
-    double software_fps = software_rate.den ? av_q2d(software_rate) : 0.0;
-    if (software_fps <= 0.0)
-      software_fps = 30.0;
-    is->viddec.software_weight = decode_scheduler_software_weight(
-        avctx->width, avctx->height, software_fps);
     if ((ret = decoder_start(&is->viddec, video_thread, "video_decoder", is)) <
         0)
       goto out;

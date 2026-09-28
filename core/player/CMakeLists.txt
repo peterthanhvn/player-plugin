@@ -30,7 +30,6 @@ add_library(player SHARED
     src/output/frame_slot.c
     src/output/output_scaler.c
     src/decode/decoder.c
-    src/decode/decode_scheduler.c
     src/decode/hw_decoder.c
     src/platform/player_compat.c
     src/source/player_source.c

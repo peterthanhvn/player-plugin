@@ -19,8 +19,6 @@ Window {
             source: 1,
             urlSource: 0,
             decodeMode: "AUTO",
-            softwareDecodeBudgetUnits: 32,
-            hardwareDecodeBudgetMPixelsPerSecond: 1000,
             softwareCodecThreadCount: 1
         })
     }

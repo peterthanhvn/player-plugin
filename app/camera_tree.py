@@ -35,10 +35,6 @@ def load_cameras(path: Path) -> list[dict]:
     if default_decode_mode not in {"AUTO", "HARDWARE_ONLY", "SOFTWARE_ONLY"}:
         default_decode_mode = "SOFTWARE_ONLY"
     scheduler = {
-        "softwareDecodeBudgetUnits": max(0.25, float(data.get(
-            "softwareDecodeBudgetUnits", data.get("softwareDecodeConcurrency", 32)))),
-        "hardwareDecodeBudgetMPixelsPerSecond": max(
-            0.0, float(data.get("hardwareDecodeBudgetMPixelsPerSecond", 1000))),
         "softwareCodecThreadCount": max(1, int(data.get("softwareCodecThreadCount", 1))),
     }
     default_performance_log = bool(data.get("performanceLog", False))

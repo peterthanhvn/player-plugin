@@ -344,9 +344,7 @@ void PlayerHandle::startPendingOpen() {
   RuntimeConfig config;
   config.request = request;
   config.decodeMode = m_decodeMode;
-  config.swBudget = m_swBudget;
   config.softwareThreads = m_softwareThreads;
-  config.hwBudget = m_hwBudget;
   config.d3d11Device = m_d3d11Device;
   config.performanceLog = m_performanceLog;
   const RuntimeConfig appliedConfig = m_appliedConfig;
@@ -425,9 +423,7 @@ void PlayerHandle::startPendingOpen() {
             appliedConfig.request.urlSource == config.request.urlSource;
         const bool samePipeline = hasAppliedConfig &&
             appliedConfig.decodeMode == config.decodeMode &&
-            appliedConfig.swBudget == config.swBudget &&
             appliedConfig.softwareThreads == config.softwareThreads &&
-            appliedConfig.hwBudget == config.hwBudget &&
             appliedConfig.d3d11Device == config.d3d11Device &&
             appliedConfig.performanceLog == config.performanceLog;
         const PlayerState previousState = player_get_state(raw);
@@ -453,7 +449,6 @@ void PlayerHandle::startPendingOpen() {
           /* Tất cả producer source cũ đã join; cutoff lấy tại đây bảo đảm
            * không còn frame cũ nào có thể xuất hiện với seq lớn hơn mốc. */
           frameSequenceCutoff = player_latest_seq(raw);
-          player_configure_decode_scheduler(config.swBudget, config.hwBudget);
           player_set_decode_mode(raw, config.decodeMode);
           if (config.decodeMode == PLAYER_DECODE_MODE_SOFTWARE_ONLY ||
               config.decodeMode == PLAYER_DECODE_MODE_AUTO) {
