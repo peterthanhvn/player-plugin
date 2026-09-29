@@ -241,6 +241,7 @@ target_link_libraries(test_load_runtime PRIVATE player)
 player_copy_runtime(test_load_runtime)
 
 add_executable(test_load_monitor_wait tests/test_load_monitor_wait.c
+    core/player/src/decode/cpu_probe.c
     core/player/src/platform/player_compat.c)
 target_compile_definitions(test_load_monitor_wait PRIVATE PLAYER_STATIC)
 target_include_directories(test_load_monitor_wait PRIVATE
@@ -249,3 +250,18 @@ target_link_libraries(test_load_monitor_wait PRIVATE ffmpeg)
 player_copy_runtime(test_load_monitor_wait)
 add_test(NAME test_load_monitor_wait COMMAND test_load_monitor_wait)
 set_tests_properties(test_load_monitor_wait PROPERTIES TIMEOUT 15)
+
+add_executable(test_runtime_backend tests/test_runtime_backend.c)
+target_link_libraries(test_runtime_backend PRIVATE player)
+player_copy_runtime(test_runtime_backend)
+
+add_executable(test_backend_governor tests/test_backend_governor.c
+    core/player/src/decode/backend_governor.c core/player/src/decode/decode_scheduler.c)
+target_include_directories(test_backend_governor PRIVATE core/player/src/decode)
+add_test(NAME test_backend_governor COMMAND test_backend_governor)
+set_tests_properties(test_backend_governor PROPERTIES TIMEOUT 15)
+
+add_executable(test_cpu_probe tests/test_cpu_probe.c core/player/src/decode/cpu_probe.c)
+target_include_directories(test_cpu_probe PRIVATE core/player/src/decode)
+add_test(NAME test_cpu_probe COMMAND test_cpu_probe)
+set_tests_properties(test_cpu_probe PROPERTIES TIMEOUT 15)

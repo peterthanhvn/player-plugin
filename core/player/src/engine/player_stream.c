@@ -1,3 +1,4 @@
+#include <windows.h>
 
 #include "player_private.h"
 #include "player_url.h"
@@ -204,6 +205,123 @@ static int audio_open(Player *is, AVChannelLayout *wanted_channel_layout,
   return buf_size;
 }
 
+int player_switch_video_decoder(Player *is, int use_hardware) {
+  if (!is || is->video_stream < 0 || !is->video_st)
+    return AVERROR(EINVAL);
+
+  Decoder *d = &is->viddec;
+  if (!d->avctx)
+    return AVERROR(EINVAL);
+
+  const int already_hardware =
+      hw_decoder_backend(is->hw_decoder) != PLAYER_DECODE_SOFTWARE ||
+      (!use_hardware && d->avctx->hw_device_ctx != NULL);
+  if (!!use_hardware == already_hardware)
+    return 0;
+  /* Nguoi dung ep software thi khong ai duoc tu y nang len hardware. */
+  if (use_hardware &&
+      is->config.decode_mode == PLAYER_DECODE_MODE_SOFTWARE_ONLY)
+    return AVERROR(EPERM);
+  /* Luong nay da thu GPU va hong that su: khong dung lai nua.
+   *
+   * Kiem o DAY chu khong chi o player_request_decode_backend() vi day moi la
+   * noi thuc thi: yeu cau co the duoc dat luc co chan chua bat, roi co duoc
+   * bat ngay sau do (luc xac nhan get_format), va video_thread van nuot yeu
+   * cau cu - dung lai ca decoder cho mot lan chac chan hong. */
+  if (use_hardware && InterlockedCompareExchange(&is->hw_promotion_blocked,0,0))
+    return AVERROR(ENOTSUP);
+
+  const AVCodec *codec =
+      avcodec_find_decoder(is->video_st->codecpar->codec_id);
+  if (!codec)
+    return AVERROR(EINVAL);
+
+  AVDictionary *opts = NULL;
+  AVCodecContext *avctx = avcodec_alloc_context3(NULL);
+  if (!avctx)
+    return AVERROR(ENOMEM);
+
+  int ret = avcodec_parameters_to_context(avctx, is->video_st->codecpar);
+  if (ret < 0)
+    goto fail;
+  avctx->pkt_timebase = is->video_st->time_base;
+  avctx->codec_id = codec->id;
+
+  /* Giu y het cau hinh cua stream_component_open: khong thi moi lan doi
+   * decoder lai am tham doi ca threading lan cac co. */
+  int lowres = is->config.lowres;
+  if (lowres > codec->max_lowres)
+    lowres = codec->max_lowres;
+  avctx->lowres = lowres;
+  if (is->realtime || is->is_client_source) {
+    avctx->thread_count =
+        is->config.decoder_threads > 0 ? is->config.decoder_threads : 2;
+    avctx->thread_type = FF_THREAD_SLICE;
+  } else if (is->config.decoder_threads > 0) {
+    avctx->thread_count = is->config.decoder_threads;
+  }
+  if (is->config.fast)
+    avctx->flags2 |= AV_CODEC_FLAG2_FAST;
+  avctx->flags |= AV_CODEC_FLAG_COPY_OPAQUE;
+
+  AVRational guessed_rate = av_guess_frame_rate(is->ic, is->video_st, NULL);
+  double fps = guessed_rate.den ? av_q2d(guessed_rate) : 0.0;
+
+  if (use_hardware) {
+    ret = hw_decoder_configure(is->hw_decoder, avctx, codec);
+    /* configure() tra 0 ca khi bi tu choi dat cho (che do AUTO); luc do khong
+     * co hw_device_ctx nao duoc gan nen doi cung vo nghia. */
+    if (ret < 0 || !avctx->hw_device_ctx) {
+      hw_decoder_close(is->hw_decoder);
+      if (ret >= 0)
+        ret = AVERROR(ENOSPC);
+      goto fail;
+    }
+  }
+
+  av_dict_copy(&opts, is->pending_codec_opts, 0);
+  ret = avcodec_open2(avctx, codec, &opts);
+  av_dict_free(&opts);
+  opts = NULL;
+  if (ret < 0) {
+    if (use_hardware)
+      hw_decoder_close(is->hw_decoder);
+    goto fail;
+  }
+
+  /* Tu day khong con duong lui. */
+  AVCodecContext *old = d->avctx;
+  d->avctx = avctx;
+  av_packet_unref(d->pkt);
+  d->packet_pending = 0;
+  d->finished = 0;
+  avcodec_free_context(&old);
+
+  /* Nha dat cho + device SAU khi context cu da bien mat: context cu con giu
+   * reference rieng toi hw_device_ctx nen tha som cung khong giai phong duoc
+   * gi ma con rui ro. */
+  if (!use_hardware)
+    hw_decoder_close(is->hw_decoder);
+
+  /* Decoder moi chua co DPB: phai bat dau lai tu keyframe. */
+  packet_queue_resync_to_key(&is->videoq);
+
+  /* Chu y: sang hardware thi day MOI CHI la "da gan device va mo codec".
+   * DXVA co quyen tu choi o get_format khi giai ma goi dau tien, luc do ta am
+   * tham roi ve software. video_thread kiem tra lai sau frame dau. */
+  av_log(NULL, AV_LOG_INFO,
+         "[hwdecode] runtime switch -> %s (%dx%d @%.1f fps) url=%s\n",
+         use_hardware ? "hardware (cho get_format xac nhan)" : "software",
+         avctx->width, avctx->height, fps,
+         is->filename ? is->filename : "(none)");
+  return 0;
+
+fail:
+  av_dict_free(&opts);
+  avcodec_free_context(&avctx);
+  return ret;
+}
+
 int stream_component_open(Player *is, int stream_index) {
   AVFormatContext *ic = is->ic;
   AVCodecContext *avctx;
@@ -292,6 +410,12 @@ int stream_component_open(Player *is, int stream_index) {
     hw_decoder_set_mode(is->hw_decoder,
                         wants_d3d11va ? is->config.decode_mode
                                          : PLAYER_DECODE_MODE_SOFTWARE_ONLY);
+    av_log(NULL, AV_LOG_INFO,
+           "stream_component_open: url=%s codec=%s lowres=%d threads=%d hwaccel=%s decode_mode=%d\n",
+           is->filename ? is->filename : "(none)",
+           avcodec_get_name(avctx->codec_id), avctx->lowres,
+           avctx->thread_count, is->config.hwaccel ? is->config.hwaccel : "(none)",
+           is->config.decode_mode);
     if (is->config.hwaccel && !wants_d3d11va)
       av_log(NULL, AV_LOG_WARNING,
              "Unsupported hwaccel '%s' in the QRhi pipeline; using software url=%s\n",

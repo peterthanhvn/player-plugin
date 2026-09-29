@@ -222,7 +222,7 @@ static void on_client_data(void *user_data, int32_t stream_index, int64_t pts,
       last_qlog = now;
       int64_t tmp = av_gettime();
       int64_t age_ms = (av_gettime() - recv_ts) / 1000;
-      av_log(NULL, AV_LOG_INFO,
+      av_log(NULL, AV_LOG_DEBUG,
              "[PKT] url=%s videoq=%d pkts/%dKB  audioq=%d pkts/%dKB  pictq=%d/%d\n",
              is->filename,
              is->videoq.nb_packets, (int)(is->videoq.size / 1024),

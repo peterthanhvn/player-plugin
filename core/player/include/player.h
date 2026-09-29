@@ -170,6 +170,11 @@ PLAYER_API void player_destroy(Player *player);
 
 PLAYER_API void player_set_hardware_decode(Player *player, int enabled);
 PLAYER_API void player_set_decode_mode(Player *player, PlayerDecodeMode mode);
+/* Queue a runtime backend request: nonzero = GPU, zero = CPU.
+ * Returns 0 when queued, not when completed; inspect player_get_decode_backend.
+ * GPU admission still obeys the process-wide four-slot cap. Caller must keep
+ * Player alive and serialize open/close/config changes with this request. */
+PLAYER_API int player_request_decode_backend(Player *player, int use_hardware);
 PLAYER_API void player_set_d3d11_device(Player *player, void *device);
 PLAYER_API void player_set_performance_log(Player *player, int enabled);
 PLAYER_API int player_is_hardware_decode_active(Player *player);

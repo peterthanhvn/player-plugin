@@ -1,7 +1,7 @@
 #ifndef GPU_PROBE_H
 #define GPU_PROBE_H
 #include <stdint.h>
-/* GPU telemetry only. CPU sampling belongs exclusively to load_monitor. */
+/* GPU telemetry only. CPU sampling belongs exclusively to cpu_probe, called by load_monitor. */
 typedef struct GpuSample {
   int valid;
   int64_t at_ms;

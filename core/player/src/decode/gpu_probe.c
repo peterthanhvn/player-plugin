@@ -12,15 +12,15 @@
 #include <libavutil/log.h>
 #include <libavutil/time.h>
 #include "gpu_probe.h"
+#include "load_control_config.h"
 
-#define MAX_ADAPTERS 8
 typedef struct Probe {
     IDXGIAdapter3 *adapter;
     LUID luid;
     GpuSample sample;
 } Probe;
 static SRWLOCK lock = SRWLOCK_INIT;
-static Probe probes[MAX_ADAPTERS];
+static Probe probes[LOAD_GPU_MAX_ADAPTERS];
 static int count, baseline;
 static PDH_HQUERY query;
 static PDH_HCOUNTER counter;
@@ -41,7 +41,7 @@ int gpu_probe_attach(void *device) {
         for (int i = 0; i < count; ++i)
             if (probes[i].luid.HighPart == desc.AdapterLuid.HighPart &&
                 probes[i].luid.LowPart == desc.AdapterLuid.LowPart) found = i;
-        if (found < 0 && count < MAX_ADAPTERS) {
+        if (found < 0 && count < LOAD_GPU_MAX_ADAPTERS) {
             found = count++;
             probes[found].adapter = a3; a3 = NULL;
             probes[found].luid = desc.AdapterLuid;
@@ -55,7 +55,7 @@ int gpu_probe_attach(void *device) {
 }
 void gpu_probe_poll(void) {
     AcquireSRWLockExclusive(&lock);
-    int64_t now = av_gettime_relative() / 1000;
+    int64_t now = (int64_t)GetTickCount64();
     if (!query) {
         if (PdhOpenQueryW(NULL, 0, &query) != ERROR_SUCCESS) query = NULL;
         if (query && PdhAddEnglishCounterW(query,

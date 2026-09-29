@@ -30,6 +30,7 @@ struct HwDecoder {
   int format_rejected;
   int fallback_logged;
   int gpu_slot_reserved;
+  int adapter;
 
   char reason[HW_REASON_SIZE];
   FFPMutex *mutex;
@@ -37,6 +38,7 @@ struct HwDecoder {
 
 static SRWLOCK shared_device_lock = SRWLOCK_INIT;
 static AVBufferRef *shared_device;
+static volatile LONG shared_adapter = -1;
 
 static void set_status(HwDecoder *hw, PlayerDecodeBackend active,
                        const char *reason) {
@@ -152,14 +154,14 @@ static enum AVPixelFormat select_format(AVCodecContext *context,
          * chung PPS num_slice_groups_minus1=0. Co nay chi tat dung buoc so
          * khop profile; kiem tra GUID va surface format cua driver van giu
          * nguyen, nen stream that su khong hop van fallback software sach. */
-        if (context->codec_id == AV_CODEC_ID_H264 &&
-            context->profile == AV_PROFILE_H264_BASELINE) {
-          context->hwaccel_flags |= AV_HWACCEL_FLAG_ALLOW_PROFILE_MISMATCH;
-          av_log(NULL, AV_LOG_INFO,
-                 "[hwdecode] H.264 baseline without constraint_set1; "
-                 "allowing DXVA profile mismatch %dx%d\n",
-                 context->width, context->height);
-        }
+        // if (context->codec_id == AV_CODEC_ID_H264 &&
+        //     context->profile == AV_PROFILE_H264_BASELINE) {
+        //   context->hwaccel_flags |= AV_HWACCEL_FLAG_ALLOW_PROFILE_MISMATCH;
+        //   av_log(NULL, AV_LOG_INFO,
+        //          "[hwdecode] H.264 baseline without constraint_set1; "
+        //          "allowing DXVA profile mismatch %dx%d\n",
+        //          context->width, context->height);
+        // }
         /* Keep an earlier Qt-device failure reason when shared D3D11VA is the
          * backend that succeeded. QML needs that reason to explain fallback. */
         set_active_backend(hw, hw->configured_backend);
@@ -227,6 +229,7 @@ HwDecoder *hw_decoder_create(void) {
     return NULL;
   }
   hw->pixel_format = AV_PIX_FMT_NONE;
+  hw->adapter = -1;
   return hw;
 }
 
@@ -248,8 +251,10 @@ void hw_decoder_set_mode(HwDecoder *hw, PlayerDecodeMode mode) {
 }
 
 void hw_decoder_set_d3d11_device(HwDecoder *hw, void *device) {
-  if (hw)
+  if (hw) {
     hw->external_d3d11_device = device;
+    hw->adapter = device ? gpu_probe_attach(device) : -1;
+  }
 }
 
 int hw_decoder_configure(HwDecoder *hw, AVCodecContext *context,
@@ -260,7 +265,7 @@ int hw_decoder_configure(HwDecoder *hw, AVCodecContext *context,
   if (hw->mode == PLAYER_DECODE_MODE_SOFTWARE_ONLY)
     return 0;
   if (!decode_scheduler_reserve_gpu_slot()) {
-    set_status(hw, PLAYER_DECODE_SOFTWARE, "four GPU decoder slots occupied");
+    set_status(hw, PLAYER_DECODE_SOFTWARE, "initial GPU slots occupied or GPU admission paused");
     return hw->mode == PLAYER_DECODE_MODE_HARDWARE_ONLY ? AVERROR(ENOSPC) : 0;
   }
   hw->gpu_slot_reserved = 1;
@@ -293,7 +298,9 @@ int hw_decoder_configure(HwDecoder *hw, AVCodecContext *context,
 
   AVHWDeviceContext *base = (AVHWDeviceContext *)hw->device_ctx->data;
   AVD3D11VADeviceContext *d3d = base->hwctx;
-  gpu_probe_attach(d3d->device);
+  hw->adapter = gpu_probe_attach(d3d->device);
+  if (hw->configured_backend == PLAYER_DECODE_D3D11VA_SHARED)
+    InterlockedExchange(&shared_adapter,hw->adapter);
   context->opaque = hw;
   context->get_format = select_format;
   context->hw_device_ctx = av_buffer_ref(hw->device_ctx);
@@ -310,6 +317,11 @@ int hw_decoder_configure(HwDecoder *hw, AVCodecContext *context,
   return 0;
 }
 
+int hw_decoder_adapter(HwDecoder *hw) {
+  if (!hw) return -1;
+  return hw->adapter>=0 ? hw->adapter :
+      (int)InterlockedCompareExchange(&shared_adapter,0,0);
+}
 void hw_decoder_close(HwDecoder *hw) {
   if (hw)
     release_session(hw);
@@ -418,4 +430,15 @@ size_t player_get_fallback_reason(Player *player, char *buffer,
                                   size_t buffer_size) {
   return hw_decoder_fallback_reason(player ? player->hw_decoder : NULL,
                                     buffer, buffer_size);
+}
+
+int player_request_decode_backend(Player *player, int use_hardware) {
+  if (!player) return AVERROR(EINVAL);
+  if (player->video_stream < 0) return AVERROR(EAGAIN);
+  if (use_hardware && player->config.decode_mode == PLAYER_DECODE_MODE_SOFTWARE_ONLY)
+    return AVERROR(EPERM);
+  if (use_hardware && InterlockedCompareExchange(&player->hw_promotion_blocked,0,0))
+    return AVERROR(ENOTSUP);
+  InterlockedExchange(&player->decode_switch_request,use_hardware ? 1 : 2);
+  return 0;
 }

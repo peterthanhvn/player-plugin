@@ -22,6 +22,7 @@ void hw_decoder_set_d3d11_device(HwDecoder *hw, void *device);
 int hw_decoder_configure(HwDecoder *hw, AVCodecContext *avctx,
                          const AVCodec *codec);
 void hw_decoder_close(HwDecoder *hw);
+int hw_decoder_adapter(HwDecoder *hw);
 
 int hw_decoder_resolve_frame(HwDecoder *hw, AVFrame *frame,
                              AVFrame **resolved, int *native_nv12);

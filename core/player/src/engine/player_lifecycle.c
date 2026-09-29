@@ -1,7 +1,9 @@
+#include <windows.h>
 #include "player_private.h"
 
 static void stream_close(Player *is) {
   is->abort_request = 1;
+  InterlockedExchange(&is->decode_switch_request,0);
 
   packet_queue_abort(&is->videoq);
   packet_queue_abort(&is->audioq);
@@ -134,6 +136,8 @@ int player_open(Player *player, const char *url, double seek_time,
       return 0; /* Seek instead of open */
     }
   }
+  if (!player->filename || strcmp(player->filename,url) != 0)
+    InterlockedExchange(&player->hw_promotion_blocked,0);
   av_log(NULL, AV_LOG_DEBUG, "player_open: start\n");
   player->seek_time = seek_time;
 
@@ -291,6 +295,8 @@ int player_reopen(Player *player, const char *url, double seek_time) {
     }
   }
 
+  if (url && player->filename && strcmp(player->filename,url) != 0)
+    InterlockedExchange(&player->hw_promotion_blocked,0);
   av_log(NULL, AV_LOG_DEBUG, "player_reopen: start (url=%s)\n",
          url ? url : "(same)");
 

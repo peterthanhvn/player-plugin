@@ -205,6 +205,7 @@ int packet_queue_put_nullpacket(PacketQueue *q, AVPacket *pkt,
                                 int stream_index);
 int packet_queue_get(PacketQueue *q, AVPacket *pkt, int block, int *serial);
 int packet_queue_take_flush(PacketQueue *q);
+void packet_queue_resync_to_key(PacketQueue *q);
 
 /* ============================================================================
  * AUDIO PARAMS
@@ -460,6 +461,9 @@ struct Player {
   int64_t audio_pace_last;  /* wall-clock (us) of the last delivery */
 
   /* Video */
+  /* Atomic mailbox: 0 idle, 1 GPU, 2 CPU. Latest queued request wins. */
+  volatile long decode_switch_request;
+  volatile long hw_promotion_blocked;
   int video_stream;
   AVStream *video_st;
   PacketQueue videoq;

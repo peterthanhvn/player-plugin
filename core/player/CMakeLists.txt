@@ -31,6 +31,8 @@ add_library(player SHARED
     src/output/output_scaler.c
     src/decode/decoder.c
     src/decode/load_monitor.c
+    src/decode/cpu_probe.c
+    src/decode/backend_governor.c
     src/decode/gpu_probe.c
     src/decode/decode_scheduler.c
     src/decode/hw_decoder.c

@@ -71,3 +71,15 @@ deadlines shared by CPU/GPU. Spurious wakes recheck the deadline; slow probes sk
 missed ticks rather than catching up. Shutdown signals the condition and joins
 outside the wait lock. In-progress driver calls must still finish. Lifecycle
 calls are serialized separately from the sampling/wait predicate.
+
+## Explicit runtime backend ABI
+player_request_decode_backend(Player*, int) is restored from 44b0866.
+Nonzero requests GPU; zero requests CPU. Return 0 means queued, not completed.
+The video thread rebuilds the codec, resynchronizes packets to a keyframe and
+confirms hardware on the first decoded frame. Inspect player_get_decode_backend
+and [hwdecode] logs for the result. Requests use an atomic latest-request mailbox.
+A full GPU cap leaves the old software decoder running; retry only when a slot
+is available. Hardware rejection blocks further promotions for that source.
+SOFTWARE_ONLY rejects promotion. Caller owns Player lifetime and serializes
+open/close/config changes. A switch can hold the last image until a keyframe.
+No automatic promoter, old budgets or GPU-cap bypass are restored.

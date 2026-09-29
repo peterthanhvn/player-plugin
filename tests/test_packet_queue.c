@@ -94,5 +94,27 @@ int main(void) {
   av_packet_free(&raw_idr);
   av_packet_free(&detected_output);
   packet_queue_destroy(&detected);
+  PacketQueue switching;
+  CHECK(packet_queue_init(&switching, NULL) == 0);
+  packet_queue_start(&switching);
+  int serial_before = switching.serial;
+  for (int i = 0; i < 3; ++i) {
+    AVPacket *packet = av_packet_alloc();
+    CHECK(av_new_packet(packet, 8) == 0);
+    CHECK(packet_queue_put(&switching, packet) == 0);
+    av_packet_free(&packet);
+  }
+  packet_queue_resync_to_key(&switching);
+  CHECK(switching.nb_packets == 0 && switching.need_key == 1);
+  CHECK(switching.serial == serial_before);
+  AVPacket *key = av_packet_alloc();
+  CHECK(av_new_packet(key, 8) == 0);
+  key->flags = AV_PKT_FLAG_KEY;
+  CHECK(packet_queue_put(&switching, key) == 0);
+  packet_queue_resync_to_key(&switching);
+  CHECK(switching.nb_packets == 1 && switching.need_key == 0);
+  CHECK(switching.serial == serial_before);
+  av_packet_free(&key);
+  packet_queue_destroy(&switching);
   TEST_MAIN_END();
 }

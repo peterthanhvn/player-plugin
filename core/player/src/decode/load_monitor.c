@@ -1,7 +1,10 @@
-/* Stage one: telemetry only. No automatic backend migration. */
+/* Shared CPU/GPU sampling; backend policy consumes the same GPU snapshots. */
 #include "load_monitor.h"
 #include "player_private.h"
 #include "gpu_probe.h"
+#include "backend_governor.h"
+#include "cpu_probe.h"
+#include "load_control_config.h"
 #include <windows.h>
 /* Lifecycle serialization is separate from the worker's wait predicate. */
 static SRWLOCK lifecycle_lock = SRWLOCK_INIT;
@@ -9,15 +12,11 @@ static SRWLOCK wait_lock = SRWLOCK_INIT;
 static CONDITION_VARIABLE wake = CONDITION_VARIABLE_INIT;
 static FFPThread *thread;
 static int stop = 1; /* protected by wait_lock */
-#define SAMPLE_INTERVAL_MS 1000ULL
-static ULONGLONG ticks(FILETIME t) {
-  return ((ULONGLONG)t.dwHighDateTime << 32) | t.dwLowDateTime;
-}
 static int run(void *arg) {
   (void)arg;
-  ULONGLONG last_idle=0, last_total=0, last_process=0;
-  unsigned samples=0;
-  ULONGLONG deadline = GetTickCount64() + SAMPLE_INTERVAL_MS;
+  CpuProbe cpu_probe={0};
+  ULONGLONG log_deadline=GetTickCount64()+LOAD_LOG_INTERVAL_MS;
+  ULONGLONG deadline = GetTickCount64() + LOAD_SAMPLE_INTERVAL_MS;
   AcquireSRWLockExclusive(&wait_lock);
   while (!stop) {
     ULONGLONG now = GetTickCount64();
@@ -28,38 +27,34 @@ static int run(void *arg) {
     if (stop) break;
     ReleaseSRWLockExclusive(&wait_lock);
     /* Never hold the wait lock across CPU, PDH, DXGI or logging calls. */
-    FILETIME idle,kernel,user,created,ended,pk,pu;
-    double cpu=0, process=0; int valid=0;
-    if (GetSystemTimes(&idle,&kernel,&user)) {
-      ULONGLONG total=ticks(kernel)+ticks(user), id=ticks(idle);
-      if (last_total && total>last_total) {
-        cpu=100.0*(1.0-(double)(id-last_idle)/(total-last_total)); valid=1;
-        if (GetProcessTimes(GetCurrentProcess(),&created,&ended,&pk,&pu)) {
-          ULONGLONG current=ticks(pk)+ticks(pu);
-          if (last_process) process=100.0*(current-last_process)/(total-last_total);
-          last_process=current;
-        }
-      }
-      last_total=total; last_idle=id;
-    }
-    decode_scheduler_cpu_sample(cpu,valid);
+    CpuSample cpu={0};
+    cpu_probe_poll(&cpu_probe,&cpu);
+    decode_scheduler_cpu_sample(cpu.system_pct,cpu.valid);
     gpu_probe_poll();
-    if (++samples % 5 == 0) {
-      int used,waiting,cap,delay;
-      int slots,maxslots;
-      GpuSample gpu={0};
+    int log_due=GetTickCount64()>=log_deadline;
+    if (log_due) {
+      int used,waiting,cap,delay,slots,maxslots;
       decode_scheduler_stats(&used,&waiting,&cap,&delay);
       decode_scheduler_gpu_slots(&slots,&maxslots);
-      gpu_probe_get(0,&gpu);
       av_log(NULL,AV_LOG_INFO,
-        "[load-control] cpu_valid=%d cpu=%.1f process_cpu=%.1f sw_active=%d waiting=%d concurrency=%d spacing_ms=%d gpu_slots=%d/4 probe=%s decode=%.1f render=%.1f mem=%.0f/%.0f\n",
-        valid,cpu,process,used,waiting,cap,delay,slots,
-        gpu.valid?"valid":"unknown",gpu.decode_pct,gpu.render_pct,gpu.used_mib,gpu.budget_mib);
+        "[load-control] cpu_valid=%d cpu=%.1f process_valid=%d process_cpu=%.1f sw_active=%d waiting=%d concurrency=%d spacing_ms=%d gpu_slots=%d initial_cap=%d\n",
+        cpu.valid,cpu.system_pct,cpu.process_valid,cpu.process_pct,
+        used,waiting,cap,delay,slots,maxslots);
     }
+    for (int adapter=0;adapter<LOAD_GPU_MAX_ADAPTERS;++adapter) {
+      GpuSample gpu={0};
+      if (!gpu_probe_get(adapter,&gpu)) break;
+      backend_governor_sample(adapter,&gpu,(int64_t)GetTickCount64());
+      if (log_due) av_log(NULL,AV_LOG_INFO,
+        "[load-control] adapter=%d probe=%s decode=%.1f render=%.1f mem=%.0f/%.0f\n",
+        adapter,gpu.valid?"valid":"unknown",gpu.decode_pct,gpu.render_pct,
+        gpu.used_mib,gpu.budget_mib);
+    }
+    if (log_due) log_deadline=GetTickCount64()+LOAD_LOG_INTERVAL_MS;
     AcquireSRWLockExclusive(&wait_lock);
     now = GetTickCount64();
     /* Advance on the original cadence, skipping every expired deadline. */
-    deadline += ((now - deadline) / SAMPLE_INTERVAL_MS + 1) * SAMPLE_INTERVAL_MS;
+    deadline += ((now - deadline) / LOAD_SAMPLE_INTERVAL_MS + 1) * LOAD_SAMPLE_INTERVAL_MS;
   }
   ReleaseSRWLockExclusive(&wait_lock);
   return 0;
@@ -85,6 +80,7 @@ void load_monitor_stop(void) {
   /* Worker never takes lifecycle_lock; concurrent starts/stops wait here. */
   if (thread) ffp_thread_wait(thread,NULL);
   thread = NULL;
+  backend_governor_reset();
   gpu_probe_shutdown();
   decode_scheduler_cpu_sample(0,0);
   ReleaseSRWLockExclusive(&lifecycle_lock);

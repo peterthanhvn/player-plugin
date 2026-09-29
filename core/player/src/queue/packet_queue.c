@@ -141,7 +141,7 @@ static int packet_queue_drop_to_last_key_locked(PacketQueue *q) {
    * decoder van giu reference cu va bao thieu ref o cac POC DUONG (do duoc
    * POC 171..203 ngay sau mot lan nhay GOP) => hinh xuoc. */
   q->pending_flush = 1;
-  av_log(NULL, AV_LOG_ERROR,
+  av_log(NULL, AV_LOG_DEBUG,
          "packet_queue_drop_to_last_key_locked: dropped %d packets, "
          "next packet is keyframe\n",
          dropped);
@@ -431,4 +431,24 @@ int packet_queue_get(PacketQueue *q, AVPacket *pkt, int block, int *serial) {
   }
   ffp_mutex_unlock(q->mutex);
   return ret;
+}
+
+/* Rebuilt decoder must resume from a keyframe without changing serial. */
+void packet_queue_resync_to_key(PacketQueue *q) {
+  if (!q || !q->mutex)
+    return;
+  ffp_mutex_lock(q->mutex);
+  MyAVPacketList first;
+  if (av_fifo_peek(q->pkt_list, &first, 1, 0) >= 0 &&
+      first.pkt->data && (first.pkt->flags & AV_PKT_FLAG_KEY)) {
+    q->need_key = 0;
+  } else if (packet_queue_drop_to_last_key_locked(q) < 0) {
+    MyAVPacketList packet;
+    while (av_fifo_read(q->pkt_list, &packet, 1) >= 0)
+      av_packet_free(&packet.pkt);
+    q->nb_packets = q->size = 0;
+    q->duration = 0;
+    q->need_key = 1;
+  }
+  ffp_mutex_unlock(q->mutex);
 }
