@@ -41,7 +41,7 @@ from PySide6.QtWidgets import (
 
 from bridge import GridBridge
 from camera_tree import CAMERA_MIME, CameraTree, load_cameras
-from player_plugin import configure_engine
+from player_plugin import configure_engine, install_shutdown_handler, request_quit
 from qmlsupport import configure_diagnostics
 
 QML_FILE = ROOT / "app" / "qml" / "Grid.qml"
@@ -104,6 +104,10 @@ class GridView(QQuickWidget):
 
 
 class MainWindow(QMainWindow):
+    def closeEvent(self, event):
+        event.ignore()
+        request_quit()
+
     def __init__(self, cameras: list[dict]):
         super().__init__()
         self.setWindowTitle("Multi-Camera Demo")
@@ -293,6 +297,7 @@ class MainWindow(QMainWindow):
 def main() -> int:
     configure_diagnostics()
     app = QApplication(sys.argv[:1])
+    install_shutdown_handler()
 
     cameras = load_cameras(CAMERAS_FILE)
     if not cameras:

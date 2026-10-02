@@ -68,6 +68,13 @@ PLAYER_API int player_global_init(void);
  * Cleanup library resources (call once at shutdown)
  */
 PLAYER_API void player_global_deinit(void);
+/* Phase one: reject new creation and backend migrations; existing owners must
+ * stop/destroy their Players. Does not join threads or free live Players. */
+PLAYER_API void player_global_request_shutdown(void);
+/* Phase two: 0 after teardown, negative EBUSY while native Players (including
+ * create/destroy in flight) remain. May block on monitor/driver joins: use a
+ * worker. The legacy void deinit also refuses teardown when Players remain. */
+PLAYER_API int player_global_try_deinit(void);
 
 /**
  * Set FFmpeg log verbosity level.

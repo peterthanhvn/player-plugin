@@ -1,9 +1,9 @@
 #include "playerhandle.h"
+#include "playermanager.h"
 
 #include <QCoreApplication>
 #include <QDebug>
 #include <QPointer>
-#include <QThreadPool>
 
 namespace {
 
@@ -16,21 +16,6 @@ struct StateCallbackContext {
 
 std::atomic<quint64> nextPlayerInstanceId{1};
 
-/* Pool riêng cho việc mở/đóng: chúng chặn hàng giây, không được để chúng chiếm
- * chỗ của QThreadPool::globalInstance() vốn dành cho việc ngắn. */
-QThreadPool *ioPool() {
-  static QThreadPool *pool = [] {
-    auto *p = new QThreadPool();
-    p->setMaxThreadCount(8);
-    p->setExpiryTimeout(30000);
-    return p;
-  }();
-  return pool;
-}
-
-/* Deleter dùng chung: đẩy player_close + player_destroy sang pool thay vì hủy
- * tại chỗ. Nhờ vậy tham chiếu cuối cùng rơi ở luồng nào — GUI hay render —
- * cũng không chặn luồng đó vài giây vì network timeout. */
 void audioCallback(void *userData, const PlayerAudioFrame *frame) {
   if (auto *bridge = static_cast<AudioBridge *>(userData))
     bridge->push(frame);
@@ -57,7 +42,7 @@ void PlayerHandle::coreStateCallback(void *userData, PlayerState state) {
   QMetaObject::invokeMethod(
       qApp,
       [handle, generation, state, error] {
-        if (handle && handle->m_generation == generation)
+        if (!PlayerManager::instance()->stopping() && handle && handle->m_generation == generation)
           handle->setState(state, error);
       },
       Qt::QueuedConnection);
@@ -104,7 +89,7 @@ void PlayerHandle::coreStatsCallback(void *userData,
   QMetaObject::invokeMethod(
       qApp,
       [handle, generation, map] {
-        if (handle && handle->m_generation == generation)
+        if (!PlayerManager::instance()->stopping() && handle && handle->m_generation == generation)
           emit handle->statsUpdated(map);
       },
       Qt::QueuedConnection);
@@ -123,11 +108,13 @@ void PlayerHandle::setStatsEnabled(bool enabled, int intervalMs) {
 
 namespace {
 
+/* The manager owns asynchronous destruction; callback context stays alive
+ * through the native stop/join and destroy sequence. */
 void scheduleDestroy(Player *p, std::shared_ptr<AudioBridge> bridge,
                      std::shared_ptr<StateCallbackContext> stateContext) {
   if (!p)
     return;
-  ioPool()->start([p, bridge = std::move(bridge),
+  PlayerManager::instance()->destroyPlayer(p,[p, bridge = std::move(bridge),
                    stateContext = std::move(stateContext)] {
     /* Context được giữ sống đến hết player_destroy. Dừng/join các thread trước
      * rồi mới tháo callback để không ghi đồng thời với player_set_state(). */
@@ -135,12 +122,27 @@ void scheduleDestroy(Player *p, std::shared_ptr<AudioBridge> bridge,
     player_stop(p);
     player_set_state_callback(p, nullptr, nullptr);
     player_set_audio_callback(p, nullptr, nullptr);
-    player_destroy(p);
   });
 }
 } // namespace
 
-PlayerHandle::PlayerHandle(QObject *parent) : QObject(parent) {}
+PlayerHandle::PlayerHandle(QObject *parent) : QObject(parent) {
+  connect(PlayerManager::instance(),&PlayerManager::shutdownRequested,
+          this,&PlayerHandle::shutdown);
+}
+void PlayerHandle::shutdown() {
+  ++m_generation;
+  m_hasPendingOpen=false;
+  m_pendingReopen=false;
+  m_statsGate->store(false,std::memory_order_release);
+  AudioOutputManager::instance()->deactivate(this);
+  QWriteLocker access(m_accessLock.get());
+  QMutexLocker pointers(&m_mutex);
+  m_player.reset();
+  m_ownedPlayer.reset();
+  m_audioBridge.reset();
+}
+
 
 PlayerHandle::PlayerLease::PlayerLease(const PlayerHandle *owner)
     : m_lock(owner->m_accessLock) {
@@ -281,6 +283,7 @@ void PlayerHandle::updateAudioStatus(Player *player) {
 }
 
 void PlayerHandle::open(const PlayerOpenRequest &request) {
+  if(PlayerManager::instance()->stopping())return;
   ++m_generation;
   m_pendingRequest = request;
   m_pendingReopen = false;
@@ -296,6 +299,7 @@ void PlayerHandle::open(const PlayerOpenRequest &request) {
 }
 
 void PlayerHandle::reopen() {
+  if(PlayerManager::instance()->stopping())return;
   /* Không gate bằng isRealtime(): cờ đó chỉ có sau lần mở thành công, và lease
    * bị ẩn trong lúc open đang chạy. */
   if (!m_hasAppliedConfig || m_appliedConfig.request.url.isEmpty() ||
@@ -313,7 +317,7 @@ void PlayerHandle::reopen() {
 }
 
 void PlayerHandle::startPendingOpen() {
-  if (m_openInProgress || !m_hasPendingOpen)
+  if (PlayerManager::instance()->stopping() || m_openInProgress || !m_hasPendingOpen)
     return;
 
   const PlayerOpenRequest request = m_pendingRequest;
@@ -351,7 +355,7 @@ void PlayerHandle::startPendingOpen() {
   const bool hasAppliedConfig = m_hasAppliedConfig;
   QPointer<PlayerHandle> self(this);
 
-  ioPool()->start([
+  PlayerManager::instance()->submitOpen([
       self, config, appliedConfig, hasAppliedConfig, reconnect, gen,
       statsGate = m_statsGate, statsIntervalMs = m_statsIntervalMs,
       persistentPlayer = std::move(persistentPlayer),
@@ -361,7 +365,7 @@ void PlayerHandle::startPendingOpen() {
     auto p = std::move(persistentPlayer);
 
     if (!p) {
-      Player *raw = player_create();
+      Player *raw = PlayerManager::instance()->createPlayer();
       if (raw) {
         audioBridge = std::make_shared<AudioBridge>();
         audioBridge->setUrl(config.request.url.toUtf8());
@@ -400,7 +404,7 @@ void PlayerHandle::startPendingOpen() {
     const bool emptyRequest = config.request.url.isEmpty();
     quint64 frameSequenceCutoff = 0;
 
-    if (p) {
+    if (p && !PlayerManager::instance()->stopping()) {
       Player *raw = p.get();
       if (emptyRequest) {
         player_stop(raw);
@@ -472,8 +476,7 @@ void PlayerHandle::startPendingOpen() {
       }
     }
 
-    QMetaObject::invokeMethod(
-        qApp,
+    PlayerManager::instance()->postResult(
         [self, p, audioBridge, callbackGeneration, config, playerInstanceId,
          gen, frameSequenceCutoff, rc, state, error, emptyRequest, reconnect] {
           if (self)
@@ -481,8 +484,7 @@ void PlayerHandle::startPendingOpen() {
                 p, audioBridge, callbackGeneration, config, playerInstanceId,
                 gen, frameSequenceCutoff, rc, state, error, emptyRequest,
                 reconnect);
-        },
-        Qt::QueuedConnection);
+        });
   });
 }
 
@@ -493,6 +495,7 @@ void PlayerHandle::finishOpen(
     const RuntimeConfig &config, quint64 playerInstanceId, quint64 gen,
     quint64 frameSequenceCutoff, int result, PlayerState state,
     const QString &error, bool emptyRequest, bool reconnect) {
+  if(PlayerManager::instance()->stopping())return;
   if (p && !m_ownedPlayer) {
     {
       QMutexLocker lock(&m_mutex);

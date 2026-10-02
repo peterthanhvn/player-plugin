@@ -10,11 +10,12 @@ from PySide6.QtQml import QQmlApplicationEngine
 SDK_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(SDK_ROOT / "python"))
 
-from player_plugin import configure_engine
+from player_plugin import configure_engine, install_shutdown_handler
 
 
 def main() -> int:
     app = QGuiApplication(sys.argv)
+    install_shutdown_handler()
     engine = QQmlApplicationEngine()
     configure_engine(engine)
     engine.load(QUrl.fromLocalFile(str(Path(__file__).with_name("Main.qml"))))

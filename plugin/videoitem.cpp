@@ -1,4 +1,5 @@
 #include "videoitem.h"
+#include "playermanager.h"
 
 #include "renderclock.h"
 #include "softwarevideonode.h"
@@ -35,6 +36,13 @@ URLSourceType parseUrlSource(const QVariant &value) {
 
 VideoItem::VideoItem(QQuickItem *parent) : QQuickItem(parent) {
   setFlag(ItemHasContents, true);
+  connect(PlayerManager::instance(),&PlayerManager::shutdownRequested,this,[this] {
+    cancelReconnect();
+    AudioOutputManager::instance()->deactivate(&m_handle);
+    RenderClock::instance()->unregisterItem(this);
+    m_keepLastFrame.store(false);
+    update();
+  });
 
   m_disconnectDebounce.setSingleShot(true);
   m_reconnectTimer.setSingleShot(true);
@@ -353,6 +361,7 @@ void VideoItem::cancelReconnect() {
 }
 
 bool VideoItem::reconnectEligible() const {
+  if(PlayerManager::instance()->stopping())return false;
   if (m_cameraState != QStringLiteral("CONNECTED") ||
       m_openRequest.url.isEmpty())
     return false;

@@ -35,6 +35,7 @@ qt_add_qml_module(playerqml
         videogeometry.h
         softwarevideonode.h softwarevideonode.cpp
         playerhandle.h  playerhandle.cpp
+        playermanager.h playermanager.cpp
         audiooutput.h   audiooutput.cpp
         renderclock.h   renderclock.cpp
 )
@@ -110,3 +111,20 @@ install(FILES ${FFMPEG_RUNTIME_DLLS} ${PLAYER_SUPPORT_DLLS}
 file(GENERATE OUTPUT ${CMAKE_BINARY_DIR}/player-plugin.json CONTENT
 "{\n  \"packageVersion\": \"${PROJECT_VERSION}\",\n  \"qtVersion\": \"${Qt6_VERSION}\",\n  \"architecture\": \"x64\",\n  \"qmlUri\": \"Player\"\n}\n")
 install(FILES ${CMAKE_BINARY_DIR}/player-plugin.json DESTINATION .)
+
+add_executable(test_player_manager
+    ../tests/test_player_manager.cpp
+    playermanager.cpp playermanager.h
+    playerhandle.cpp playerhandle.h audiooutput.cpp audiooutput.h)
+target_include_directories(test_player_manager PRIVATE .)
+target_link_libraries(test_player_manager PRIVATE Qt6::Gui Qt6::Multimedia player ffmpeg)
+player_copy_runtime(test_player_manager)
+
+foreach(scenario queued inflight held handles quit window)
+    add_test(NAME test_player_manager_${scenario}
+        COMMAND test_player_manager ${scenario})
+    set_tests_properties(test_player_manager_${scenario} PROPERTIES
+        TIMEOUT 15
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+        ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+endforeach()

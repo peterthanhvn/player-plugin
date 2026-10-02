@@ -72,6 +72,7 @@ void load_monitor_start(void) {
   ReleaseSRWLockExclusive(&lifecycle_lock);
 }
 void load_monitor_stop(void) {
+  av_log(NULL,AV_LOG_INFO,"[load-control] stop requested\n");
   AcquireSRWLockExclusive(&lifecycle_lock);
   AcquireSRWLockExclusive(&wait_lock);
   stop = 1;
@@ -80,6 +81,7 @@ void load_monitor_stop(void) {
   /* Worker never takes lifecycle_lock; concurrent starts/stops wait here. */
   if (thread) ffp_thread_wait(thread,NULL);
   thread = NULL;
+  av_log(NULL,AV_LOG_INFO,"[load-control] worker joined\n");
   backend_governor_reset();
   gpu_probe_shutdown();
   decode_scheduler_cpu_sample(0,0);

@@ -110,6 +110,15 @@ int main(void) {
     CHECK(decode_scheduler_reserve_gpu_slot());
     decode_scheduler_release_gpu_slot();
     backend_governor_reset();
+    healthy(1000);
+    a=(BackendParticipant){0}; b=(BackendParticipant){0};
+    CHECK(claim(&a,0,6000)==1);
+    backend_governor_set_stopping();
+    CHECK(backend_governor_claim(&b,0,1,1,0,2,6000)==0);
+    backend_governor_finish(&a,1,1,6100);
+    sample(0,7000,99,10,4000);
+    CHECK(claim(&b,1,7000)==0);
+    backend_governor_reset();
     printf("backend governor failures=%d\n",failures);
     return failures ? 1 : 0;
 }

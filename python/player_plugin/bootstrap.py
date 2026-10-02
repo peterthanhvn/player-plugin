@@ -140,3 +140,35 @@ def configure_engine(engine: object) -> PlayerRuntime:
     if normalized_path not in configured_paths:
         add_import_path(path)
     return runtime
+
+
+def install_shutdown_handler() -> None:
+    """Keep Qt's event loop alive until PlayerManager finishes native teardown.
+
+    Call on the GUI thread after constructing QApplication. Covers last-window
+    close and normal QCoreApplication.quit(); direct exit()/process termination
+    bypasses this handshake. Native joins run on the manager's worker pool.
+    """
+    install()
+    try:
+        hook = _PLUGIN_HANDLE.player_plugin_install_shutdown_handler
+    except AttributeError as exc:
+        raise RuntimeError("Player SDK is outdated: install the complete rebuilt package") from exc
+    hook.argtypes = []
+    hook.restype = ctypes.c_int
+    if hook() != 0:
+        raise RuntimeError("Install Player shutdown handler on the QApplication thread")
+
+
+def request_quit() -> None:
+    """Request orderly app exit while host windows/devices are still alive.
+
+    In a main-window closeEvent, ignore the close event and call this function.
+    PlayerManager calls QApplication.quit after all managed native work ends.
+    """
+    install()
+    hook = _PLUGIN_HANDLE.player_plugin_request_quit
+    hook.argtypes = []
+    hook.restype = ctypes.c_int
+    if hook() != 0:
+        raise RuntimeError("Request Player shutdown on the QApplication thread")

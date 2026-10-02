@@ -13,10 +13,11 @@ typedef struct Load {
 static SRWLOCK lock = SRWLOCK_INIT;
 static Load loads[LOAD_GPU_MAX_ADAPTERS];
 static BackendParticipant *owner;
+static int stopping;
 static int64_t completed, promote_after;
 
 static void admission(void) {
-    int paused = owner != NULL;
+    int paused = stopping || owner != NULL;
     for (int i=0;i<LOAD_GPU_MAX_ADAPTERS;++i) paused |= loads[i].block_open;
     decode_scheduler_pause_gpu_open(paused);
 }
@@ -63,7 +64,7 @@ int backend_governor_claim(BackendParticipant *p,int adapter,int hardware,
                           int eligible,int blocked,int manual,int64_t now) {
     int target=0;
     AcquireSRWLockExclusive(&lock);
-    if(!owner && !p->target) {
+    if(!stopping && !owner && !p->target) {
         if(manual) target=manual;
         else if(eligible && adapter>=0 && adapter<LOAD_GPU_MAX_ADAPTERS) {
             Load *l=&loads[adapter];
@@ -103,10 +104,16 @@ void backend_governor_finish(BackendParticipant *p,int hardware,int success,
 void backend_governor_leave(BackendParticipant *p,int64_t now) {
     backend_governor_finish(p,0,0,now);
 }
+void backend_governor_set_stopping(void) {
+    AcquireSRWLockExclusive(&lock);
+    stopping=1;
+    admission();
+    ReleaseSRWLockExclusive(&lock);
+}
 void backend_governor_reset(void) {
     AcquireSRWLockExclusive(&lock);
     /* Called only after all video owners have been joined. */
-    memset(loads,0,sizeof(loads)); owner=NULL; completed=promote_after=0;
+    memset(loads,0,sizeof(loads)); stopping=0; owner=NULL; completed=promote_after=0;
     admission();
     ReleaseSRWLockExclusive(&lock);
 }

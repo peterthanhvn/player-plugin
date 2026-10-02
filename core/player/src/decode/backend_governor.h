@@ -15,4 +15,5 @@ void backend_governor_finish(BackendParticipant *p, int hardware, int success,
                             int64_t now);
 void backend_governor_leave(BackendParticipant *p, int64_t now);
 void backend_governor_reset(void);
+void backend_governor_set_stopping(void);
 #endif

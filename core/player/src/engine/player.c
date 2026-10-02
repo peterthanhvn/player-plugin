@@ -1,6 +1,7 @@
 
 #include "player_private.h"
 #include "load_monitor.h"
+#include "backend_governor.h"
 #include "player_log.h"
 #include <libavutil/log.h>
 #include <libavutil/opt.h>
@@ -28,6 +29,8 @@
 
 /* Global state */
 static int g_initialized = 0;
+static SRWLOCK g_runtime_lock = SRWLOCK_INIT;
+static int g_runtime_users, g_runtime_stopping, g_runtime_deinitializing;
 
 /* ============================================================================
  * LIBRARY FUNCTIONS
@@ -123,9 +126,8 @@ static void player_init_libxml2(void) {
   player_log_init(0);
 }
 
-/* pthread_once: runs player_init_libxml2 exactly once even if many players are created
- * concurrently from the thread pool (player_global_init's g_initialized guard is not
- * thread-safe on its own). */
+/* Process-lifetime XML/log setup; network/session state is separately protected
+ * by g_runtime_lock for concurrent creation and teardown. */
 #ifdef _WIN32
 static INIT_ONCE g_xml_once = INIT_ONCE_STATIC_INIT;
 
@@ -141,7 +143,8 @@ static BOOL CALLBACK player_init_libxml2_once(PINIT_ONCE once, PVOID parameter,
 static pthread_once_t g_xml_once = PTHREAD_ONCE_INIT;
 #endif
 
-int player_global_init(void) {
+static int player_global_init_locked(void) {
+  if (g_runtime_stopping) return AVERROR(EBUSY);
 #ifdef _WIN32
   InitOnceExecuteOnce(&g_xml_once, player_init_libxml2_once, NULL, NULL);
 #else
@@ -160,17 +163,51 @@ int player_global_init(void) {
   return 0;
 }
 
-void player_global_deinit(void) {
-  if (!g_initialized)
-    return;
+int player_global_init(void) {
+  AcquireSRWLockExclusive(&g_runtime_lock);
+  int rc=player_global_init_locked();
+  ReleaseSRWLockExclusive(&g_runtime_lock);
+  return rc;
+}
 
+void player_global_request_shutdown(void) {
+  AcquireSRWLockExclusive(&g_runtime_lock);
+  g_runtime_stopping=1;
+  backend_governor_set_stopping();
+  ReleaseSRWLockExclusive(&g_runtime_lock);
+}
+
+int player_global_try_deinit(void) {
+  AcquireSRWLockExclusive(&g_runtime_lock);
+  if (g_runtime_users || g_runtime_deinitializing) {
+    ReleaseSRWLockExclusive(&g_runtime_lock);
+    return AVERROR(EBUSY);
+  }
+  g_runtime_stopping=1;
+  g_runtime_deinitializing=1;
+  int initialized=g_initialized;
+  ReleaseSRWLockExclusive(&g_runtime_lock);
+  /* No runtime lock across joins, driver calls or log callbacks. */
+  av_log(NULL,AV_LOG_INFO,"[player-runtime] deinit begin\n");
   load_monitor_stop();
-  avformat_network_deinit();
-  /* Logger storage is process-lifetime, like the libxml state protected by
-   * g_xml_once. Quiesce disk export but keep buffers valid for a later init. */
+  if (initialized) avformat_network_deinit();
+  av_log(NULL,AV_LOG_INFO,"[player-runtime] monitor and network stopped; draining log export\n");
   player_log_stop_export();
-  player_log_wait_for_stop(3000);
-  g_initialized = 0;
+  int log_result=player_log_wait_for_stop(3000);
+  AcquireSRWLockExclusive(&g_runtime_lock);
+  g_initialized=0;
+  g_runtime_deinitializing=0;
+  g_runtime_stopping=log_result<0; /* keep admission closed until logger drains */
+  ReleaseSRWLockExclusive(&g_runtime_lock);
+  return log_result<0 ? AVERROR(ETIMEDOUT) : 0;
+}
+
+void player_global_deinit(void) {
+  int result=player_global_try_deinit();
+  if(result<0)
+    av_log(NULL,AV_LOG_WARNING,
+        "[player-runtime] deinit incomplete: active Player, teardown or log writer; error=%d\n",
+        result);
 }
 
 /* ============================================================================
@@ -443,11 +480,7 @@ int player_set_opt(Player *player, const char *key, const char *value) {
  * ============================================================================
  */
 
-Player *player_create(void) {
-  if (!g_initialized) {
-    if (player_global_init() < 0)
-      return NULL;
-  }
+static Player *player_create_internal(void) {
 
   Player *is = av_mallocz(sizeof(Player));
   if (!is)
@@ -540,6 +573,24 @@ Player *player_create(void) {
   return is;
 }
 
+Player *player_create(void) {
+  AcquireSRWLockExclusive(&g_runtime_lock);
+  int rc=player_global_init_locked();
+  if(rc<0) {
+    ReleaseSRWLockExclusive(&g_runtime_lock);
+    return NULL;
+  }
+  ++g_runtime_users; /* includes creation in flight and destruction in flight */
+  ReleaseSRWLockExclusive(&g_runtime_lock);
+  Player *p=player_create_internal();
+  if(!p) {
+    AcquireSRWLockExclusive(&g_runtime_lock);
+    --g_runtime_users;
+    ReleaseSRWLockExclusive(&g_runtime_lock);
+  }
+  return p;
+}
+
 void player_destroy(Player *player) {
   if (!player)
     return;
@@ -589,6 +640,9 @@ void player_destroy(Player *player) {
   av_free(player->filename);
   av_free(player);
   av_log(NULL, AV_LOG_DEBUG, "Player destroyed\n");
+  AcquireSRWLockExclusive(&g_runtime_lock);
+  --g_runtime_users;
+  ReleaseSRWLockExclusive(&g_runtime_lock);
 }
 
 int player_acquire_frame(Player *player, uint64_t last_seq,
