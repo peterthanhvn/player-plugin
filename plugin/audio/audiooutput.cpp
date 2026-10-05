@@ -1,6 +1,6 @@
-#include "audiooutput.h"
+#include "audio/audiooutput.h"
 
-#include "playerhandle.h"
+#include "playback/playerhandle.h"
 
 #include <QAudioFormat>
 #include <QAudioSink>

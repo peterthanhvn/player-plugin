@@ -1,5 +1,6 @@
-#include "playerhandle.h"
-#include "playermanager.h"
+#include "playback/playerhandle.h"
+#include "runtime/playermanager.h"
+#include "runtime/applicationshutdown.h"
 
 #include <QCoreApplication>
 #include <QDebug>
@@ -127,6 +128,7 @@ void scheduleDestroy(Player *p, std::shared_ptr<AudioBridge> bridge,
 } // namespace
 
 PlayerHandle::PlayerHandle(QObject *parent) : QObject(parent) {
+  ApplicationShutdown::instance()->installQuitHandler();
   connect(PlayerManager::instance(),&PlayerManager::shutdownRequested,
           this,&PlayerHandle::shutdown);
 }

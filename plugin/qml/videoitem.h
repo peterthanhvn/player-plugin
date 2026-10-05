@@ -7,7 +7,7 @@
 
 #include <atomic>
 
-#include "playerhandle.h"
+#include "playback/playerhandle.h"
 
 class VideoItem : public QQuickItem {
   Q_OBJECT

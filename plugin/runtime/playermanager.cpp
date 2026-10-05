@@ -1,8 +1,6 @@
-#include "playermanager.h"
+#include "runtime/playermanager.h"
 #include <QCoreApplication>
-#include <QGuiApplication>
 #include <QThread>
-#include <QEvent>
 #include <QDebug>
 
 PlayerManager *PlayerManager::instance() {
@@ -89,8 +87,6 @@ void PlayerManager::beginShutdown() {
   checkShutdown();
 }
 void PlayerManager::checkShutdown() {
-  qInfo()<<"[player-manager] shutdown complete1 state="<<m_state.load()
-            <<"native="<<m_live.load()<<"jobs="<<m_jobs.load();
   if(m_state.load()==Stopped) {
     if(m_jobs.load()!=0 || !m_pool.waitForDone(0))return;
     if(!m_finishedEmitted) {
@@ -98,7 +94,6 @@ void PlayerManager::checkShutdown() {
       m_timer.stop();
       qInfo()<<"[player-manager] shutdown complete";
       emit shutdownFinished();
-      if(m_quitRequested)QCoreApplication::quit();
     }
     return;
   }
@@ -124,46 +119,4 @@ void PlayerManager::checkShutdown() {
       m_state.store(Stopping);
     }
   });
-}
-void PlayerManager::requestQuit() {
-  m_quitRequested=true;
-  if(m_finishedEmitted)QCoreApplication::quit();
-  else beginShutdown();
-}
-void PlayerManager::installQuitHandler() {
-  if(m_quitHandlerInstalled)return;
-  m_quitHandlerInstalled=true;
-  qApp->installEventFilter(this);
-  if(auto *gui=qobject_cast<QGuiApplication*>(qApp)) {
-    gui->setQuitOnLastWindowClosed(false);
-    connect(gui,&QGuiApplication::lastWindowClosed,this,&PlayerManager::requestQuit);
-  }
-}
-bool PlayerManager::eventFilter(QObject *watched,QEvent *event) {
-  if(watched==qApp && event->type()==QEvent::Quit && !m_finishedEmitted) {
-    requestQuit();
-    return true;
-  }
-  return QObject::eventFilter(watched,event);
-}
-extern "C" {
-Q_DECL_EXPORT int player_plugin_install_shutdown_handler() {
-  if(!qApp || QThread::currentThread()!=qApp->thread())return -1;
-  PlayerManager::instance()->installQuitHandler();
-  return 0;
-}
-Q_DECL_EXPORT int player_plugin_request_quit() {
-  if(!qApp || QThread::currentThread()!=qApp->thread())return -1;
-  PlayerManager::instance()->requestQuit();
-  return 0;
-}
-Q_DECL_EXPORT int player_plugin_begin_shutdown() {
-  if(!qApp || QThread::currentThread()!=qApp->thread())return -1;
-  PlayerManager::instance()->beginShutdown();
-  return 0;
-}
-Q_DECL_EXPORT int player_plugin_shutdown_state() {
-  if(!qApp || QThread::currentThread()!=qApp->thread())return -1;
-  return PlayerManager::instance()->state();
-}
 }

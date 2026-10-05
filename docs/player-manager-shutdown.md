@@ -1,6 +1,6 @@
 # PlayerManager shutdown
 
-PlayerManager in plugin/playermanager.{h,cpp} owns the I/O pool, counts native
+PlayerManager in plugin/runtime/playermanager.{h,cpp} owns the I/O pool, counts native
 Players/jobs, and owns pending open-result callbacks. PlayerHandle subscribes
 to shutdown and delegates create/destroy/job submission to the manager.
 The manager is process-wide, not per QML engine. Its tiny QObject survives to
@@ -8,25 +8,25 @@ process exit; explicit shutdown joins native work and leaves the pool empty.
 
 ## Host integration
 
-After constructing QApplication/QGuiApplication, call
-player_plugin.install_shutdown_handler() on its GUI thread.
-This opt-in hook disables automatic last-window quit, handles lastWindowClosed,
-and intercepts normal QEvent::Quit. The event loop keeps running until teardown
-finishes; aboutToQuit handlers run afterward. iVMS, the trial app and SDK examples
-install this hook. QCoreApplication.exit(), forced termination and interpreter
-fatal errors bypass this handshake and are not supported orderly exit paths.
+PlayerHandle automatically installs ApplicationShutdown on the GUI thread when
+first constructed. Python hosts only prepare/configure the SDK and use normal
+Qt quit semantics. The hook intercepts QEvent::Quit, drains managed work, then
+reissues quit. It does not change quitOnLastWindowClosed or connect lastWindowClosed.
+Tray hosts retain their existing policy; closing their last window does not
+stop the runtime. iVMS queues QApplication.quit when its main window closes so
+auxiliary windows do not keep the application running.
 
-For a main window owning QML/D3D resources, ignore its closeEvent and call
-player_plugin.request_quit() first. iVMS and the trial app use this path to keep
-windows/devices alive while opens and destruction drain. The last-window hook
-is a fallback for other hosts, not a replacement for device lifetime ownership.
+Hosts must retain their QML engines and native render devices until shutdown
+completes. Normal close/hide of the retained iVMS main window is tested; early
+explicit deletion of engines/devices is not covered by the quit-event hook.
+QCoreApplication.exit(), forced termination and interpreter fatal errors bypass
+this handshake. aboutToQuit runs after native shutdown on the normal quit path.
 
-The native bridge exports player_plugin_install_shutdown_handler(),
-player_plugin_begin_shutdown(), and player_plugin_shutdown_state().
-State values: 0 running, 1 stopping, 2 finalizing, 3 native finalization returned.
-The Qt shutdownFinished signal is emitted only after the final worker returned
-and the pool drained. Python should normally use the install hook, not poll
-the bridge to decide when to free Qt.
+The explicit install_shutdown_handler() and request_quit() APIs remain available
+for existing hosts and specialized resource-lifetime handling. The install helper
+now respects the host's last-window policy as well.
+The C bridge reports states: 0 running, 1 stopping, 2 finalizing, 3 native finalization
+returned. Qt shutdownFinished is emitted only after the final worker and pool drain.
 
 ## Ordering
 
@@ -88,3 +88,44 @@ From the player-plugin source directory:
 
 The integration test accepts an SDK directory as an explicit argument; that
 test-only selection does not change the application's SDK lookup.
+
+
+## Structure after the compatibility refactor
+
+- `plugin/runtime/playermanager.*` owns native work, pending results and runtime
+  teardown. It reports completion and does not decide whether Qt should quit.
+- `plugin/runtime/applicationshutdown.*` automatically coordinates the Qt quit handshake.
+- `plugin/api/plugin_api.*` is the exported C boundary used by the Python SDK.
+- Python `bootstrap.py` prepares the SDK and configures engine import paths;
+  `_package.py` describes the package and `_native.py` owns library handles/bindings.
+- `lifecycle.py` retains the existing explicit shutdown API. The legacy opt-in
+  API remains available, but the hook now respects the host last-window policy.
+- `logging.py` exposes native logging without application-owned ctypes signatures.
+  iVMS and the demo use this facade instead of binding the core DLL themselves.
+
+`prepare()` is the explicit bootstrap entry point; `install()` remains compatible.
+`RuntimeInfo` describes the package, with `PlayerRuntime` retained as an alias.
+Automatic idle cleanup is not implemented. Normal Qt quit is now intercepted automatically;
+Python no longer needs a Player-specific quit handshake once a PlayerHandle exists.
+
+Validation:
+```
+python -B tests/test_python_sdk.py
+ctest --test-dir build/windows -C Release --output-on-failure
+```
+
+
+## Plugin source layout
+
+- `api/`: exported C ABI used by SDK bindings.
+- `qml/`: VideoItem, the QML-facing visual type.
+- `playback/`: PlayerHandle, per-player ownership and playback requests.
+- `render/`: scene graph nodes, materials, textures, geometry and render clock.
+- `audio/`: audio output and bridge integration.
+- `runtime/`: shared native work management and application shutdown.
+- `shaders/`: shader sources; resource paths remain unchanged.
+- `CMakeLists.txt`: the single build/install definition for the QML module.
+
+Internal includes are qualified from the plugin root, such as
+`playback/playerhandle.h` and `runtime/playermanager.h`. No extra native
+libraries or QML modules are introduced by the directory split.

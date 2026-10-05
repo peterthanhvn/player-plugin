@@ -9,7 +9,7 @@
 #include <memory>
 
 #include "player.h"
-#include "audiooutput.h"
+#include "audio/audiooutput.h"
 
 struct PlayerOpenRequest {
   QString          url;

@@ -3,7 +3,7 @@
 #include <QSGGeometryNode>
 
 #include "player.h"
-#include "yuvmaterial.h"
+#include "render/yuvmaterial.h"
 
 class VideoNode : public QSGGeometryNode {
 public:

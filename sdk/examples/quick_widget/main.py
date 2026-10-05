@@ -10,12 +10,11 @@ from PySide6.QtWidgets import QApplication
 SDK_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(SDK_ROOT / "python"))
 
-from player_plugin import configure_engine, install_shutdown_handler
+from player_plugin import configure_engine
 
 
 def main() -> int:
     app = QApplication(sys.argv)
-    install_shutdown_handler()
     view = QQuickWidget()
     configure_engine(view.engine())
     view.setResizeMode(QQuickWidget.ResizeMode.SizeRootObjectToView)

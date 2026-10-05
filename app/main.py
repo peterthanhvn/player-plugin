@@ -41,7 +41,8 @@ from PySide6.QtWidgets import (
 
 from bridge import GridBridge
 from camera_tree import CAMERA_MIME, CameraTree, load_cameras
-from player_plugin import configure_engine, install_shutdown_handler, request_quit
+from player_plugin import configure_engine
+from player_plugin import logging as player_logging
 from qmlsupport import configure_diagnostics
 
 QML_FILE = ROOT / "app" / "qml" / "Grid.qml"
@@ -105,8 +106,8 @@ class GridView(QQuickWidget):
 
 class MainWindow(QMainWindow):
     def closeEvent(self, event):
-        event.ignore()
-        request_quit()
+        event.accept()
+        QTimer.singleShot(0, QApplication.instance().quit)
 
     def __init__(self, cameras: list[dict]):
         super().__init__()
@@ -127,11 +128,9 @@ class MainWindow(QMainWindow):
         # setContextProperty phải chạy TRƯỚC setSource, vì Grid.qml tham chiếu
         # `bridge` ngay lúc dựng cây đối tượng.
         self.view.rootContext().setContextProperty("bridge", self.bridge)
-        runtime = configure_engine(self.view.engine())
+        configure_engine(self.view.engine())
         if os.environ.get("PLAYER_PLUGIN_ROOT"):
-            import ctypes
-            self._trial_native = ctypes.CDLL(str(runtime.module_path / "player.dll"))
-            self._trial_native.player_log_set_console_enabled(1)
+            player_logging.set_console_enabled(True)
         self.view.setResizeMode(QQuickWidget.ResizeMode.SizeRootObjectToView)
         self.view.setSource(QUrl.fromLocalFile(str(QML_FILE)))
 
@@ -297,7 +296,6 @@ class MainWindow(QMainWindow):
 def main() -> int:
     configure_diagnostics()
     app = QApplication(sys.argv[:1])
-    install_shutdown_handler()
 
     cameras = load_cameras(CAMERAS_FILE)
     if not cameras:

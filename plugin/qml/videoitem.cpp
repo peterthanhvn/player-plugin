@@ -1,10 +1,10 @@
-#include "videoitem.h"
-#include "playermanager.h"
+#include "qml/videoitem.h"
+#include "runtime/playermanager.h"
 
-#include "renderclock.h"
-#include "softwarevideonode.h"
-#include "videogeometry.h"
-#include "videonode.h"
+#include "render/renderclock.h"
+#include "render/softwarevideonode.h"
+#include "render/videogeometry.h"
+#include "render/videonode.h"
 
 #include <QMetaObject>
 #include <QPointer>

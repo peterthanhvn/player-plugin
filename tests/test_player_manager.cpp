@@ -1,5 +1,6 @@
-#include "playermanager.h"
-#include "playerhandle.h"
+#include "runtime/playermanager.h"
+#include "runtime/applicationshutdown.h"
+#include "playback/playerhandle.h"
 #include <QGuiApplication>
 #include <QWindow>
 #include <QSemaphore>
@@ -52,13 +53,29 @@ int main(int argc,char **argv) {
     }
     QTimer::singleShot(30,&app,[&] {manager->beginShutdown();});
   } else if(mode=="quit") {
-    manager->installQuitHandler();
+    ApplicationShutdown::instance()->installQuitHandler();
     QTimer::singleShot(0,&app,&QCoreApplication::quit);
   } else if(mode=="window") {
-    manager->installQuitHandler();
+    ApplicationShutdown::instance()->installQuitHandler();
     auto *window=new QWindow;
     window->show();
     QTimer::singleShot(50,window,&QWindow::close);
+  } else if(mode=="autoquit" || mode=="autowindow" || mode=="tray") {
+    const bool tray=mode=="tray";
+    app.setQuitOnLastWindowClosed(!tray);
+    handles.push_back(std::make_unique<PlayerHandle>());
+    if(app.quitOnLastWindowClosed()==tray)qFatal("plugin changed host quit policy");
+    if(mode=="autoquit") {
+      QTimer::singleShot(0,&app,&QCoreApplication::quit);
+    } else {
+      auto *window=new QWindow;
+      window->show();
+      QTimer::singleShot(50,window,&QWindow::close);
+      if(tray)QTimer::singleShot(250,&app,[&] {
+        if(manager->stopping())qFatal("last window stopped tray runtime");
+        app.quit();
+      });
+    }
   } else return 5;
   int rc=app.exec();
   handles.clear();

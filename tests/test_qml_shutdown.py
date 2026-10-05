@@ -1,8 +1,7 @@
 """Integration: actual installed DLL, PySide, QML and five decoding Players.
-Usage: python test_qml_shutdown.py <sdk-root> <h264-file> [close-after-ms] [request]
+Usage: python test_qml_shutdown.py <sdk-root> <h264-file> [close-after-ms] [request|auto] [widgets]
 """
 import faulthandler
-import ctypes
 import sys
 import time
 from pathlib import Path
@@ -18,18 +17,35 @@ def main() -> None:
     from PySide6.QtGui import QGuiApplication
     from PySide6.QtQml import QQmlApplicationEngine
     from player_plugin import configure_engine, install_shutdown_handler, request_quit
-    from player_plugin import bootstrap
-    app=QGuiApplication([])
-    install_shutdown_handler()
-    native=ctypes.CDLL(str(sdk/"qml/Player/player.dll"))
-    native.player_log_set_console_enabled.argtypes=[ctypes.c_int]
-    native.player_log_set_console_enabled(1)
-    native.player_set_log_level.argtypes=[ctypes.c_int]
-    native.player_set_log_level(32)
-    engine=QQmlApplicationEngine()
+    from player_plugin._native import bind
+    from player_plugin import logging as player_logging
+    widgets = "widgets" in sys.argv
+    if widgets:
+        from PySide6.QtWidgets import QApplication, QMainWindow, QWidget
+        from PySide6.QtQuickWidgets import QQuickWidget
+        from PySide6.QtQml import QQmlComponent
+        app=QApplication([])
+    else:
+        app=QGuiApplication([])
+    if "auto" not in sys.argv:
+        install_shutdown_handler()
+    player_logging.set_console_enabled(True)
+    if widgets:
+        class MainWindow(QMainWindow):
+            def closeEvent(self, event):
+                event.accept()
+                QTimer.singleShot(0, app.quit)
+        window = MainWindow()
+        view = QQuickWidget(window)
+        window.setCentralWidget(view)
+        engine = view.engine()
+        other_window = QWidget()
+        other_window.show()
+    else:
+        engine=QQmlApplicationEngine()
     configure_engine(engine)
     engine.rootContext().setContextProperty("fixturePath",str(Path(sys.argv[2]).resolve()).replace("\\","/"))
-    engine.loadData(b"""
+    qml=b"""
     import QtQuick
     import QtQuick.Window
     import Player 1.0
@@ -44,9 +60,20 @@ def main() -> None:
             }
         }
     }
-    """,QUrl("file:///shutdown-test.qml"))
-    assert engine.rootObjects(), "QML load failed"
-    window=engine.rootObjects()[0]
+    """
+    if widgets:
+        qml=qml.replace(b"Window {", b"Item {")
+        component=QQmlComponent(engine)
+        component.setData(qml, QUrl("file:///shutdown-test.qml"))
+        root=component.create()
+        assert root is not None, component.errors()
+        view.setContent(QUrl("file:///shutdown-test.qml"), component, root)
+        window.resize(320, 240)
+        window.show()
+    else:
+        engine.loadData(qml,QUrl("file:///shutdown-test.qml"))
+        assert engine.rootObjects(), "QML load failed"
+        window=engine.rootObjects()[0]
     closed_at=[0.0]
     def close():
         closed_at[0]=time.monotonic()
@@ -59,8 +86,7 @@ def main() -> None:
     rc=app.exec()
     faulthandler.cancel_dump_traceback_later()
     elapsed=time.monotonic()-closed_at[0] if closed_at[0] else -1
-    status=bootstrap._PLUGIN_HANDLE.player_plugin_shutdown_state
-    status.argtypes=[];status.restype=ctypes.c_int
+    status=bind("player_plugin_shutdown_state")
     assert rc==0 and status()==3, (rc,status())
 
     print(f"QML shutdown PASS close-to-exit={elapsed:.3f}s",flush=True)

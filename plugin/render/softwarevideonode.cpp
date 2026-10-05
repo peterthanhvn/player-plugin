@@ -1,6 +1,6 @@
-#include "softwarevideonode.h"
+#include "render/softwarevideonode.h"
 
-#include "videogeometry.h"
+#include "render/videogeometry.h"
 
 #include <QImage>
 #include <QQuickWindow>

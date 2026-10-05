@@ -1,6 +1,6 @@
-#include "renderclock.h"
+#include "render/renderclock.h"
 
-#include "videoitem.h"
+#include "qml/videoitem.h"
 
 RenderClock::RenderClock() {
   m_elapsed.start();
