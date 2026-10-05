@@ -122,8 +122,9 @@ AVFrame *output_scaler_process(PlayerOutputScaler *scaler, AVFrame *source) {
                                coefficients, 1, 0, 1 << 16, 1 << 16) < 0)
     return NULL;
 
-  if (sws_scale(scaler->sws, source->data, source->linesize, 0,
-                source->height, output->data, output->linesize) !=
+  if (sws_scale(scaler->sws, (const uint8_t *const *)source->data,
+                source->linesize, 0, source->height, output->data,
+                output->linesize) !=
       output_height)
     return NULL;
 
