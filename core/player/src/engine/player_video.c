@@ -1,6 +1,10 @@
+#include "player_sync.h"
+#include "player_stream.h"
 
 
 #include "player_private.h"
+#include "backend_governor.h"
+#include "load_control_config.h"
 #include <libavutil/log.h>
 #include <math.h>
 
@@ -719,6 +723,9 @@ static void lower_own_priority(void) {
 
 int video_thread(void *arg) {
   Player *is = arg;
+  player_atomic_exchange(&is->decode_switch_request,0);
+  BackendParticipant participant = {0};
+  int switch_wait_logged = 0;
   AVFrame *frame = av_frame_alloc();
   double pts;
   double duration;
@@ -742,11 +749,68 @@ int video_thread(void *arg) {
   for (;;) {
     int64_t iter_start = av_gettime_relative();
 
+    /* All switches, including explicit ABI requests, share one global owner.
+     * No monitor thread retains a Player pointer or rebuilds a codec. */
+    int64_t now = player_tick_ms();
+    long manual = 0;
+    if (!participant.target)
+      manual = player_atomic_exchange(&is->decode_switch_request,0);
+    int hardware = hw_decoder_backend(is->hw_decoder) != PLAYER_DECODE_SOFTWARE;
+    /* Conservative trial estimate: 32 surfaces at four bytes per pixel.
+     * Actual driver allocation is checked again through measured DXGI usage. */
+    participant.estimated_mib = is->viddec.avctx ?
+        (double)is->viddec.avctx->width * is->viddec.avctx->height * GPU_ESTIMATED_SURFACE_COUNT * GPU_ESTIMATED_BYTES_PER_PIXEL / 1048576.0 : 0;
+    int request = participant.target ? 0 : backend_governor_claim(
+        &participant,hw_decoder_adapter(is->hw_decoder),hardware,
+        is->config.decode_mode == PLAYER_DECODE_MODE_AUTO,
+        player_atomic_load(&is->hw_promotion_blocked),manual,now);
+    if (manual && !request)
+      player_atomic_cas(&is->decode_switch_request,manual,0);
+    if (request) {
+      int want_hardware = request == 1;
+      /* Only automatic admission can exceed the four initial slots. */
+      decode_scheduler_runtime_gpu_permission(want_hardware ? (manual ? 2 : 1) : 0);
+      int result = player_switch_video_decoder(is,want_hardware);
+      decode_scheduler_runtime_gpu_permission(0);
+      switch_wait_logged = 0;
+      av_log(NULL,AV_LOG_INFO,
+          "[gpu-governor] begin player=%p adapter=%d target=%s origin=%s result=%d\n",
+          (void *)is,hw_decoder_adapter(is->hw_decoder),
+          want_hardware ? "GPU" : "CPU",manual ? "ABI" : "AUTO",result);
+      if (result < 0) {
+        if (want_hardware && result != AVERROR(ENOSPC) &&
+            result != AVERROR(EAGAIN) && result != AVERROR(EPERM))
+          player_atomic_exchange(&is->hw_promotion_blocked,1);
+        backend_governor_finish(&participant,hardware,0,player_tick_ms());
+      }
+    }
+    /* A timeout is diagnostic only: never free the global token while this
+     * owner may still complete a switch. Closing/aborting joins this thread. */
+    if (participant.target && !switch_wait_logged &&
+        now-participant.started>GPU_SWITCH_WARNING_MS) {
+      switch_wait_logged=1;
+      av_log(NULL,AV_LOG_WARNING,
+          "[gpu-governor] waiting for confirmation player=%p; further switches blocked\n",
+          (void *)is);
+    }
     ret = get_video_frame(is, frame);
     if (ret < 0)
       goto the_end;
     if (!ret)
       continue;
+    participant.last_frame=player_tick_ms();
+    if (participant.target) {
+      hardware=hw_decoder_backend(is->hw_decoder) != PLAYER_DECODE_SOFTWARE;
+      int success=hardware == (participant.target==1);
+      if (!success && participant.target==1)
+        player_atomic_exchange(&is->hw_promotion_blocked,1);
+      av_log(NULL,AV_LOG_INFO,
+          "[gpu-governor] confirmed player=%p target=%s actual=%s success=%d elapsed_ms=%lld\n",
+          (void *)is,participant.target==1 ? "GPU" : "CPU",
+          hardware ? "GPU" : "CPU",success,
+          (long long)(participant.last_frame-participant.started));
+      backend_governor_finish(&participant,hardware,success,participant.last_frame);
+    }
 
     /* Capture per-frame metadata from the RAW decoded frame. opaque_ref does
      * NOT survive the filter graph (buffersrc->buffersink), so read the
@@ -876,6 +940,7 @@ int video_thread(void *arg) {
       goto the_end;
   }
 the_end:
+  backend_governor_leave(&participant,player_tick_ms());
   avfilter_graph_free(&graph);
   av_frame_free(&frame);
   return 0;

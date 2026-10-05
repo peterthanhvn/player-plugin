@@ -1,5 +1,9 @@
-"""Bootstrap the native Player QML extension for PySide6 applications."""
+"""Python integration for the native Player QML module."""
+from ._package import RuntimeInfo, PlayerRuntime, qml_import_path
+from .bootstrap import prepare, install, configure_engine
+from .lifecycle import install_shutdown_handler, request_quit
 
-from .bootstrap import PlayerRuntime, configure_engine, install, qml_import_path
-
-__all__ = ["PlayerRuntime", "configure_engine", "install", "qml_import_path"]
+__all__ = [
+    "RuntimeInfo", "PlayerRuntime", "prepare", "install", "configure_engine",
+    "qml_import_path", "install_shutdown_handler", "request_quit",
+]

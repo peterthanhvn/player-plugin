@@ -1,6 +1,6 @@
-#include "videonode.h"
+#include "render/videonode.h"
 
-#include "videogeometry.h"
+#include "render/videogeometry.h"
 
 VideoNode::VideoNode(PlayerPixFmt fmt)
     : m_geometry(QSGGeometry::defaultAttributes_TexturedPoint2D(), 4),

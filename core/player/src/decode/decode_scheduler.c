@@ -1,129 +1,119 @@
 #include "decode_scheduler.h"
-
-#include "player_compat.h"
-
-static FFPMutex *g_lock = NULL;
-static FFPCond *g_cond = NULL;
-static double g_software_budget = 32.0;
-static double g_software_used;
-static double g_hw_budget = 1000.0;
-static double g_hw_reserved;
-
-/* FFPMutex/FFPCond have no static initializer form, unlike the
- * SRWLOCK_INIT/CONDITION_VARIABLE_INIT this replaces, so the pair is
- * created on first use. Same run-once pattern as player_init_libxml2()
- * in player.c: g_lock/g_cond being non-NULL is not itself thread-safe to
- * check-and-set concurrently. */
-#ifdef _WIN32
-static INIT_ONCE g_scheduler_once = INIT_ONCE_STATIC_INIT;
-
-static BOOL CALLBACK scheduler_lock_init_once(PINIT_ONCE once, PVOID parameter,
-                                               PVOID *context) {
-  (void)once;
-  (void)parameter;
-  (void)context;
-  g_lock = ffp_mutex_create();
-  g_cond = ffp_cond_create();
-  return TRUE;
+#include "load_control_config.h"
+#include "player_sync.h"
+#include <math.h>
+static PlayerLock g_lock = PLAYER_LOCK_INIT;
+static PlayerCond g_cond = PLAYER_COND_INIT;
+static int used, waiting, limit = CPU_GATE_MIN_CONCURRENCY, healthy, delay_ms, hardware;
+static int64_t next_start, sampled;
+static double load;
+static int gpu_open_paused;
+static PLAYER_THREAD_LOCAL int runtime_gpu_permission;
+void decode_scheduler_runtime_gpu_permission(int enabled) {
+  runtime_gpu_permission = enabled;
 }
-#else
-static pthread_once_t g_scheduler_once = PTHREAD_ONCE_INIT;
-
-static void scheduler_lock_init_once(void) {
-  g_lock = ffp_mutex_create();
-  g_cond = ffp_cond_create();
+void decode_scheduler_pause_gpu_open(int paused) {
+  player_lock(&g_lock);
+  gpu_open_paused = paused;
+  player_unlock(&g_lock);
 }
-#endif
-
-static FFPMutex *scheduler_lock(void) {
-#ifdef _WIN32
-  InitOnceExecuteOnce(&g_scheduler_once, scheduler_lock_init_once, NULL, NULL);
-#else
-  pthread_once(&g_scheduler_once, scheduler_lock_init_once);
-#endif
-  return g_lock;
+typedef struct Waiter { struct Waiter *next; } Waiter;
+static Waiter *head, *tail;
+static void remove_waiter(Waiter *w) {
+  Waiter **link=&head, *previous=NULL;
+  while (*link && *link!=w) { previous=*link; link=&(*link)->next; }
+  if (*link) { *link=w->next; if(tail==w) tail=previous; }
 }
-
-int decode_scheduler_acquire(DecodeWorkClass kind, double weight,
+void decode_scheduler_cpu_sample(double pct, int valid) {
+  int ceiling = player_cpu_count() / CPU_GATE_LOGICAL_CPU_DIVISOR;
+  if (ceiling < CPU_GATE_MIN_CONCURRENCY) ceiling = CPU_GATE_MIN_CONCURRENCY;
+  if (ceiling > CPU_GATE_MAX_CONCURRENCY) ceiling = CPU_GATE_MAX_CONCURRENCY;
+  player_lock(&g_lock);
+  if (!valid || !isfinite(pct) || pct < 0 || pct > 100) {
+    limit = CPU_GATE_MIN_CONCURRENCY; delay_ms = 0; healthy = 0; sampled = 0;
+  } else {
+    load = sampled ? load * (1.0-CPU_GATE_EMA_ALPHA) + pct * CPU_GATE_EMA_ALPHA : pct;
+    sampled = player_tick_ms();
+    if (load > CPU_GATE_HIGH_EMA_PCT || pct > CPU_GATE_HIGH_INSTANT_PCT) {
+      limit = (limit + CPU_GATE_REDUCE_DIVISOR - 1) / CPU_GATE_REDUCE_DIVISOR;
+      if (limit < CPU_GATE_MIN_CONCURRENCY) limit = CPU_GATE_MIN_CONCURRENCY;
+      delay_ms += CPU_GATE_SPACING_STEP_MS;
+      if (delay_ms > CPU_GATE_SPACING_MAX_MS) delay_ms = CPU_GATE_SPACING_MAX_MS;
+      healthy = 0;
+    } else if (load < CPU_GATE_LOW_EMA_PCT) {
+      if (++healthy >= CPU_GATE_RECOVERY_SAMPLES) {
+        if (delay_ms) {
+          delay_ms -= CPU_GATE_SPACING_RECOVERY_MS;
+          if (delay_ms < 0) delay_ms = 0;
+        }
+        else if (waiting && limit < ceiling) ++limit;
+        healthy = 0;
+      }
+    } else healthy = 0;
+  }
+  player_cond_wake_all(&g_cond);
+  player_unlock(&g_lock);
+}
+void decode_scheduler_stats(int *active, int *queued, int *cap, int *delay) {
+  player_lock_shared(&g_lock);
+  *active = used; *queued = waiting; *cap = limit; *delay = delay_ms;
+  player_unlock_shared(&g_lock);
+}
+int decode_scheduler_acquire(DecodeWorkClass kind,
                              const volatile int *abort_request) {
-  if (kind == DECODE_WORK_HARDWARE)
-    return *abort_request ? -1 : 0;
-  FFPMutex *lock = scheduler_lock();
-  ffp_mutex_lock(lock);
-  if (weight <= 0.0) weight = 1.0;
-  /* Always let one oversized decoder make progress when the gate is empty. */
-  while (!*abort_request && g_software_budget > 0.0 &&
-         g_software_used > 0.0 &&
-         g_software_used + weight > g_software_budget + 0.0001)
-    ffp_cond_wait(g_cond, lock);
-  if (*abort_request) {
-    ffp_mutex_unlock(lock);
-    return -1;
+  if (kind == DECODE_WORK_HARDWARE) return *abort_request ? -1 : 0;
+  player_lock(&g_lock);
+  Waiter mine={0};
+  if(tail) tail->next=&mine; else head=&mine;
+  tail=&mine;
+  ++waiting;
+  for (;;) {
+    int64_t now = player_tick_ms();
+    int stale = !sampled || now - sampled > CPU_SAMPLE_MAX_AGE_MS;
+    int cap = stale ? CPU_GATE_MIN_CONCURRENCY : limit;
+    if (*abort_request) {
+      remove_waiter(&mine); --waiting; player_cond_wake_all(&g_cond);
+      player_unlock(&g_lock); return -1;
+    }
+    if (head == &mine && used < cap && now >= next_start) {
+      remove_waiter(&mine); ++used; --waiting;
+      next_start = now + (stale ? 0 : delay_ms);
+      player_cond_wake_all(&g_cond);
+      player_unlock(&g_lock); return 0;
+    }
+    /* Timed waits also handle abort and telemetry loss without a producer. */
+    player_cond_wait_ms(&g_cond, &g_lock, CPU_GATE_ABORT_POLL_MS);
   }
-  g_software_used += weight;
-  ffp_mutex_unlock(lock);
-  return 0;
 }
-
-void decode_scheduler_release(DecodeWorkClass kind, double weight) {
-  if (kind == DECODE_WORK_HARDWARE)
-    return;
-  FFPMutex *lock = scheduler_lock();
-  ffp_mutex_lock(lock);
-  if (weight <= 0.0) weight = 1.0;
-  g_software_used -= weight;
-  if (g_software_used < 0.0) g_software_used = 0.0;
-  ffp_cond_broadcast(g_cond);
-  ffp_mutex_unlock(lock);
+void decode_scheduler_release(DecodeWorkClass kind) {
+  if (kind == DECODE_WORK_HARDWARE) return;
+  player_lock(&g_lock);
+  if (used > 0) --used;
+  player_cond_wake_all(&g_cond);
+  player_unlock(&g_lock);
 }
-
-double decode_scheduler_software_weight(int width, int height, double fps) {
-  if (width <= 0 || height <= 0) return 1.0;
-  if (fps <= 0.0) fps = 30.0;
-  /* 1080p30 = 2 units, therefore 4K30 = 8 units. */
-  double weight = (double)width * height * fps / 31104000.0;
-  return weight < 0.25 ? 0.25 : weight;
-}
-
-void decode_scheduler_configure(double software_budget_units,
-                                double hardware_mpixels_per_second) {
-  FFPMutex *lock = scheduler_lock();
-  ffp_mutex_lock(lock);
-  if (software_budget_units > 0.0)
-    g_software_budget = software_budget_units;
-  if (hardware_mpixels_per_second >= 0.0)
-    g_hw_budget = hardware_mpixels_per_second;
-  ffp_cond_broadcast(g_cond);
-  ffp_mutex_unlock(lock);
-}
-
-int decode_scheduler_reserve_hardware(double cost) {
-  int accepted = 0;
-  FFPMutex *lock = scheduler_lock();
-  ffp_mutex_lock(lock);
-  if (cost > 0.0 && (g_hw_budget <= 0.0 ||
-      g_hw_reserved + cost <= g_hw_budget + 0.001)) {
-    g_hw_reserved += cost;
-    accepted = 1;
-  }
-  ffp_mutex_unlock(lock);
+int decode_scheduler_reserve_gpu_slot(void) {
+  player_lock(&g_lock);
+  int accepted = runtime_gpu_permission == 1 ||
+      (hardware < GPU_INITIAL_STREAM_LIMIT && (runtime_gpu_permission == 2 || !gpu_open_paused));
+  runtime_gpu_permission = 0;
+  if (accepted) ++hardware;
+  player_unlock(&g_lock);
   return accepted;
 }
-
-void decode_scheduler_release_hardware(double cost) {
-  if (cost <= 0.0)
-    return;
-  FFPMutex *lock = scheduler_lock();
-  ffp_mutex_lock(lock);
-  g_hw_reserved -= cost;
-  if (g_hw_reserved < 0.0)
-    g_hw_reserved = 0.0;
-  ffp_mutex_unlock(lock);
+void decode_scheduler_release_gpu_slot(void) {
+  player_lock(&g_lock);
+  if (hardware > 0) --hardware;
+  player_unlock(&g_lock);
 }
-
+void decode_scheduler_gpu_slots(int *reserved, int *capacity) {
+  player_lock_shared(&g_lock);
+  if (reserved) *reserved = hardware;
+  if (capacity) *capacity = GPU_INITIAL_STREAM_LIMIT;
+  player_unlock_shared(&g_lock);
+}
 void decode_scheduler_wake_all(void) {
-  FFPMutex *lock = scheduler_lock();
-  ffp_mutex_lock(lock);
-  ffp_cond_broadcast(g_cond);
-  ffp_mutex_unlock(lock);
+  player_lock(&g_lock);
+  player_cond_wake_all(&g_cond);
+  player_unlock(&g_lock);
 }

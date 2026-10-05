@@ -9,7 +9,7 @@
 #include <memory>
 
 #include "player.h"
-#include "audiooutput.h"
+#include "audio/audiooutput.h"
 
 struct PlayerOpenRequest {
   QString          url;
@@ -18,17 +18,9 @@ struct PlayerOpenRequest {
   URLSourceType    urlSource = URL_SOURCE_AUTO;
 };
 
-/*
- * Bọc vòng đời một Player của core.
- *
- * player_open có thể mất tới 5 giây, player_close phải join thread — cả hai đều
- * CHẶN, nên không bao giờ được gọi trên GUI thread. Lớp này đẩy chúng sang một
- * QThreadPool dùng chung.
- *
- * Điểm mấu chốt: shared_ptr<Player> có deleter KHÔNG hủy tại chỗ mà đẩy việc
- * hủy sang pool. Nhờ vậy tham chiếu cuối cùng rơi ở luồng nào cũng không chặn
- * luồng đó — kể cả render thread.
- */
+/* Per-item Player ownership and read leases. PlayerManager owns asynchronous
+ * open/destroy jobs, completion delivery and application shutdown. The last
+ * shared_ptr release schedules native teardown without joining on GUI/render. */
 class PlayerHandle : public QObject {
   Q_OBJECT
 
@@ -56,13 +48,10 @@ public:
   /* Mở url mới (rỗng = đóng). Trả về ngay; kết quả báo qua stateChanged. */
   void open(const PlayerOpenRequest &request);
   void reopen();
+  void shutdown(); // GUI thread: release ownership, worker performs destruction
   void setHardwareDecode(bool enabled) { m_hardwareDecode = enabled; }
   void setDecodeMode(PlayerDecodeMode mode) { m_decodeMode = mode; }
-  void setDecodeScheduler(double swBudget, double budget, int softwareThreads) {
-    m_swBudget = swBudget; m_hwBudget = budget;
-    m_softwareThreads = softwareThreads;
-  }
-  void setSoftwareDecodeBudget(double units) { m_swBudget = units; }
+  void setSoftwareCodecThreads(int threads) { m_softwareThreads=threads; }
   void setD3D11Device(void *device) { m_d3d11Device = device; }
   void setPerformanceLog(bool enabled) { m_performanceLog = enabled; }
   /* Bật/tắt cả báo cáo lẫn bộ đếm hot-path; interval được áp dụng runtime. */
@@ -113,9 +102,7 @@ private:
   struct RuntimeConfig {
     PlayerOpenRequest request;
     PlayerDecodeMode decodeMode = PLAYER_DECODE_MODE_SOFTWARE_ONLY;
-    double swBudget = 32.0;
     int softwareThreads = 1;
-    double hwBudget = 1000.0;
     void *d3d11Device = nullptr;
     bool performanceLog = false;
   };
@@ -158,9 +145,7 @@ private:
   QString     m_fallbackReason;
   bool        m_hardwareDecode = false;
   PlayerDecodeMode m_decodeMode = PLAYER_DECODE_MODE_SOFTWARE_ONLY;
-  double m_swBudget = 32.0;
   int m_softwareThreads = 1;
-  double m_hwBudget = 1000.0;
   void       *m_d3d11Device = nullptr;
   bool        m_performanceLog = false;
   /* Cổng bật/tắt stats, process thread đọc còn GUI thread ghi -> shared_ptr

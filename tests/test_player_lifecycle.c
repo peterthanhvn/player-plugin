@@ -32,6 +32,16 @@ int main(void) {
    * a fresh/stopped instance instead of dereferencing NULL queue mutexes. */
   CHECK(player_reopen(player, NULL, 0.0) < 0);
 
+  CHECK(player_global_try_deinit() < 0);
+  player_global_request_shutdown();
+  CHECK(player_create() == NULL);
+  CHECK(player_global_try_deinit() < 0);
   player_destroy(player);
+  CHECK(player_global_try_deinit() == 0);
+  CHECK(player_global_try_deinit() == 0);
+  player = player_create(); /* a new native session is allowed */
+  CHECK(player != NULL);
+  player_destroy(player);
+  CHECK(player_global_try_deinit() == 0);
   TEST_MAIN_END();
 }

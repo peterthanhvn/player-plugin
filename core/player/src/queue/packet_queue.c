@@ -1,6 +1,57 @@
 
 #include "player_private.h"
 
+/* Find a random-access NAL in an Annex-B access unit. This is intentionally
+ * called only while overflow recovery needs a usable keyframe.
+ * H.264: IDR type 5. H.265: IRAP types 16..21 (BLA, IDR, CRA). */
+static int annexb_contains_key_nal(const uint8_t *data, size_t size,
+                                   enum AVCodecID codec_id) {
+  if (!data || size < 4)
+    return 0;
+
+  for (size_t i = 0; i + 3 < size; i++) {
+    size_t header_offset = 0;
+
+    if (i + 4 < size && data[i] == 0 && data[i + 1] == 0 &&
+        data[i + 2] == 0 && data[i + 3] == 1) {
+      header_offset = i + 4;
+    } else if (data[i] == 0 && data[i + 1] == 0 && data[i + 2] == 1) {
+      header_offset = i + 3;
+    } else {
+      continue;
+    }
+
+    if (header_offset < size) {
+      if (codec_id == AV_CODEC_ID_H264 &&
+          (data[header_offset] & 0x1f) == 5)
+        return 1;
+
+      if (codec_id == AV_CODEC_ID_HEVC && header_offset + 1 < size) {
+        int nal_type = (data[header_offset] >> 1) & 0x3f;
+        if (nal_type >= 16 && nal_type <= 21)
+          return 1;
+      }
+    }
+  }
+
+  return 0;
+}
+
+/* Promote a real random-access NAL to FFmpeg's packet key flag. The server
+ * metadata remains the fast path; payload inspection is called only while
+ * overflow recovery actually needs a keyframe. */
+static int packet_queue_detect_key(PacketQueue *q, AVPacket *pkt) {
+  if (pkt->flags & AV_PKT_FLAG_KEY)
+    return 1;
+  if (q->key_probe_codec_id == AV_CODEC_ID_NONE)
+    return 0;
+  if (!annexb_contains_key_nal(pkt->data, pkt->size,
+                               q->key_probe_codec_id))
+    return 0;
+  pkt->flags |= AV_PKT_FLAG_KEY;
+  return 1;
+}
+
 static int packet_queue_put_private(PacketQueue *q, AVPacket *pkt) {
   MyAVPacketList pkt1;
   int ret;
@@ -90,7 +141,7 @@ static int packet_queue_drop_to_last_key_locked(PacketQueue *q) {
    * decoder van giu reference cu va bao thieu ref o cac POC DUONG (do duoc
    * POC 171..203 ngay sau mot lan nhay GOP) => hinh xuoc. */
   q->pending_flush = 1;
-  av_log(NULL, AV_LOG_ERROR,
+  av_log(NULL, AV_LOG_DEBUG,
          "packet_queue_drop_to_last_key_locked: dropped %d packets, "
          "next packet is keyframe\n",
          dropped);
@@ -158,10 +209,20 @@ static int packet_queue_overflow_locked(PacketQueue *q, AVPacket *pkt) {
     }
   }
 
-  /* Resyncing: everything before the next keyframe is undecodable. */
-  if (q->need_key && !is_key)
-    return 1;
-  q->need_key = 0;
+  /* Resyncing: normally discard packets until a keyframe arrives. Do not
+   * remain stuck forever when the source does not propagate the key flag. */
+  if (q->need_key) {
+    if (!is_key)
+      is_key = packet_queue_detect_key(q, pkt);
+    if (is_key) {
+      q->need_key = 0;
+    } else if (q->need_key < VIDEOQ_MAX_KEY_WAIT_PACKETS) {
+      q->need_key++;
+      return 1;
+    } else {
+      q->need_key = 0;
+    }
+  }
 
   /* TRAN BO NHO — loi thoat cuoi cung, khong phai co che dieu khien do tre.
    * Vi nhanh du phong ben duoi khong con xoa queue, queue co the vuot cap khi
@@ -173,6 +234,8 @@ static int packet_queue_overflow_locked(PacketQueue *q, AVPacket *pkt) {
     packet_queue_flush_locked(q);
     if (q->stats)
       stats_drop_n(q->stats, STATS_DROP_QUEUE, dropped);
+    if (!is_key)
+      is_key = packet_queue_detect_key(q, pkt);
     if (!is_key) {
       q->need_key = 1;
       return 1;
@@ -199,6 +262,13 @@ static int packet_queue_overflow_locked(PacketQueue *q, AVPacket *pkt) {
 
   if (packet_queue_drop_to_last_key_locked(q) >= 0)
     return 0;
+
+  /* The latency target has been reached, but no queued packet carries usable
+   * key metadata. Probe only the current packet from this point onward. Once
+   * an IDR/IRAP arrives it is enqueued with AV_PKT_FLAG_KEY, allowing the next
+   * call to drop the old GOP without ever reaching the 300-packet hard cap. */
+  if (!is_key)
+    packet_queue_detect_key(q, pkt);
 
   /* Khong co keyframe thu 2 trong queue => KHONG lam gi ca.
    *
@@ -240,8 +310,6 @@ int packet_queue_put(PacketQueue *q, AVPacket *pkt) {
    * enqueue and the caller must not treat it as an error. */
   if (skip || ret < 0)
     {
-      av_log(NULL, AV_LOG_INFO, "packet_queue_put: skip=%d ret=%d pkt->pts=%" PRId64 " pkt->dts=%" PRId64 " pkt->size=%d\n",
-             skip, ret, pkt1->pts, pkt1->dts,q->nb_packets);
       av_packet_free(&pkt1);
     }
 
@@ -363,4 +431,24 @@ int packet_queue_get(PacketQueue *q, AVPacket *pkt, int block, int *serial) {
   }
   ffp_mutex_unlock(q->mutex);
   return ret;
+}
+
+/* Rebuilt decoder must resume from a keyframe without changing serial. */
+void packet_queue_resync_to_key(PacketQueue *q) {
+  if (!q || !q->mutex)
+    return;
+  ffp_mutex_lock(q->mutex);
+  MyAVPacketList first;
+  if (av_fifo_peek(q->pkt_list, &first, 1, 0) >= 0 &&
+      first.pkt->data && (first.pkt->flags & AV_PKT_FLAG_KEY)) {
+    q->need_key = 0;
+  } else if (packet_queue_drop_to_last_key_locked(q) < 0) {
+    MyAVPacketList packet;
+    while (av_fifo_read(q->pkt_list, &packet, 1) >= 0)
+      av_packet_free(&packet.pkt);
+    q->nb_packets = q->size = 0;
+    q->duration = 0;
+    q->need_key = 1;
+  }
+  ffp_mutex_unlock(q->mutex);
 }

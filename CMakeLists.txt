@@ -24,16 +24,16 @@ if(WIN32 AND NOT MSVC)
         "Trên Windows project này chỉ build bằng MSVC. Plugin Qt phải khớp ABI "
         "với Qt trong PySide6 (bản MSVC). Dùng: cmake -G \"Visual Studio 17 2022\" -A x64")
 endif()
-# Trên Linux/macOS, PySide6 wheel (manylinux) build bằng GCC — nguyên tắc "compiler
+# Trên Linux, PySide6 wheel (manylinux) build bằng GCC — nguyên tắc "compiler
 # phải khớp ABI với Qt của PySide6" ở đây lại đòi hỏi GCC/Clang, không phải MSVC.
 # Không ràng buộc compiler cụ thể ngoài Windows: dùng toolchain mặc định của hệ thống.
 
 # ============================================================================
-# FFmpeg — .lib (MSVC) trên Windows, .so trên Linux/macOS
+# FFmpeg — .lib (MSVC) trên Windows, .so trên Linux
 # ============================================================================
 
 set(FFMPEG_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/3rdparty/FFmpeg/install" CACHE PATH
-    "FFmpeg 7 install prefix (contains include/ and lib/)")
+    "FFmpeg 7 install prefix (contains include/ and bin/*.lib or lib/*.so)")
 set(PLAYER_RUNTIME_ROOT "C:/msys64/mingw64/bin" CACHE PATH
     "Windows-only: directory containing FFmpeg's non-system runtime DLLs")
 
@@ -77,9 +77,9 @@ target_link_libraries(ffmpeg INTERFACE
     ${AVCODEC_LIB} ${AVFORMAT_LIB} ${AVFILTER_LIB} ${AVUTIL_LIB}
     ${SWSCALE_LIB} ${SWRESAMPLE_LIB})
 
+# Resolve the complete FFmpeg runtime once. Tests, tools and the QML package
+# all use the same set, so a clean build can run ctest without manual copies.
 if(WIN32)
-    # Resolve the complete FFmpeg runtime once. Tests, tools and the QML package
-    # all use the same set, so a clean build can run ctest without manual copies.
     file(GLOB FFMPEG_RUNTIME_DLLS "${FFMPEG_ROOT}/bin/*.dll")
     set(PLAYER_SUPPORT_DLL_NAMES
         libcrypto-3-x64.dll
@@ -102,28 +102,15 @@ if(WIN32)
         list(APPEND PLAYER_SUPPORT_DLLS ${_runtime_dll})
         unset(_runtime_dll)
     endforeach()
-
-    function(player_copy_runtime target)
-        add_custom_command(TARGET ${target} POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                    ${FFMPEG_RUNTIME_DLLS} ${PLAYER_SUPPORT_DLLS}
-                    $<TARGET_FILE_DIR:${target}>
-            COMMENT "Copying FFmpeg runtime next to ${target}")
-    endfunction()
+    set(PLAYER_RUNTIME_FILES ${FFMPEG_RUNTIME_DLLS} ${PLAYER_SUPPORT_DLLS})
 else()
-    # Portable deploy: bundle FFmpeg's .so files next to each target (mirrors the
-    # Windows DLL-next-to-exe convention above) and point RPATH at $ORIGIN first.
-    # An earlier version only baked in the absolute build-machine path
-    # (${FFMPEG_ROOT}/lib) — that "works" on the machine that built it, but the
-    # installed qml/Player/ output is meant to be copied to OTHER machines (see
-    # VMS.py's SDK lookup), where /home/<builder>/... doesn't exist and every
-    # library load fails with "cannot open shared object file". $ORIGIN is
-    # resolved relative to the loading .so's own directory, so once FFmpeg's .so
-    # files are copied alongside libplayer.so/libplayerqml.so the bundle is
-    # self-contained regardless of where it's copied. The absolute path is kept
-    # as a second RPATH entry purely as a same-machine fallback for build-tree
-    # targets nothing copies runtime files next to (there are none left, but it
-    # costs nothing to keep as a safety net).
+    # Portable deploy: bundle FFmpeg's .so files next to each target (mirrors
+    # the Windows DLL-next-to-exe convention above) and point RPATH at $ORIGIN
+    # first. The installed qml/Player/ output is meant to be copied to OTHER
+    # machines, where the build machine's ${FFMPEG_ROOT}/lib doesn't exist.
+    # $ORIGIN is resolved relative to the loading .so's own directory, so once
+    # FFmpeg's .so files sit alongside libplayer.so/libplayerqml.so the bundle
+    # is self-contained. The absolute path stays as a same-machine fallback.
     file(GLOB FFMPEG_RUNTIME_SO "${FFMPEG_ROOT}/lib/*.so*")
     if(NOT FFMPEG_RUNTIME_SO)
         message(FATAL_ERROR "No FFmpeg .so files found under ${FFMPEG_ROOT}/lib")
@@ -137,15 +124,46 @@ else()
     # RPATH/RUNPATH of their own, so the classic DT_RPATH tag (searched for
     # every subsequent load in the chain, per ld.so(8)) is required instead.
     add_link_options(-Wl,--disable-new-dtags)
-
-    function(player_copy_runtime target)
-        add_custom_command(TARGET ${target} POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                    ${FFMPEG_RUNTIME_SO}
-                    $<TARGET_FILE_DIR:${target}>
-            COMMENT "Copying FFmpeg runtime next to ${target}")
-    endfunction()
+    set(PLAYER_RUNTIME_FILES ${FFMPEG_RUNTIME_SO})
 endif()
+
+function(player_copy_runtime target)
+    get_target_property(runtime_libs ${target} LINK_LIBRARIES)
+    if("player" IN_LIST runtime_libs)
+      add_custom_command(TARGET ${target} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        $<TARGET_FILE:player> $<TARGET_FILE_DIR:${target}>)
+    endif()
+
+    add_custom_command(TARGET ${target} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                ${PLAYER_RUNTIME_FILES}
+                $<TARGET_FILE_DIR:${target}>
+        COMMENT "Copying FFmpeg runtime next to ${target}")
+endfunction()
+
+# Tests that compile core sources directly need the platform's thread library
+# and, on Windows, the D3D11/PDH import libraries hw_decoder.c/gpu_probe.c use.
+if(WIN32)
+    set(PLAYER_TEST_PLATFORM_LIBS)
+    set(PLAYER_TEST_HW_LIBS dxguid pdh)
+else()
+    set(PLAYER_TEST_PLATFORM_LIBS Threads::Threads m)
+    set(PLAYER_TEST_HW_LIBS)
+endif()
+
+# test_player_lifecycle/test_player_log find player.dll and FFmpeg through PATH
+# on Windows; elsewhere RPATH already resolves libplayer.so and FFmpeg's .so.
+function(player_add_runtime_test name)
+    if(WIN32)
+        add_test(NAME ${name}
+            COMMAND ${CMAKE_COMMAND} -E env
+                "PATH=${CMAKE_BINARY_DIR}/qml/Player;${FFMPEG_ROOT}/bin;C:/msys64/mingw64/bin;$ENV{PATH}"
+                $<TARGET_FILE:${name}>)
+    else()
+        add_test(NAME ${name} COMMAND ${name})
+    endif()
+endfunction()
 
 add_subdirectory(core/player)
 
@@ -164,10 +182,7 @@ target_include_directories(test_frame_slot PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/core/player/include
     ${PLAYER_CORE_PRIVATE_INCLUDE_DIRS}
     ${CMAKE_CURRENT_SOURCE_DIR}/tests)
-target_link_libraries(test_frame_slot PRIVATE ffmpeg)
-if(NOT WIN32)
-    target_link_libraries(test_frame_slot PRIVATE Threads::Threads)
-endif()
+target_link_libraries(test_frame_slot PRIVATE ffmpeg ${PLAYER_TEST_PLATFORM_LIBS})
 add_test(NAME test_frame_slot COMMAND test_frame_slot)
 player_copy_runtime(test_frame_slot)
 
@@ -180,10 +195,7 @@ target_include_directories(test_output_scaler PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/core/player/include
     ${PLAYER_CORE_PRIVATE_INCLUDE_DIRS}
     ${CMAKE_CURRENT_SOURCE_DIR}/tests)
-target_link_libraries(test_output_scaler PRIVATE ffmpeg)
-if(NOT WIN32)
-    target_link_libraries(test_output_scaler PRIVATE Threads::Threads)
-endif()
+target_link_libraries(test_output_scaler PRIVATE ffmpeg ${PLAYER_TEST_PLATFORM_LIBS})
 add_test(NAME test_output_scaler COMMAND test_output_scaler)
 player_copy_runtime(test_output_scaler)
 
@@ -196,15 +208,13 @@ target_include_directories(test_packet_queue PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/core/player/include
     ${PLAYER_CORE_PRIVATE_INCLUDE_DIRS}
     ${CMAKE_CURRENT_SOURCE_DIR}/tests)
-target_link_libraries(test_packet_queue PRIVATE ffmpeg)
-if(NOT WIN32)
-    target_link_libraries(test_packet_queue PRIVATE Threads::Threads)
-endif()
+target_link_libraries(test_packet_queue PRIVATE ffmpeg ${PLAYER_TEST_PLATFORM_LIBS})
 add_test(NAME test_packet_queue COMMAND test_packet_queue)
 player_copy_runtime(test_packet_queue)
 
 add_executable(test_hw_decoder
     tests/test_hw_decoder.c
+    ${PLAYER_GPU_PROBE_SRC}
     ${PLAYER_HW_DECODER_SRC}
     core/player/src/decode/decode_scheduler.c
     core/player/src/platform/player_compat.c)
@@ -213,11 +223,8 @@ target_include_directories(test_hw_decoder PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/core/player/include
     ${PLAYER_CORE_PRIVATE_INCLUDE_DIRS}
     ${CMAKE_CURRENT_SOURCE_DIR}/tests)
-if(WIN32)
-    target_link_libraries(test_hw_decoder PRIVATE ffmpeg dxguid)
-else()
-    target_link_libraries(test_hw_decoder PRIVATE ffmpeg Threads::Threads)
-endif()
+target_link_libraries(test_hw_decoder PRIVATE ffmpeg
+    ${PLAYER_TEST_HW_LIBS} ${PLAYER_TEST_PLATFORM_LIBS})
 add_test(NAME test_hw_decoder COMMAND test_hw_decoder)
 player_copy_runtime(test_hw_decoder)
 
@@ -225,26 +232,14 @@ add_executable(test_player_lifecycle tests/test_player_lifecycle.c)
 target_include_directories(test_player_lifecycle PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/tests)
 target_link_libraries(test_player_lifecycle PRIVATE player)
-if(WIN32)
-    add_test(NAME test_player_lifecycle
-        COMMAND ${CMAKE_COMMAND} -E env
-            "PATH=${CMAKE_BINARY_DIR}/qml/Player;${FFMPEG_ROOT}/bin;C:/msys64/mingw64/bin;$ENV{PATH}"
-            $<TARGET_FILE:test_player_lifecycle>)
-else()
-    # RPATH (set globally above) already resolves libplayer.so and FFmpeg's
-    # .so files; no LD_LIBRARY_PATH juggling needed.
-    add_test(NAME test_player_lifecycle COMMAND test_player_lifecycle)
-endif()
+player_add_runtime_test(test_player_lifecycle)
 player_copy_runtime(test_player_lifecycle)
 
 add_executable(test_player_log tests/test_player_log.c)
 target_include_directories(test_player_log PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/tests)
 target_link_libraries(test_player_log PRIVATE player ffmpeg)
-add_test(NAME test_player_log
-    COMMAND ${CMAKE_COMMAND} -E env
-        "PATH=${CMAKE_BINARY_DIR}/qml/Player;${FFMPEG_ROOT}/bin;C:/msys64/mingw64/bin;$ENV{PATH}"
-        $<TARGET_FILE:test_player_log>)
+player_add_runtime_test(test_player_log)
 player_copy_runtime(test_player_log)
 
 add_executable(test_player_source
@@ -286,3 +281,45 @@ install(DIRECTORY python/player_plugin
 install(DIRECTORY sdk/examples DESTINATION .
     PATTERN "__pycache__" EXCLUDE)
 install(FILES sdk/README.md DESTINATION .)
+
+add_executable(test_cpu_gate tests/test_cpu_gate.c core/player/src/decode/decode_scheduler.c)
+target_include_directories(test_cpu_gate PRIVATE
+    core/player/src/decode core/player/src/platform tests)
+target_link_libraries(test_cpu_gate PRIVATE ${PLAYER_TEST_PLATFORM_LIBS})
+add_test(NAME test_cpu_gate COMMAND test_cpu_gate)
+set_tests_properties(test_cpu_gate PROPERTIES TIMEOUT 30)
+add_executable(test_load_runtime tests/test_load_runtime.c)
+target_include_directories(test_load_runtime PRIVATE core/player/src/platform)
+target_link_libraries(test_load_runtime PRIVATE player)
+player_copy_runtime(test_load_runtime)
+
+add_executable(test_load_monitor_wait tests/test_load_monitor_wait.c
+    core/player/src/decode/cpu_probe.c
+    core/player/src/platform/player_compat.c)
+target_compile_definitions(test_load_monitor_wait PRIVATE PLAYER_STATIC)
+target_include_directories(test_load_monitor_wait PRIVATE
+    core/player/include ${PLAYER_CORE_PRIVATE_INCLUDE_DIRS})
+target_link_libraries(test_load_monitor_wait PRIVATE ffmpeg ${PLAYER_TEST_PLATFORM_LIBS})
+player_copy_runtime(test_load_monitor_wait)
+add_test(NAME test_load_monitor_wait COMMAND test_load_monitor_wait)
+set_tests_properties(test_load_monitor_wait PROPERTIES TIMEOUT 15)
+
+add_executable(test_runtime_backend tests/test_runtime_backend.c)
+target_include_directories(test_runtime_backend PRIVATE core/player/src/platform)
+target_link_libraries(test_runtime_backend PRIVATE player)
+player_copy_runtime(test_runtime_backend)
+
+add_executable(test_backend_governor tests/test_backend_governor.c
+    core/player/src/decode/backend_governor.c core/player/src/decode/decode_scheduler.c)
+target_include_directories(test_backend_governor PRIVATE
+    core/player/src/decode core/player/src/platform tests)
+target_link_libraries(test_backend_governor PRIVATE ${PLAYER_TEST_PLATFORM_LIBS})
+add_test(NAME test_backend_governor COMMAND test_backend_governor)
+set_tests_properties(test_backend_governor PROPERTIES TIMEOUT 15)
+
+add_executable(test_cpu_probe tests/test_cpu_probe.c core/player/src/decode/cpu_probe.c)
+target_include_directories(test_cpu_probe PRIVATE
+    core/player/src/decode core/player/src/platform)
+target_link_libraries(test_cpu_probe PRIVATE ${PLAYER_TEST_PLATFORM_LIBS})
+add_test(NAME test_cpu_probe COMMAND test_cpu_probe)
+set_tests_properties(test_cpu_probe PROPERTIES TIMEOUT 15)

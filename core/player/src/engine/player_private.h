@@ -94,6 +94,11 @@
 /* Tran bo nho tuyet doi, phong khi fps bao sai (vd 1000fps). */
 #define VIDEOQ_MAX_PACKETS 300
 
+/* Maximum number of non-key packets discarded while waiting for a resync
+ * point. Some sources do not propagate DATA_FLAG_KEYFRAME; after this limit,
+ * resume queueing instead of remaining permanently stuck in need_key. */
+#define VIDEOQ_MAX_KEY_WAIT_PACKETS 1800
+
 /* Framedrop chi duoc phep vut khi vidclk vua duoc set trong khoang nay.
  *
  * vidclk ngoai suy theo gio thuc nhung chi duoc set lai khi mot frame that su
@@ -167,7 +172,12 @@ typedef struct PacketQueue {
    * at a time instead. Enable on video queues only: audio packets are all
    * flagged AV_PKT_FLAG_KEY, so every packet would look like a resync point. */
   int max_packets;
-  int need_key;    /* queue was emptied: skip packets until the stream resyncs */
+  /* Client video fallback: codec to inspect for an Annex-B random-access NAL
+   * only while overflow recovery needs a usable keyframe. */
+  enum AVCodecID key_probe_codec_id;
+  /* 0 = normal; > 0 = number of non-key packets skipped while waiting for a
+   * keyframe after the queue was emptied. */
+  int need_key;
   /* Bat khi vua nhay GOP: decoder phai avcodec_flush_buffers() truoc khi giai
    * ma tiep. TACH RIENG khoi q->serial co chu y — doi serial se keo theo viec
    * video_thread dung lai toan bo filter graph (1.2-1.4 giay moi lan), trong
@@ -195,6 +205,7 @@ int packet_queue_put_nullpacket(PacketQueue *q, AVPacket *pkt,
                                 int stream_index);
 int packet_queue_get(PacketQueue *q, AVPacket *pkt, int block, int *serial);
 int packet_queue_take_flush(PacketQueue *q);
+void packet_queue_resync_to_key(PacketQueue *q);
 
 /* ============================================================================
  * AUDIO PARAMS
@@ -305,7 +316,6 @@ typedef struct Decoder {
   AVRational next_pts_tb;
   FFPThread *decoder_tid;
   HwDecoder *hw_decoder;
-  double software_weight;
 } Decoder;
 
 /* Decoder functions */
@@ -451,6 +461,9 @@ struct Player {
   int64_t audio_pace_last;  /* wall-clock (us) of the last delivery */
 
   /* Video */
+  /* Atomic mailbox: 0 idle, 1 GPU, 2 CPU. Latest queued request wins. */
+  volatile long decode_switch_request;
+  volatile long hw_promotion_blocked;
   int video_stream;
   AVStream *video_st;
   PacketQueue videoq;

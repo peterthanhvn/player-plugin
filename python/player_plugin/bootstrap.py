@@ -1,50 +1,17 @@
+"""Prepare the SDK and configure QML engines without changing quit policy."""
 from __future__ import annotations
-
-import ctypes
-import json
 import os
 import platform
-from dataclasses import dataclass
 from pathlib import Path
-
-import PySide6
 from PySide6.QtCore import qVersion
+from ._package import RuntimeInfo, PlayerRuntime, _package_root, _metadata, qml_import_path
+from ._native import load_plugin
 
-_DLL_DIRECTORY_HANDLES: list[object] = []
-_PLUGIN_HANDLE: object | None = None
-_RUNTIME: PlayerRuntime | None = None
+_RUNTIME: RuntimeInfo | None = None
 
-
-@dataclass(frozen=True)
-class PlayerRuntime:
-    root: Path
-    qml_import_path: Path
-    module_path: Path
-    package_version: str
-    qt_version: str
-
-
-def _package_root() -> Path:
-    return Path(__file__).resolve().parents[2]
-
-
-def qml_import_path() -> Path:
-    return _package_root() / "qml"
-
-
-def _metadata(root: Path) -> dict[str, str]:
-    path = root / "player-plugin.json"
-    if not path.is_file():
-        raise RuntimeError(f"Player plugin metadata is missing: {path}")
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        raise RuntimeError(f"Invalid Player plugin metadata: {path}: {exc}") from exc
-
-
-def install() -> PlayerRuntime:
+def prepare() -> RuntimeInfo:
     """Prepare the native module before a QML engine imports ``Player``."""
-    global _PLUGIN_HANDLE, _RUNTIME
+    global _RUNTIME
     if _RUNTIME is not None:
         return _RUNTIME
     if platform.machine().lower() not in {"amd64", "x86_64"}:
@@ -68,54 +35,17 @@ def install() -> PlayerRuntime:
             f"{actual_qt}. Install the matching PySide6 build."
         )
 
-    if is_windows:
-        # Windows only: from Python 3.8, SetDefaultDllDirectories strips PATH from
-        # the process-wide DLL search order, and Qt loads plugins with
-        # LOAD_WITH_ALTERED_SEARCH_PATH which ignores os.add_dll_directory's list
-        # too — so the plugin's transitive DLL deps (player.dll, FFmpeg) must be
-        # preloaded explicitly before the QML engine ever touches `import Player`.
-        if not _DLL_DIRECTORY_HANDLES:
-            pyside_runtime = Path(PySide6.__file__).resolve().parent
-            _DLL_DIRECTORY_HANDLES.append(os.add_dll_directory(str(pyside_runtime)))
-            _DLL_DIRECTORY_HANDLES.append(os.add_dll_directory(str(module)))
-        if _PLUGIN_HANDLE is None:
-            try:
-                _PLUGIN_HANDLE = ctypes.WinDLL(str(plugin))
-            except OSError as exc:
-                raise RuntimeError(
-                    f"Cannot load {plugin}. A non-Qt runtime dependency is missing "
-                    f"from {module}: {exc}"
-                ) from exc
-    else:
-        # Linux/macOS: no PATH-stripping quirk to work around — RPATH baked into
-        # libplayerqml.so/libplayer.so at build time (see CMakeLists.txt) puts
-        # $ORIGIN first, so libplayer.so and FFmpeg's bundled .so files always
-        # resolve regardless of machine. Qt's own libs (Qt6Quick.so.6 etc.) are
-        # deliberately NOT bundled or in RPATH — the plugin must bind to
-        # PySide6's own Qt build, not some other copy (mixing two Qt6Core.so
-        # instances in one process corrupts global state; same reasoning as the
-        # Windows branch above). ld.so resolves an SONAME to whichever copy is
-        # already resident in the process before consulting any search path, so
-        # importing these PySide6 submodules first guarantees that: without it,
-        # loading libplayerqml.so this early (before the caller happens to have
-        # touched QtQuick/QtMultimedia itself) fails with "cannot open shared
-        # object file" for a Qt lib that is, in fact, right there in the venv.
-        import PySide6.QtGui  # noqa: F401
-        import PySide6.QtQuick  # noqa: F401
-        import PySide6.QtMultimedia  # noqa: F401
-        if _PLUGIN_HANDLE is None:
-            try:
-                _PLUGIN_HANDLE = ctypes.CDLL(str(plugin))
-            except OSError as exc:
-                raise RuntimeError(
-                    f"Cannot load {plugin}. A non-Qt runtime dependency is missing "
-                    f"from {module}: {exc}"
-                ) from exc
+    load_plugin(plugin, module)
 
-    _RUNTIME = PlayerRuntime(root, root / "qml", module,
+    _RUNTIME = RuntimeInfo(root, root / "qml", module,
                              str(metadata.get("packageVersion", "unknown")),
                              expected_qt or actual_qt)
     return _RUNTIME
+
+
+def install() -> RuntimeInfo:
+    """Compatibility alias for prepare()."""
+    return prepare()
 
 
 def configure_engine(engine: object) -> PlayerRuntime:
@@ -138,3 +68,8 @@ def configure_engine(engine: object) -> PlayerRuntime:
     if normalized_path not in configured_paths:
         add_import_path(path)
     return runtime
+
+
+
+# Compatibility imports: lifecycle helpers now live outside bootstrap.
+from .lifecycle import install_shutdown_handler, request_quit

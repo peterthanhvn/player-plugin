@@ -28,15 +28,18 @@ qt_add_qml_module(playerqml
     PLUGIN_TARGET playerqml
     OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/qml/Player
     SOURCES
-        videoitem.h     videoitem.cpp
-        planetexture.h  planetexture.cpp
-        yuvmaterial.h   yuvmaterial.cpp
-        videonode.h     videonode.cpp
-        videogeometry.h
-        softwarevideonode.h softwarevideonode.cpp
-        playerhandle.h  playerhandle.cpp
-        audiooutput.h   audiooutput.cpp
-        renderclock.h   renderclock.cpp
+        qml/videoitem.h     qml/videoitem.cpp
+        render/planetexture.h  render/planetexture.cpp
+        render/yuvmaterial.h   render/yuvmaterial.cpp
+        render/videonode.h     render/videonode.cpp
+        render/videogeometry.h
+        render/softwarevideonode.h render/softwarevideonode.cpp
+        playback/playerhandle.h  playback/playerhandle.cpp
+        runtime/playermanager.h runtime/playermanager.cpp
+        runtime/applicationshutdown.h runtime/applicationshutdown.cpp
+        api/plugin_api.h api/plugin_api.cpp
+        audio/audiooutput.h   audio/audiooutput.cpp
+        render/renderclock.h   render/renderclock.cpp
 )
 
 # PREFIX là "/" chứ không phải "/shaders": qt_add_shaders lấy đường dẫn tương
@@ -54,8 +57,13 @@ qt_add_shaders(playerqml "playerqml_shaders"
         shaders/bgra.frag
 )
 
-# `player` được link để yuvmaterial.h include được player.h (PlayerPixFmt,
+# `player` được link để render/yuvmaterial.h include được player.h (PlayerPixFmt,
 # PlayerFrameInfo). Plugin không hề biết FFmpeg tồn tại.
+# qmltyperegistrar generates an unqualified include for QML_ELEMENT headers.
+target_include_directories(playerqml PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/qml)
+
 target_link_libraries(playerqml PRIVATE Qt6::Quick Qt6::Gui Qt6::GuiPrivate Qt6::Multimedia
                                         player ffmpeg)
 
@@ -90,25 +98,15 @@ endforeach()
 # Kết quả: chỉ còn thư mục của chính plugin là chắc chắn được tra. Thiếu một DLL
 # nào đó thì Qt chỉ nói "The specified module could not be found", không cho biết
 # thiếu cái gì.
-if(WIN32)
-    add_custom_command(TARGET playerqml POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                $<TARGET_FILE:player> ${FFMPEG_RUNTIME_DLLS} ${PLAYER_SUPPORT_DLLS}
-                ${PLAYER_QML_DIR}
-        COMMENT "Copying player.dll and the FFmpeg runtime next to the QML plugin")
-else()
-    # Module QML phải TỰ ĐỦ trên Linux giống Windows: libplayer.so + toàn bộ
-    # .so của FFmpeg nằm cạnh plugin, và RPATH của playerqml trỏ $ORIGIN trước
-    # tiên (root CMakeLists.txt). Thiếu bước copy này thì bundle chỉ chạy được
-    # trên đúng máy đã build nó (RPATH rơi về fallback tuyệt đối
-    # ${FFMPEG_ROOT}/lib, vốn không tồn tại trên máy khác) — copy sang máy khác
-    # sẽ báo lỗi "cannot open shared object file" cho từng lib FFmpeg.
-    add_custom_command(TARGET playerqml POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                $<TARGET_FILE:player> ${FFMPEG_RUNTIME_SO}
-                ${PLAYER_QML_DIR}
-        COMMENT "Copying player.so and the FFmpeg runtime next to the QML plugin")
-endif()
+#
+# Linux cũng vậy: libplayer.so + toàn bộ .so của FFmpeg nằm cạnh plugin, và
+# RPATH của playerqml trỏ $ORIGIN trước tiên (root CMakeLists.txt). Thiếu bước
+# copy này thì bundle chỉ chạy được trên đúng máy đã build nó.
+add_custom_command(TARGET playerqml POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            $<TARGET_FILE:player> ${PLAYER_RUNTIME_FILES}
+            ${PLAYER_QML_DIR}
+    COMMENT "Copying the player library and the FFmpeg runtime next to the QML plugin")
 
 set(PLAYER_INSTALL_QML_DIR qml/Player)
 install(TARGETS player playerqml
@@ -118,14 +116,31 @@ install(FILES
     ${PLAYER_QML_DIR}/qmldir
     ${PLAYER_QML_DIR}/playerqml.qmltypes
     DESTINATION ${PLAYER_INSTALL_QML_DIR})
-if(WIN32)
-    install(FILES ${FFMPEG_RUNTIME_DLLS} ${PLAYER_SUPPORT_DLLS}
-        DESTINATION ${PLAYER_INSTALL_QML_DIR})
-else()
-    install(FILES ${FFMPEG_RUNTIME_SO}
-        DESTINATION ${PLAYER_INSTALL_QML_DIR})
-endif()
+install(FILES ${PLAYER_RUNTIME_FILES}
+    DESTINATION ${PLAYER_INSTALL_QML_DIR})
 
 file(GENERATE OUTPUT ${CMAKE_BINARY_DIR}/player-plugin.json CONTENT
 "{\n  \"packageVersion\": \"${PROJECT_VERSION}\",\n  \"qtVersion\": \"${Qt6_VERSION}\",\n  \"architecture\": \"x64\",\n  \"qmlUri\": \"Player\"\n}\n")
 install(FILES ${CMAKE_BINARY_DIR}/player-plugin.json DESTINATION .)
+
+add_executable(test_player_manager
+    ../tests/test_player_manager.cpp
+    runtime/playermanager.cpp runtime/playermanager.h
+    runtime/applicationshutdown.cpp runtime/applicationshutdown.h
+    playback/playerhandle.cpp playback/playerhandle.h audio/audiooutput.cpp audio/audiooutput.h)
+target_include_directories(test_player_manager PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(test_player_manager PRIVATE Qt6::Gui Qt6::Multimedia player ffmpeg)
+player_copy_runtime(test_player_manager)
+
+foreach(scenario queued inflight held handles quit window autoquit autowindow tray)
+    add_test(NAME test_player_manager_${scenario}
+        COMMAND test_player_manager ${scenario})
+    set_tests_properties(test_player_manager_${scenario} PROPERTIES
+        TIMEOUT 15
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    # Windows resolves Qt6*.dll through PATH; Linux uses the build RPATH.
+    if(WIN32)
+        set_tests_properties(test_player_manager_${scenario} PROPERTIES
+            ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+    endif()
+endforeach()

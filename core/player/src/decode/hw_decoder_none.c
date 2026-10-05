@@ -9,7 +9,10 @@
  * whenever a codec/GPU lacks D3D11VA support (see player_stream.c: a
  * hw_decoder_configure() failure in AUTO mode logs a warning and continues
  * without hwaccel; only HARDWARE_ONLY mode surfaces it as a real failure,
- * which is correct here too since hardware decode genuinely isn't available). */
+ * which is correct here too since hardware decode genuinely isn't available).
+ *
+ * No GPU slot is ever reserved and no adapter is reported, so the runtime
+ * backend governor never promotes a stream. */
 
 #include "hw_decoder.h"
 #include "player_private.h"
@@ -50,10 +53,9 @@ void hw_decoder_set_d3d11_device(HwDecoder *hw, void *device) {
 }
 
 int hw_decoder_configure(HwDecoder *hw, AVCodecContext *avctx,
-                         const AVCodec *codec, double fps) {
+                         const AVCodec *codec) {
   (void)avctx;
   (void)codec;
-  (void)fps;
   if (!hw)
     return AVERROR(EINVAL);
   hw->reason[0] = '\0';
@@ -67,6 +69,11 @@ int hw_decoder_configure(HwDecoder *hw, AVCodecContext *avctx,
 
 void hw_decoder_close(HwDecoder *hw) {
   (void)hw;
+}
+
+int hw_decoder_adapter(HwDecoder *hw) {
+  (void)hw;
+  return -1;
 }
 
 int hw_decoder_resolve_frame(HwDecoder *hw, AVFrame *frame,
@@ -104,6 +111,8 @@ size_t hw_decoder_fallback_reason(HwDecoder *hw, char *buffer,
   return length;
 }
 
+/* config.hwaccel stays unset: "d3d11va" is the only value hw_decoder.c
+ * stores there, and it has no meaning on this platform. */
 void player_set_hardware_decode(Player *player, int enabled) {
   if (!player)
     return;
@@ -117,14 +126,6 @@ void player_set_decode_mode(Player *player, PlayerDecodeMode mode) {
       mode > PLAYER_DECODE_MODE_SOFTWARE_ONLY) return;
   player->config.decode_mode = mode;
   hw_decoder_set_mode(player->hw_decoder, mode);
-}
-
-void player_configure_decode_scheduler(double sw, double budget) {
-  decode_scheduler_configure(sw, budget);
-}
-
-void player_set_software_decode_budget(double budget_units) {
-  decode_scheduler_configure(budget_units, -1.0);
 }
 
 void player_set_d3d11_device(Player *player, void *device) {
@@ -154,4 +155,15 @@ size_t player_get_fallback_reason(Player *player, char *buffer,
                                   size_t buffer_size) {
   return hw_decoder_fallback_reason(player ? player->hw_decoder : NULL,
                                     buffer, buffer_size);
+}
+
+/* Same argument checks as hw_decoder.c. A software request is already
+ * satisfied, so nothing is queued for video_thread. */
+int player_request_decode_backend(Player *player, int use_hardware) {
+  if (!player) return AVERROR(EINVAL);
+  if (player->video_stream < 0) return AVERROR(EAGAIN);
+  if (use_hardware && player->config.decode_mode == PLAYER_DECODE_MODE_SOFTWARE_ONLY)
+    return AVERROR(EPERM);
+  if (use_hardware) return AVERROR(ENOTSUP);
+  return 0;
 }

@@ -59,6 +59,11 @@ static int build_format_ctx(Player *is, DescribeStreamInfo *v,
   is->ic           = ic;
   is->video_stream = vst->index; /* 0 */
   is->audio_stream = -1;
+  is->videoq.key_probe_codec_id =
+      (vst->codecpar->codec_id == AV_CODEC_ID_H264 ||
+       vst->codecpar->codec_id == AV_CODEC_ID_HEVC)
+          ? vst->codecpar->codec_id
+          : AV_CODEC_ID_NONE;
 
   /* ---- audio stream (optional) ---- */
   if (a && a->codec_id > 0 && a->sample_rate > 0) {
@@ -217,7 +222,7 @@ static void on_client_data(void *user_data, int32_t stream_index, int64_t pts,
       last_qlog = now;
       int64_t tmp = av_gettime();
       int64_t age_ms = (av_gettime() - recv_ts) / 1000;
-      av_log(NULL, AV_LOG_INFO,
+      av_log(NULL, AV_LOG_DEBUG,
              "[PKT] url=%s videoq=%d pkts/%dKB  audioq=%d pkts/%dKB  pictq=%d/%d\n",
              is->filename,
              is->videoq.nb_packets, (int)(is->videoq.size / 1024),

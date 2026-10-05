@@ -11,16 +11,19 @@ set(PLAYER_CORE_PRIVATE_INCLUDE_DIRS
     ${PLAYER_CORE_DIR}/src/platform
     ${PLAYER_CORE_DIR}/src/third_party/cjson)
 
-# hw_decoder.c is D3D11VA — links libavutil/hwcontext_d3d11va.h and the D3D11/
-# D3D10.1 COM APIs directly, none of which exist outside Windows. hw_decoder_none.c
-# implements the same hw_decoder.h contract and always reports "not supported",
-# so the engine's existing AUTO-mode fallback takes it straight to software decode.
+# hw_decoder.c is D3D11VA and gpu_probe.c samples DXGI/PDH — both use COM
+# APIs that exist only on Windows. The *_none.c files implement the same
+# headers and always report "not supported", so the engine's existing
+# AUTO-mode fallback takes every stream straight to software decode.
 if(WIN32)
     set(PLAYER_HW_DECODER_SRC ${PLAYER_CORE_DIR}/src/decode/hw_decoder.c)
+    set(PLAYER_GPU_PROBE_SRC ${PLAYER_CORE_DIR}/src/decode/gpu_probe.c)
 else()
     set(PLAYER_HW_DECODER_SRC ${PLAYER_CORE_DIR}/src/decode/hw_decoder_none.c)
+    set(PLAYER_GPU_PROBE_SRC ${PLAYER_CORE_DIR}/src/decode/gpu_probe_none.c)
 endif()
 set(PLAYER_HW_DECODER_SRC ${PLAYER_HW_DECODER_SRC} PARENT_SCOPE)
+set(PLAYER_GPU_PROBE_SRC ${PLAYER_GPU_PROBE_SRC} PARENT_SCOPE)
 
 add_library(player SHARED
     src/engine/player.c
@@ -41,6 +44,10 @@ add_library(player SHARED
     src/output/frame_slot.c
     src/output/output_scaler.c
     src/decode/decoder.c
+    src/decode/load_monitor.c
+    src/decode/cpu_probe.c
+    src/decode/backend_governor.c
+    ${PLAYER_GPU_PROBE_SRC}
     src/decode/decode_scheduler.c
     ${PLAYER_HW_DECODER_SRC}
     src/platform/player_compat.c
@@ -61,10 +68,10 @@ target_include_directories(player
         $<INSTALL_INTERFACE:include>
     PRIVATE ${PLAYER_CORE_PRIVATE_INCLUDE_DIRS})
 if(WIN32)
-    target_link_libraries(player PRIVATE ffmpeg ws2_32 bcrypt dxguid)
+    target_link_libraries(player PRIVATE ffmpeg ws2_32 bcrypt dxguid pdh)
 else()
     find_package(Threads REQUIRED)
-    target_link_libraries(player PRIVATE ffmpeg Threads::Threads)
+    target_link_libraries(player PRIVATE ffmpeg Threads::Threads m ${CMAKE_DL_LIBS})
 endif()
 
 install(FILES

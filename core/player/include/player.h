@@ -6,7 +6,6 @@
 extern "C" {
 #endif
 
-#include <stddef.h>
 #include <stdint.h>
 #include <stddef.h>
 #include "player_types.h"
@@ -69,6 +68,13 @@ PLAYER_API int player_global_init(void);
  * Cleanup library resources (call once at shutdown)
  */
 PLAYER_API void player_global_deinit(void);
+/* Phase one: reject new creation and backend migrations; existing owners must
+ * stop/destroy their Players. Does not join threads or free live Players. */
+PLAYER_API void player_global_request_shutdown(void);
+/* Phase two: 0 after teardown, negative EBUSY while native Players (including
+ * create/destroy in flight) remain. May block on monitor/driver joins: use a
+ * worker. The legacy void deinit also refuses teardown when Players remain. */
+PLAYER_API int player_global_try_deinit(void);
 
 /**
  * Set FFmpeg log verbosity level.
@@ -171,9 +177,11 @@ PLAYER_API void player_destroy(Player *player);
 
 PLAYER_API void player_set_hardware_decode(Player *player, int enabled);
 PLAYER_API void player_set_decode_mode(Player *player, PlayerDecodeMode mode);
-PLAYER_API void player_configure_decode_scheduler(
-    double software_budget_units, double hardware_mpixels_per_second);
-PLAYER_API void player_set_software_decode_budget(double budget_units);
+/* Queue a runtime backend request: nonzero = GPU, zero = CPU.
+ * Returns 0 when queued, not when completed; inspect player_get_decode_backend.
+ * GPU admission still obeys the process-wide four-slot cap. Caller must keep
+ * Player alive and serialize open/close/config changes with this request. */
+PLAYER_API int player_request_decode_backend(Player *player, int use_hardware);
 PLAYER_API void player_set_d3d11_device(Player *player, void *device);
 PLAYER_API void player_set_performance_log(Player *player, int enabled);
 PLAYER_API int player_is_hardware_decode_active(Player *player);

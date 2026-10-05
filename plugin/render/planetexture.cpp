@@ -1,4 +1,4 @@
-#include "planetexture.h"
+#include "render/planetexture.h"
 
 #include "player.h"
 

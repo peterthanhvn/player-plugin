@@ -4,7 +4,7 @@
 #include <QSGMaterial>
 #include <QSGMaterialShader>
 
-#include "planetexture.h"
+#include "render/planetexture.h"
 #include "player.h"
 
 /*

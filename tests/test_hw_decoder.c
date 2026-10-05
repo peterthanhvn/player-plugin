@@ -25,9 +25,7 @@ static void test_sticky_runtime_fallback(void) {
   CHECK(hw != NULL);
   hw_decoder_set_mode(hw, PLAYER_DECODE_MODE_AUTO);
 
-  const double cost = 640.0 * 360.0 * 30.0 / 1000000.0;
-  decode_scheduler_configure(32.0, cost);
-  CHECK(hw_decoder_configure(hw, context, codec, 30.0) == 0);
+  CHECK(hw_decoder_configure(hw, context, codec) == 0);
   CHECK(context->get_format != NULL);
 
   const enum AVPixelFormat first_choices[] = {
@@ -47,8 +45,8 @@ static void test_sticky_runtime_fallback(void) {
   CHECK(hw_decoder_backend(hw) == PLAYER_DECODE_SOFTWARE);
 
   /* Runtime fallback released the hardware admission exactly once. */
-  CHECK(decode_scheduler_reserve_hardware(cost) == 1);
-  decode_scheduler_release_hardware(cost);
+  CHECK(decode_scheduler_reserve_gpu_slot() == 1);
+  decode_scheduler_release_gpu_slot();
 
   hw_decoder_destroy(hw);
   avcodec_free_context(&context);
@@ -56,20 +54,15 @@ static void test_sticky_runtime_fallback(void) {
 #endif
 
 int main(void) {
-  decode_scheduler_configure(32.0, 1000.0);
-  CHECK(decode_scheduler_software_weight(3840, 2160, 30.0) > 7.99);
-  CHECK(decode_scheduler_software_weight(1920, 1080, 30.0) > 1.99);
-  CHECK(decode_scheduler_software_weight(640, 360, 15.0) == 0.25);
-  const double four_k_30 = 3840.0 * 2160.0 * 30.0 / 1000000.0;
-  CHECK(decode_scheduler_reserve_hardware(four_k_30) == 1);
-  CHECK(decode_scheduler_reserve_hardware(four_k_30) == 1);
-  CHECK(decode_scheduler_reserve_hardware(four_k_30) == 1);
-  CHECK(decode_scheduler_reserve_hardware(four_k_30) == 1);
-  CHECK(decode_scheduler_reserve_hardware(four_k_30) == 0);
-  decode_scheduler_release_hardware(four_k_30);
-  CHECK(decode_scheduler_reserve_hardware(four_k_30) == 1);
+  CHECK(decode_scheduler_reserve_gpu_slot() == 1);
+  CHECK(decode_scheduler_reserve_gpu_slot() == 1);
+  CHECK(decode_scheduler_reserve_gpu_slot() == 1);
+  CHECK(decode_scheduler_reserve_gpu_slot() == 1);
+  CHECK(decode_scheduler_reserve_gpu_slot() == 0);
+  decode_scheduler_release_gpu_slot();
+  CHECK(decode_scheduler_reserve_gpu_slot() == 1);
   for (int i = 0; i < 4; ++i)
-    decode_scheduler_release_hardware(four_k_30);
+    decode_scheduler_release_gpu_slot();
 
   HwDecoder *hw = hw_decoder_create();
   CHECK(hw != NULL);

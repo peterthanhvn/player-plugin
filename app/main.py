@@ -9,25 +9,17 @@ Sửa danh sách camera trong app/cameras.json.
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-# Repo layout is lib_3rdparty/source/player-plugin (this source tree) with the
-# installed SDK as a sibling of `source/`, at lib_3rdparty/player-plugin — i.e.
-# two levels up from ROOT, not one. `cmake --install` writes it either flat or
-# split by platform (windows/linux), matching build.sh/build.ps1's default
-# --install-prefix and VMS.py's own SDK lookup.
-PLAYER_PLUGIN_DIR = ROOT.parent.parent / "player-plugin"
-_PLATFORM_DIR = "windows" if sys.platform == "win32" else "linux"
-SDK_PYTHON_DIR = PLAYER_PLUGIN_DIR / _PLATFORM_DIR / "python"
-if not SDK_PYTHON_DIR.is_dir():
-    SDK_PYTHON_DIR = PLAYER_PLUGIN_DIR / "python"  # flat install, no platform split
+PLAYER_PLUGIN_DIR = Path(os.environ.get("PLAYER_PLUGIN_ROOT", str(ROOT.parent / "player-plugin")))
+SDK_PYTHON_DIR = PLAYER_PLUGIN_DIR / "python"
 if not SDK_PYTHON_DIR.is_dir():
     raise RuntimeError(
         f"Player SDK is not installed at {PLAYER_PLUGIN_DIR}. "
-        "Run cmake --install (see scripts/build_*.sh) to produce "
-        f"{PLAYER_PLUGIN_DIR}/{_PLATFORM_DIR}/ or {PLAYER_PLUGIN_DIR}/python/."
+        "Copy/install the complete player-plugin package next to player-sample."
     )
 sys.path.insert(0, str(SDK_PYTHON_DIR))
 
@@ -50,6 +42,7 @@ from PySide6.QtWidgets import (
 from bridge import GridBridge
 from camera_tree import CAMERA_MIME, CameraTree, load_cameras
 from player_plugin import configure_engine
+from player_plugin import logging as player_logging
 from qmlsupport import configure_diagnostics
 
 QML_FILE = ROOT / "app" / "qml" / "Grid.qml"
@@ -112,6 +105,10 @@ class GridView(QQuickWidget):
 
 
 class MainWindow(QMainWindow):
+    def closeEvent(self, event):
+        event.accept()
+        QTimer.singleShot(0, QApplication.instance().quit)
+
     def __init__(self, cameras: list[dict]):
         super().__init__()
         self.setWindowTitle("Multi-Camera Demo")
@@ -132,6 +129,8 @@ class MainWindow(QMainWindow):
         # `bridge` ngay lúc dựng cây đối tượng.
         self.view.rootContext().setContextProperty("bridge", self.bridge)
         configure_engine(self.view.engine())
+        if os.environ.get("PLAYER_PLUGIN_ROOT"):
+            player_logging.set_console_enabled(True)
         self.view.setResizeMode(QQuickWidget.ResizeMode.SizeRootObjectToView)
         self.view.setSource(QUrl.fromLocalFile(str(QML_FILE)))
 

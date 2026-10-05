@@ -7,7 +7,7 @@
 
 #include <atomic>
 
-#include "playerhandle.h"
+#include "playback/playerhandle.h"
 
 class VideoItem : public QQuickItem {
   Q_OBJECT
@@ -40,8 +40,6 @@ class VideoItem : public QQuickItem {
   Q_PROPERTY(bool muted READ muted WRITE setMuted NOTIFY mutedChanged)
   Q_PROPERTY(int aspectRatioMode READ aspectRatioMode WRITE setAspectRatioMode NOTIFY aspectRatioModeChanged)
   Q_PROPERTY(int maxRenderFps READ maxRenderFps WRITE setMaxRenderFps NOTIFY maxRenderFpsChanged)
-  Q_PROPERTY(double softwareDecodeBudgetUnits READ softwareDecodeBudgetUnits
-             WRITE setSoftwareDecodeBudgetUnits NOTIFY softwareDecodeBudgetUnitsChanged)
   Q_PROPERTY(int playerState READ playerState NOTIFY playerStateChanged)
   Q_PROPERTY(bool statsEnabled READ statsEnabled WRITE setStatsEnabled NOTIFY statsEnabledChanged)
   Q_PROPERTY(int statsIntervalMs READ statsIntervalMs WRITE setStatsIntervalMs NOTIFY statsIntervalMsChanged)
@@ -99,8 +97,6 @@ public:
 
   int  maxRenderFps() const { return m_maxRenderFps; }
   void setMaxRenderFps(int fps);
-  double softwareDecodeBudgetUnits() const { return m_softwareDecodeBudgetUnits; }
-  void setSoftwareDecodeBudgetUnits(double units);
 
   /* Giá trị thô của PlayerState (player.h). Việc map sang CameraState của iVMS là
    * logic nghiệp vụ, nằm ở Python — plugin không nên biết. */
@@ -147,7 +143,6 @@ signals:
   void mutedChanged();
   void aspectRatioModeChanged();
   void maxRenderFpsChanged();
-  void softwareDecodeBudgetUnitsChanged();
   /* Signal THƯỜNG, cố ý không phải NOTIFY của property nào: khi một signal làm
    * NOTIFY, QML chỉ expose handler theo tên PROPERTY (on<Property>Changed), nên
    * onContentBoundsChanged sẽ biến mất. Giữ 4 tham số để khớp chữ ký mà
@@ -230,7 +225,6 @@ private:
   /* Auto = giữ tỉ lệ nguồn, tương đương PreserveAspectFit cũ -> demo không đổi hành vi. */
   int          m_aspectRatioMode = Auto;
   int          m_maxRenderFps = 30;
-  double       m_softwareDecodeBudgetUnits = 32.0;
 
   int    m_sourceWidth = 0, m_sourceHeight = 0;
   double m_fps = 0.0;
