@@ -5,33 +5,33 @@
 #include "backend_governor.h"
 #include "cpu_probe.h"
 #include "load_control_config.h"
-#include <windows.h>
+#include "player_sync.h"
 /* Lifecycle serialization is separate from the worker's wait predicate. */
-static SRWLOCK lifecycle_lock = SRWLOCK_INIT;
-static SRWLOCK wait_lock = SRWLOCK_INIT;
-static CONDITION_VARIABLE wake = CONDITION_VARIABLE_INIT;
+static PlayerLock lifecycle_lock = PLAYER_LOCK_INIT;
+static PlayerLock wait_lock = PLAYER_LOCK_INIT;
+static PlayerCond wake = PLAYER_COND_INIT;
 static FFPThread *thread;
 static int stop = 1; /* protected by wait_lock */
 static int run(void *arg) {
   (void)arg;
   CpuProbe cpu_probe={0};
-  ULONGLONG log_deadline=GetTickCount64()+LOAD_LOG_INTERVAL_MS;
-  ULONGLONG deadline = GetTickCount64() + LOAD_SAMPLE_INTERVAL_MS;
-  AcquireSRWLockExclusive(&wait_lock);
+  int64_t log_deadline=player_tick_ms()+LOAD_LOG_INTERVAL_MS;
+  int64_t deadline = player_tick_ms() + LOAD_SAMPLE_INTERVAL_MS;
+  player_lock(&wait_lock);
   while (!stop) {
-    ULONGLONG now = GetTickCount64();
+    int64_t now = player_tick_ms();
     while (!stop && now < deadline) {
-      SleepConditionVariableSRW(&wake, &wait_lock, (DWORD)(deadline - now), 0);
-      now = GetTickCount64(); /* recheck after timeout or spurious wake */
+      player_cond_wait_ms(&wake, &wait_lock, (uint32_t)(deadline - now));
+      now = player_tick_ms(); /* recheck after timeout or spurious wake */
     }
     if (stop) break;
-    ReleaseSRWLockExclusive(&wait_lock);
+    player_unlock(&wait_lock);
     /* Never hold the wait lock across CPU, PDH, DXGI or logging calls. */
     CpuSample cpu={0};
     cpu_probe_poll(&cpu_probe,&cpu);
     decode_scheduler_cpu_sample(cpu.system_pct,cpu.valid);
     gpu_probe_poll();
-    int log_due=GetTickCount64()>=log_deadline;
+    int log_due=player_tick_ms()>=log_deadline;
     if (log_due) {
       int used,waiting,cap,delay,slots,maxslots;
       decode_scheduler_stats(&used,&waiting,&cap,&delay);
@@ -44,40 +44,40 @@ static int run(void *arg) {
     for (int adapter=0;adapter<LOAD_GPU_MAX_ADAPTERS;++adapter) {
       GpuSample gpu={0};
       if (!gpu_probe_get(adapter,&gpu)) break;
-      backend_governor_sample(adapter,&gpu,(int64_t)GetTickCount64());
+      backend_governor_sample(adapter,&gpu,player_tick_ms());
       if (log_due) av_log(NULL,AV_LOG_INFO,
         "[load-control] adapter=%d probe=%s decode=%.1f render=%.1f mem=%.0f/%.0f\n",
         adapter,gpu.valid?"valid":"unknown",gpu.decode_pct,gpu.render_pct,
         gpu.used_mib,gpu.budget_mib);
     }
-    if (log_due) log_deadline=GetTickCount64()+LOAD_LOG_INTERVAL_MS;
-    AcquireSRWLockExclusive(&wait_lock);
-    now = GetTickCount64();
+    if (log_due) log_deadline=player_tick_ms()+LOAD_LOG_INTERVAL_MS;
+    player_lock(&wait_lock);
+    now = player_tick_ms();
     /* Advance on the original cadence, skipping every expired deadline. */
     deadline += ((now - deadline) / LOAD_SAMPLE_INTERVAL_MS + 1) * LOAD_SAMPLE_INTERVAL_MS;
   }
-  ReleaseSRWLockExclusive(&wait_lock);
+  player_unlock(&wait_lock);
   return 0;
 }
 void load_monitor_start(void) {
-  AcquireSRWLockExclusive(&lifecycle_lock);
+  player_lock(&lifecycle_lock);
   if (!thread) {
-    AcquireSRWLockExclusive(&wait_lock);
+    player_lock(&wait_lock);
     stop = 0;
     decode_scheduler_cpu_sample(0,0);
     thread = ffp_thread_create(run,"decode-load",NULL);
     if (!thread) stop = 1;
-    ReleaseSRWLockExclusive(&wait_lock);
+    player_unlock(&wait_lock);
   }
-  ReleaseSRWLockExclusive(&lifecycle_lock);
+  player_unlock(&lifecycle_lock);
 }
 void load_monitor_stop(void) {
   av_log(NULL,AV_LOG_INFO,"[load-control] stop requested\n");
-  AcquireSRWLockExclusive(&lifecycle_lock);
-  AcquireSRWLockExclusive(&wait_lock);
+  player_lock(&lifecycle_lock);
+  player_lock(&wait_lock);
   stop = 1;
-  WakeAllConditionVariable(&wake);
-  ReleaseSRWLockExclusive(&wait_lock);
+  player_cond_wake_all(&wake);
+  player_unlock(&wait_lock);
   /* Worker never takes lifecycle_lock; concurrent starts/stops wait here. */
   if (thread) ffp_thread_wait(thread,NULL);
   thread = NULL;
@@ -85,5 +85,5 @@ void load_monitor_stop(void) {
   backend_governor_reset();
   gpu_probe_shutdown();
   decode_scheduler_cpu_sample(0,0);
-  ReleaseSRWLockExclusive(&lifecycle_lock);
+  player_unlock(&lifecycle_lock);
 }

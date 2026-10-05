@@ -1,4 +1,4 @@
-#include <windows.h>
+#include "player_sync.h"
 
 #include "player_private.h"
 #include "player_url.h"
@@ -228,7 +228,7 @@ int player_switch_video_decoder(Player *is, int use_hardware) {
    * noi thuc thi: yeu cau co the duoc dat luc co chan chua bat, roi co duoc
    * bat ngay sau do (luc xac nhan get_format), va video_thread van nuot yeu
    * cau cu - dung lai ca decoder cho mot lan chac chan hong. */
-  if (use_hardware && InterlockedCompareExchange(&is->hw_promotion_blocked,0,0))
+  if (use_hardware && player_atomic_load(&is->hw_promotion_blocked))
     return AVERROR(ENOTSUP);
 
   const AVCodec *codec =

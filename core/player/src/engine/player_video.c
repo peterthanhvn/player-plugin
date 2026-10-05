@@ -1,4 +1,4 @@
-#include <windows.h>
+#include "player_sync.h"
 #include "player_stream.h"
 
 
@@ -723,7 +723,7 @@ static void lower_own_priority(void) {
 
 int video_thread(void *arg) {
   Player *is = arg;
-  InterlockedExchange(&is->decode_switch_request,0);
+  player_atomic_exchange(&is->decode_switch_request,0);
   BackendParticipant participant = {0};
   int switch_wait_logged = 0;
   AVFrame *frame = av_frame_alloc();
@@ -751,10 +751,10 @@ int video_thread(void *arg) {
 
     /* All switches, including explicit ABI requests, share one global owner.
      * No monitor thread retains a Player pointer or rebuilds a codec. */
-    int64_t now = (int64_t)GetTickCount64();
-    LONG manual = 0;
+    int64_t now = player_tick_ms();
+    long manual = 0;
     if (!participant.target)
-      manual = InterlockedExchange(&is->decode_switch_request,0);
+      manual = player_atomic_exchange(&is->decode_switch_request,0);
     int hardware = hw_decoder_backend(is->hw_decoder) != PLAYER_DECODE_SOFTWARE;
     /* Conservative trial estimate: 32 surfaces at four bytes per pixel.
      * Actual driver allocation is checked again through measured DXGI usage. */
@@ -763,9 +763,9 @@ int video_thread(void *arg) {
     int request = participant.target ? 0 : backend_governor_claim(
         &participant,hw_decoder_adapter(is->hw_decoder),hardware,
         is->config.decode_mode == PLAYER_DECODE_MODE_AUTO,
-        InterlockedCompareExchange(&is->hw_promotion_blocked,0,0),manual,now);
+        player_atomic_load(&is->hw_promotion_blocked),manual,now);
     if (manual && !request)
-      InterlockedCompareExchange(&is->decode_switch_request,manual,0);
+      player_atomic_cas(&is->decode_switch_request,manual,0);
     if (request) {
       int want_hardware = request == 1;
       /* Only automatic admission can exceed the four initial slots. */
@@ -780,8 +780,8 @@ int video_thread(void *arg) {
       if (result < 0) {
         if (want_hardware && result != AVERROR(ENOSPC) &&
             result != AVERROR(EAGAIN) && result != AVERROR(EPERM))
-          InterlockedExchange(&is->hw_promotion_blocked,1);
-        backend_governor_finish(&participant,hardware,0,(int64_t)GetTickCount64());
+          player_atomic_exchange(&is->hw_promotion_blocked,1);
+        backend_governor_finish(&participant,hardware,0,player_tick_ms());
       }
     }
     /* A timeout is diagnostic only: never free the global token while this
@@ -798,12 +798,12 @@ int video_thread(void *arg) {
       goto the_end;
     if (!ret)
       continue;
-    participant.last_frame=(int64_t)GetTickCount64();
+    participant.last_frame=player_tick_ms();
     if (participant.target) {
       hardware=hw_decoder_backend(is->hw_decoder) != PLAYER_DECODE_SOFTWARE;
       int success=hardware == (participant.target==1);
       if (!success && participant.target==1)
-        InterlockedExchange(&is->hw_promotion_blocked,1);
+        player_atomic_exchange(&is->hw_promotion_blocked,1);
       av_log(NULL,AV_LOG_INFO,
           "[gpu-governor] confirmed player=%p target=%s actual=%s success=%d elapsed_ms=%lld\n",
           (void *)is,participant.target==1 ? "GPU" : "CPU",
@@ -940,7 +940,7 @@ int video_thread(void *arg) {
       goto the_end;
   }
 the_end:
-  backend_governor_leave(&participant,(int64_t)GetTickCount64());
+  backend_governor_leave(&participant,player_tick_ms());
   avfilter_graph_free(&graph);
   av_frame_free(&frame);
   return 0;

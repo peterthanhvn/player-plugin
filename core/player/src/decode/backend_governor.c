@@ -1,7 +1,7 @@
 #include "backend_governor.h"
 #include "decode_scheduler.h"
 #include "load_control_config.h"
-#include <windows.h>
+#include "player_sync.h"
 #include <math.h>
 #include <string.h>
 typedef struct Load {
@@ -10,7 +10,7 @@ typedef struct Load {
     int64_t sampled, healthy, decode_hot, memory_hot;
     int up, down, block_open;
 } Load;
-static SRWLOCK lock = SRWLOCK_INIT;
+static PlayerLock lock = PLAYER_LOCK_INIT;
 static Load loads[LOAD_GPU_MAX_ADAPTERS];
 static BackendParticipant *owner;
 static int stopping;
@@ -23,7 +23,7 @@ static void admission(void) {
 }
 void backend_governor_sample(int adapter,const GpuSample *s,int64_t now) {
     if(adapter<0 || adapter>=LOAD_GPU_MAX_ADAPTERS) return;
-    AcquireSRWLockExclusive(&lock);
+    player_lock(&lock);
     Load *l=&loads[adapter];
     int valid=s->valid && s->at_ms>0 && s->at_ms<=now && now-s->at_ms<=GPU_SAMPLE_MAX_AGE_MS &&
         isfinite(s->decode_pct) && s->decode_pct>=0 && s->decode_pct<=100 &&
@@ -58,12 +58,12 @@ void backend_governor_sample(int adapter,const GpuSample *s,int64_t now) {
             s->render_pct>=GPU_PROMOTE_RENDER_INSTANT_PCT || ratio>=GPU_PROMOTE_MEMORY_RATIO;
     }
     admission();
-    ReleaseSRWLockExclusive(&lock);
+    player_unlock(&lock);
 }
 int backend_governor_claim(BackendParticipant *p,int adapter,int hardware,
                           int eligible,int blocked,int manual,int64_t now) {
     int target=0;
-    AcquireSRWLockExclusive(&lock);
+    player_lock(&lock);
     if(!stopping && !owner && !p->target) {
         if(manual) target=manual;
         else if(eligible && adapter>=0 && adapter<LOAD_GPU_MAX_ADAPTERS) {
@@ -85,12 +85,12 @@ int backend_governor_claim(BackendParticipant *p,int adapter,int hardware,
             admission();
         }
     }
-    ReleaseSRWLockExclusive(&lock);
+    player_unlock(&lock);
     return target;
 }
 void backend_governor_finish(BackendParticipant *p,int hardware,int success,
                             int64_t now) {
-    AcquireSRWLockExclusive(&lock);
+    player_lock(&lock);
     if(owner==p) {
         /* Failed attempts back off; successful demotions must not bounce up.
          * Successful promotions remain immediately eligible for protection. */
@@ -99,21 +99,21 @@ void backend_governor_finish(BackendParticipant *p,int hardware,int success,
         owner=NULL; p->target=0;
         admission();
     }
-    ReleaseSRWLockExclusive(&lock);
+    player_unlock(&lock);
 }
 void backend_governor_leave(BackendParticipant *p,int64_t now) {
     backend_governor_finish(p,0,0,now);
 }
 void backend_governor_set_stopping(void) {
-    AcquireSRWLockExclusive(&lock);
+    player_lock(&lock);
     stopping=1;
     admission();
-    ReleaseSRWLockExclusive(&lock);
+    player_unlock(&lock);
 }
 void backend_governor_reset(void) {
-    AcquireSRWLockExclusive(&lock);
+    player_lock(&lock);
     /* Called only after all video owners have been joined. */
     memset(loads,0,sizeof(loads)); stopping=0; owner=NULL; completed=promote_after=0;
     admission();
-    ReleaseSRWLockExclusive(&lock);
+    player_unlock(&lock);
 }

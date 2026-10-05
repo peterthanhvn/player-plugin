@@ -240,6 +240,6 @@ fi
 echo
 [ "$RUN_TESTS" -eq 1 ] || note "Chạy test:  ctest --test-dir $BUILD --output-on-failure"
 if [ "$NO_PLUGIN" -eq 0 ]; then
-    note "Chạy app:   python3 app/main.py"
+    note "Chạy app:   PLAYER_PLUGIN_ROOT=\"$INSTALL_PREFIX\" python3 app/main.py"
     note "Chẩn đoán:  python3 app/harness.py   (sửa URLS ở đầu file)"
 fi

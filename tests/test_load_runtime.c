@@ -1,7 +1,7 @@
 /* Optional local-file/camera integration: continuing output is required.
  * hardware_observed=0 is explicitly not a GPU validation. */
 #include "player.h"
-#include <windows.h>
+#include "player_sync.h"
 #include <stdio.h>
 #include <stdlib.h>
 int main(int argc, char **argv) {
@@ -22,8 +22,8 @@ int main(int argc, char **argv) {
             failures++; goto cleanup;
         }
     }
-    ULONGLONG start=GetTickCount64(), report=start;
-    while (GetTickCount64()-start < (ULONGLONG)seconds*1000) {
+    int64_t start=player_tick_ms(), report=start;
+    while (player_tick_ms()-start < (int64_t)seconds*1000) {
         for (int i = 0; i < 6; ++i) {
             PlayerFrame *f = NULL;
             if (player_acquire_frame(p[i], seq[i], &f)) {
@@ -32,8 +32,8 @@ int main(int argc, char **argv) {
                 player_frame_release(f);
             }
         }
-        if (GetTickCount64()-report >= 5000) {
-            report=GetTickCount64();
+        if (player_tick_ms()-report >= 5000) {
+            report=player_tick_ms();
             int hardware=0;
             for (int i = 0; i < 6; ++i) {
                 int hw=player_is_hardware_decode_active(p[i]);
@@ -47,7 +47,7 @@ int main(int argc, char **argv) {
             if(hardware>4) ++failures;
             fflush(stdout);
         }
-        Sleep(10);
+        player_sleep_ms(10);
     }
 cleanup:
     for (int i = 0; i < 6; ++i) if (p[i]) player_destroy(p[i]);

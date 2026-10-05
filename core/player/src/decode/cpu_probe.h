@@ -10,7 +10,7 @@ typedef struct CpuSample {
 typedef struct CpuCounters {
     int valid, process_valid;
     int64_t at_ms;
-    uint64_t idle, total, process; /* Windows FILETIME units */
+    uint64_t idle, total, process; /* FILETIME units on Windows, jiffies on Linux */
 } CpuCounters;
 typedef struct CpuProbe {
     CpuCounters previous;

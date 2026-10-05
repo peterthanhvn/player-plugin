@@ -1,16 +1,16 @@
 #include "decode_scheduler.h"
-#include <windows.h>
+#include "test_thread.h"
 #include <stdio.h>
 static int failures;
 #define CHECK(x) do { if(!(x)) { printf("FAIL line %d: %s\n",__LINE__,#x); ++failures; } } while(0)
 static volatile int abort_wait;
-static volatile LONG result=99;
-static DWORD WINAPI worker(void *unused) {
-  (void)unused;
+static volatile long result=99;
+TEST_THREAD_FN(worker) {
+  (void)arg;
   int r=decode_scheduler_acquire(DECODE_WORK_SOFTWARE,&abort_wait);
-  InterlockedExchange(&result,r);
+  player_atomic_exchange(&result,r);
   if(!r) decode_scheduler_release(DECODE_WORK_SOFTWARE);
-  return 0;
+  TEST_THREAD_RETURN;
 }
 int main(void) {
   int active,queued,cap,delay;
@@ -22,14 +22,14 @@ int main(void) {
   CHECK(cap==1 && delay>0);
   volatile int running=0;
   CHECK(!decode_scheduler_acquire(DECODE_WORK_SOFTWARE,&running));
-  HANDLE h=CreateThread(NULL,0,worker,NULL,0,NULL);
-  CHECK(h!=NULL);
-  Sleep(80);
+  TestThread h;
+  CHECK(test_thread_start(&h,worker,NULL));
+  player_sleep_ms(80);
   decode_scheduler_stats(&active,&queued,&cap,&delay);
   CHECK(active==1 && queued==1 && result==99);
   abort_wait=1;
-  CHECK(WaitForSingleObject(h,1000)==WAIT_OBJECT_0);
-  CHECK(result==-1); CloseHandle(h);
+  CHECK(test_thread_join(h,1000));
+  CHECK(result==-1);
   decode_scheduler_release(DECODE_WORK_SOFTWARE);
   decode_scheduler_cpu_sample(0,0);
   decode_scheduler_stats(&active,&queued,&cap,&delay);

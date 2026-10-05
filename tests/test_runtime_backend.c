@@ -1,5 +1,5 @@
 #include "player.h"
-#include <windows.h>
+#include "player_sync.h"
 #include <stdio.h>
 static Player *players[5];
 static uint64_t seq[5];
@@ -11,15 +11,15 @@ static int hardware_count(void) {
  return count;
 }
 static void drain(int ms) {
- ULONGLONG end=GetTickCount64()+ms;
- while(GetTickCount64()<end) {
+ int64_t end=player_tick_ms()+ms;
+ while(player_tick_ms()<end) {
   for(int i=0;i<5;++i) if(players[i]) {
    PlayerFrame*f=NULL;
    if(player_acquire_frame(players[i],seq[i],&f)){
     PlayerFrameInfo info;player_frame_info(f,&info);seq[i]=info.seq;player_frame_release(f);
    }
   }
-  Sleep(10);
+  player_sleep_ms(10);
  }
 }
 int main(int argc,char**argv) {

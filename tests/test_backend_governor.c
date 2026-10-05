@@ -1,6 +1,6 @@
 #include "backend_governor.h"
 #include "decode_scheduler.h"
-#include <windows.h>
+#include "test_thread.h"
 #include <stdio.h>
 #include <math.h>
 static int failures;
@@ -17,11 +17,11 @@ static int claim(BackendParticipant*p,int hw,int64_t now) {
     return backend_governor_claim(p,0,hw,1,0,0,now);
 }
 static BackendParticipant contenders[16];
-static volatile LONG winners;
-static DWORD WINAPI race(void *arg) {
+static volatile long winners;
+TEST_THREAD_FN(race) {
     BackendParticipant*p=(BackendParticipant*)arg;
-    if(claim(p,0,6000)) InterlockedIncrement(&winners);
-    return 0;
+    if(claim(p,0,6000)) player_atomic_increment(&winners);
+    TEST_THREAD_RETURN;
 }
 int main(void) {
     BackendParticipant a={0},b={0};
@@ -91,11 +91,11 @@ int main(void) {
     backend_governor_leave(&a,3100);
 
     backend_governor_reset(); healthy(1000);
-    HANDLE threads[16];
-    for(int i=0;i<16;++i)threads[i]=CreateThread(NULL,0,race,&contenders[i],0,NULL);
-    WaitForMultipleObjects(16,threads,TRUE,INFINITE);
+    TestThread threads[16];
+    for(int i=0;i<16;++i)CHECK(test_thread_start(&threads[i],race,&contenders[i]));
+    for(int i=0;i<16;++i)CHECK(test_thread_join(threads[i],10000));
     CHECK(winners==1);
-    for(int i=0;i<16;++i){CloseHandle(threads[i]);backend_governor_leave(&contenders[i],6100);}
+    for(int i=0;i<16;++i)backend_governor_leave(&contenders[i],6100);
 
     backend_governor_reset();
     for(int i=0;i<4;++i)CHECK(decode_scheduler_reserve_gpu_slot());

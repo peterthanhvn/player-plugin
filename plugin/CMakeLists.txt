@@ -98,11 +98,15 @@ endforeach()
 # Kết quả: chỉ còn thư mục của chính plugin là chắc chắn được tra. Thiếu một DLL
 # nào đó thì Qt chỉ nói "The specified module could not be found", không cho biết
 # thiếu cái gì.
+#
+# Linux cũng vậy: libplayer.so + toàn bộ .so của FFmpeg nằm cạnh plugin, và
+# RPATH của playerqml trỏ $ORIGIN trước tiên (root CMakeLists.txt). Thiếu bước
+# copy này thì bundle chỉ chạy được trên đúng máy đã build nó.
 add_custom_command(TARGET playerqml POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            $<TARGET_FILE:player> ${FFMPEG_RUNTIME_DLLS} ${PLAYER_SUPPORT_DLLS}
+            $<TARGET_FILE:player> ${PLAYER_RUNTIME_FILES}
             ${PLAYER_QML_DIR}
-    COMMENT "Copying player.dll and the FFmpeg runtime next to the QML plugin")
+    COMMENT "Copying the player library and the FFmpeg runtime next to the QML plugin")
 
 set(PLAYER_INSTALL_QML_DIR qml/Player)
 install(TARGETS player playerqml
@@ -112,7 +116,7 @@ install(FILES
     ${PLAYER_QML_DIR}/qmldir
     ${PLAYER_QML_DIR}/playerqml.qmltypes
     DESTINATION ${PLAYER_INSTALL_QML_DIR})
-install(FILES ${FFMPEG_RUNTIME_DLLS} ${PLAYER_SUPPORT_DLLS}
+install(FILES ${PLAYER_RUNTIME_FILES}
     DESTINATION ${PLAYER_INSTALL_QML_DIR})
 
 file(GENERATE OUTPUT ${CMAKE_BINARY_DIR}/player-plugin.json CONTENT
@@ -133,6 +137,10 @@ foreach(scenario queued inflight held handles quit window autoquit autowindow tr
         COMMAND test_player_manager ${scenario})
     set_tests_properties(test_player_manager_${scenario} PROPERTIES
         TIMEOUT 15
-        ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
-        ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    # Windows resolves Qt6*.dll through PATH; Linux uses the build RPATH.
+    if(WIN32)
+        set_tests_properties(test_player_manager_${scenario} PROPERTIES
+            ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+    endif()
 endforeach()

@@ -1,6 +1,10 @@
 #include "cpu_probe.h"
 #include "load_control_config.h"
-#include <windows.h>
+#include "player_sync.h"
+#ifndef _WIN32
+#include <stdio.h>
+#include <time.h>
+#endif
 #include <string.h>
 
 void cpu_probe_update(CpuProbe *probe,const CpuCounters *c,CpuSample *out) {
@@ -27,13 +31,14 @@ void cpu_probe_update(CpuProbe *probe,const CpuCounters *c,CpuSample *out) {
     }
     probe->previous=*c;
 }
+#ifdef _WIN32
 static uint64_t ticks(FILETIME t) {
     return ((uint64_t)t.dwHighDateTime<<32)|t.dwLowDateTime;
 }
 void cpu_probe_poll(CpuProbe *probe,CpuSample *out) {
     FILETIME idle,kernel,user,created,ended,pk,pu;
     CpuCounters c={0};
-    c.at_ms=(int64_t)GetTickCount64();
+    c.at_ms=player_tick_ms();
     c.valid=GetSystemTimes(&idle,&kernel,&user)!=0;
     if(c.valid) {
         c.idle=ticks(idle); c.total=ticks(kernel)+ticks(user);
@@ -42,3 +47,31 @@ void cpu_probe_poll(CpuProbe *probe,CpuSample *out) {
     }
     cpu_probe_update(probe,&c,out);
 }
+#else
+/* /proc/stat counts jiffies summed over every CPU. Process time is converted
+ * to the same unit so both deltas stay comparable, as with FILETIME. */
+void cpu_probe_poll(CpuProbe *probe,CpuSample *out) {
+    CpuCounters c={0};
+    unsigned long long v[8]={0};
+    struct timespec used;
+    FILE *stat=fopen("/proc/stat","r");
+    c.at_ms=player_tick_ms();
+    if(stat) {
+        /* user nice system idle iowait irq softirq steal */
+        int fields=fscanf(stat,"cpu %llu %llu %llu %llu %llu %llu %llu %llu",
+                          &v[0],&v[1],&v[2],&v[3],&v[4],&v[5],&v[6],&v[7]);
+        fclose(stat);
+        c.valid=fields>=4;
+    }
+    if(c.valid) {
+        long hz=sysconf(_SC_CLK_TCK);
+        for(int i=0;i<8;++i)c.total+=v[i];
+        c.idle=v[3]+v[4];
+        c.process_valid=hz>0 && clock_gettime(CLOCK_PROCESS_CPUTIME_ID,&used)==0;
+        if(c.process_valid)
+            c.process=(uint64_t)used.tv_sec*(uint64_t)hz+
+                      (uint64_t)used.tv_nsec*(uint64_t)hz/1000000000ULL;
+    }
+    cpu_probe_update(probe,&c,out);
+}
+#endif
