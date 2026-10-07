@@ -57,6 +57,10 @@ public:
   /* Bật/tắt cả báo cáo lẫn bộ đếm hot-path; interval được áp dụng runtime. */
   void setStatsEnabled(bool enabled, int intervalMs);
   void setOutputSize(int width, int height);
+  /* Zoom Detail view cho frame software (core crop trước khi scale). Nhớ lại
+   * để áp sau khi mở nguồn xong: trong lúc mở, lease bị ẩn nên lời gọi không
+   * tới được Player. */
+  void setViewRect(const PlayerViewRect &view);
 
   /* Read lease giữ Player ổn định cho tới khi call site dùng core xong. */
   PlayerLease acquirePlayer() const;
@@ -156,6 +160,7 @@ private:
       std::make_shared<std::atomic<int>>(1000);
   int         m_outputWidth = 0;
   int         m_outputHeight = 0;
+  PlayerViewRect m_viewRect{}; /* zero = not zoomed */
   bool        m_hasAudio = false;
   int         m_audioSampleRate = 0;
   int         m_audioChannels = 0;

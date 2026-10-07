@@ -530,6 +530,58 @@ PLAYER_API char *player_get_video_filter(Player *player);
 PLAYER_API void player_set_output_size(Player *player, int width, int height);
 
 /* ============================================================================
+ * ZOOM DETAIL VIEW
+ * ============================================================================
+ * A PlayerViewRect (player_types.h) selects the part of the source frame that
+ * is shown. The player_view_* functions are pure: they only read and write the
+ * value passed in, take no lock and may be called from any thread.
+ *
+ * Gesture coordinates are normalized 0..1 on the picture CURRENTLY SHOWN
+ * (zoomed or not), origin top-left; each call maps them through the current
+ * view, so region and wheel gestures can be mixed in any order.
+ * `min_size` limits zoom-in (smallest allowed `size`); it is never taken
+ * below 1/32. Invalid arguments leave the view unchanged.
+ */
+
+/* Show the whole frame again. */
+PLAYER_API void player_view_reset(PlayerViewRect *view);
+
+/* The user drew a rectangle with centre (cx, cy) and size (w, h). The larger
+ * side decides the zoom, so the whole rectangle stays visible. */
+PLAYER_API void player_view_zoom_region(PlayerViewRect *view, double cx,
+                                        double cy, double w, double h,
+                                        double min_size);
+
+/* The user scrolled `notches` wheel notches (angleDelta / 120; positive zooms
+ * in, fractions allowed) with the cursor at (cx, cy). The source point under
+ * the cursor stays under the cursor. Zooming out to the whole frame
+ * deactivates the view. */
+PLAYER_API void player_view_zoom_wheel(PlayerViewRect *view, double cx,
+                                       double cy, double notches,
+                                       double min_size);
+
+/* Non-zero when both views show the same part of the frame. NULL and inactive
+ * views are all "the whole frame". */
+PLAYER_API int player_view_equal(const PlayerViewRect *a,
+                                 const PlayerViewRect *b);
+
+/* Pixel rectangle of the view inside a frame of the given size: even-aligned
+ * for 4:2:0 chroma, at least 2x2, always inside the frame. The whole frame
+ * for a NULL or inactive view. Output pointers may be NULL. */
+PLAYER_API void player_view_source_rect(const PlayerViewRect *view,
+                                        int frame_width, int frame_height,
+                                        int *x, int *y, int *width,
+                                        int *height);
+
+/* Set the view the Player applies. NULL or an inactive view shows the whole
+ * frame. The Player keeps it across player_open/stop/reopen and decoder
+ * switches. Software frames are cropped by process_thread before they are
+ * scaled; native D3D11 frames are left whole for the renderer to crop with
+ * player_view_source_rect(). The last shown frame is delivered again, so the
+ * change is visible while paused or while no new frame is arriving. */
+PLAYER_API void player_set_view_rect(Player *player, const PlayerViewRect *view);
+
+/* ============================================================================
  * STATISTICS
  * ============================================================================
  */

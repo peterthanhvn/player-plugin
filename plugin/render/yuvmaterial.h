@@ -25,6 +25,10 @@ public:
   /* Nhận ownership của reference frame mới. Gọi trên render thread. */
   void setFrame(PlayerFrame *frame, const PlayerFrameInfo &info);
   void setRenderSize(const QSize &size) { m_renderSize = size; }
+  /* Zoom Detail view; only native D3D11 frames are cropped here (software
+   * frames arrive already cropped by the core). Re-targets the frame currently
+   * held, so it also works when no new frame arrives. Returns true if changed. */
+  bool setView(const PlayerViewRect &view);
 
   PlayerPixFmt      format() const { return m_format; }
   PlaneTexture     *plane(int i) const { return m_planes[i]; }
@@ -43,4 +47,6 @@ private:
   int           m_matrixHeight = 0;
   bool          m_hasColorMatrix = false;
   QSize         m_renderSize;
+  PlayerViewRect m_view{}; /* zero = not zoomed */
+  QSize         m_nativeFrameSize; /* luma size of the D3D11 frame being held */
 };

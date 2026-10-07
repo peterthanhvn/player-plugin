@@ -15,6 +15,12 @@ public:
 
   void setFrame(PlayerFrame *frame, const PlayerFrameInfo &info);
 
+  /* Zoom Detail view for native D3D11 frames. The material remembers what it
+   * applied, so a node created after a decoder switch always takes the current
+   * view, and an unchanged view costs nothing. Works without a new frame: the
+   * material still holds the last one. Returns true when the view changed. */
+  bool setView(const PlayerViewRect &view);
+
   PlayerPixFmt format() const { return m_material->format(); }
 
 private:

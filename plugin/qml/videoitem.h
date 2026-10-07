@@ -124,6 +124,19 @@ public:
   /* Ngoại lệ: forward thẳng sang setSourceConfig (đổi luồng có chớp hình).
    * Logic seamless để phase sau. */
   Q_INVOKABLE void switchStream(const QVariantMap &config);
+  /* Zoom Detail của iVMS. Toạ độ chuẩn hoá 0..1 TRÊN HÌNH ĐANG HIỂN THỊ (đã
+   * zoom hay chưa), gốc trên-trái. Mỗi lời gọi tính view mới từ view hiện tại
+   * (player_view_* trong player.h) nên vẽ vùng và lăn chuột trộn theo thứ tự nào cũng được.
+   * View sống theo VideoItem: đổi URL, reconnect, đổi decoder đều giữ nguyên.
+   * Xem docs/zoom-detail-view.md.
+   *
+   * (cx, cy) là tâm vùng người dùng vẽ, (w, h) là kích thước của nó. */
+  Q_INVOKABLE void zoomDetailRegion(double cx, double cy, double w, double h);
+  /* (cx, cy) là vị trí con trỏ; notches = angleDelta.y / 120, dương là zoom in,
+   * có thể là phân số (touchpad). */
+  Q_INVOKABLE void zoomDetailWheel(double cx, double cy, double notches);
+  /* Về toàn cảnh. iVMS gọi khi tắt mode Zoom Detail. */
+  Q_INVOKABLE void resetZoomDetail();
 
   /* RenderClock gọi trên GUI thread. Trả true nếu đã yêu cầu vẽ lại. */
   bool maybeUpdate(qint64 nowMs);
@@ -179,6 +192,9 @@ private:
   QSize  calculatedOutputSize() const;
   void   markOutputSizeDirty(bool force = false);
   void   updateOutputSize(qint64 nowMs);
+  double zoomMinSize() const;
+  void   applyZoomView(const PlayerViewRect &view, const char *kind,
+                       int logLevel);
   void   cancelReconnect();
   void   scheduleReconnect(bool resetBackoff);
   void   attemptReconnect();
@@ -210,6 +226,10 @@ private:
   QVariantMap m_networkQuality;
 
   PlayerHandle m_handle;
+  /* Zoom Detail. GUI thread ghi; render thread chỉ đọc trong updatePaintNode,
+   * lúc GUI thread đang bị chặn để sync, nên không cần atomic. Nhánh D3D11 đọc
+   * thẳng từ đây; nhánh software nhận bản sao qua PlayerHandle::setViewRect. */
+  PlayerViewRect m_view{}; /* zero = chưa zoom */
   QVariantMap       m_sourceConfig;
   PlayerOpenRequest m_openRequest;
   /* Trang thai camera do iVMS cung cap; dung de gate reconnect live stream. */

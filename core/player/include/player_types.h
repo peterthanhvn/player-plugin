@@ -6,6 +6,18 @@
 /* Opaque player handle */
 typedef struct Player Player;
 
+/* Zoom Detail view: the part of the source frame a video surface shows.
+ * Coordinates are normalized 0..1 on the unrotated source frame, origin
+ * top-left, so one view applies to every resolution of the same camera.
+ * `size` is the fraction of the frame shown on BOTH axes: the picture keeps
+ * its proportions. A zero-initialised value is "not zoomed". Use the
+ * player_view_* functions in player.h to change it. */
+typedef struct PlayerViewRect {
+  int    active; /* 0: the whole frame goes through the normal scale path */
+  double cx, cy; /* centre */
+  double size;   /* fraction of the frame shown on both axes, (0, 1] */
+} PlayerViewRect;
+
 /* Player state */
 typedef enum PlayerState {
   PLAYER_STATE_IDLE = 0,

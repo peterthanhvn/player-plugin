@@ -464,6 +464,9 @@ struct Player {
   /* Atomic mailbox: 0 idle, 1 GPU, 2 CPU. Latest queued request wins. */
   volatile long decode_switch_request;
   volatile long hw_promotion_blocked;
+  /* Set by any thread that changed the output (size, view); process_thread
+   * consumes it and delivers the last shown frame again. */
+  volatile long output_refresh_requested;
   int video_stream;
   AVStream *video_st;
   PacketQueue videoq;

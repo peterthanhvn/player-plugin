@@ -417,10 +417,17 @@ void video_refresh(Player *is, double *remaining_time) {
     check_external_clock_speed(is);
 
   if (is->video_st) {
+    /* The output changed (size or Zoom Detail view): show it now rather than
+     * with the next frame, which may be far away — paused, waiting for a
+     * keyframe after a decoder switch, or a stalled source. */
+    if (player_atomic_exchange(&is->output_refresh_requested, 0))
+      is->force_refresh = 1;
   retry:
     if (frame_queue_nb_remaining(&is->pictq) == 0) {
       av_log(NULL, AV_LOG_DEBUG, "video_refresh: no picture in queue\n");
-      /* nothing to do, no picture to display in the queue */
+      /* No new picture; the last shown one is still held by the queue. */
+      if (is->force_refresh && is->pictq.rindex_shown)
+        deliver_video_frame(is, frame_queue_peek_last(&is->pictq));
     } else {
       double last_duration, duration, delay;
       Frame *vp, *lastvp;

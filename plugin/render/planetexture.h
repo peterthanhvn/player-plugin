@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QByteArray>
+#include <QRect>
 #include <QSGTexture>
 #include <QSize>
 #include <rhi/qrhi.h>
@@ -33,6 +34,9 @@ public:
                 QRhiTexture::Format format);
   void setNativeNv12(void *texture, unsigned int slice, const QSize &sourceSize,
                      const QSize &outputSize);
+  /* Part of the native frame the video processor reads, in source pixels.
+   * An empty rect means the whole frame. */
+  void setNativeSourceRect(const QRect &rect);
 
   /* QSGTexture */
   QSize        textureSize() const override { return m_size; }
@@ -50,6 +54,7 @@ private:
   QRhiTexture        *m_texture = nullptr;
   QSize               m_size;
   QSize               m_nativeSourceSize;
+  QRect               m_nativeSourceRect;
   QRhiTexture::Format m_format = QRhiTexture::R8;
   const uchar        *m_data = nullptr; /* thuộc PlayerFrame do material giữ */
   int                 m_stride = 0;

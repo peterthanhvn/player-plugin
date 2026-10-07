@@ -204,6 +204,13 @@ void PlayerHandle::setOutputSize(int width, int height) {
     player_set_output_size(lease.get(), m_outputWidth, m_outputHeight);
 }
 
+void PlayerHandle::setViewRect(const PlayerViewRect &view) {
+  m_viewRect = view;
+  auto lease = acquirePlayer();
+  if (lease)
+    player_set_view_rect(lease.get(), &m_viewRect);
+}
+
 void PlayerHandle::publish(const std::shared_ptr<Player> &p,
                            const std::shared_ptr<AudioBridge> &audioBridge) {
   QMutexLocker lock(&m_mutex);
@@ -523,6 +530,7 @@ void PlayerHandle::finishOpen(
               ? PLAYER_STATS_ALL
               : PLAYER_STATS_NONE);
       player_set_output_size(p.get(), m_outputWidth, m_outputHeight);
+      player_set_view_rect(p.get(), &m_viewRect);
       publish(p, audioBridge);
       updateDecodeStatus(p.get());
       updateAudioStatus(p.get());
@@ -533,6 +541,7 @@ void PlayerHandle::finishOpen(
               ? PLAYER_STATS_ALL
               : PLAYER_STATS_NONE);
       player_set_output_size(p.get(), m_outputWidth, m_outputHeight);
+      player_set_view_rect(p.get(), &m_viewRect);
       publish(p, audioBridge);
       m_appliedConfig = config;
       m_hasAppliedConfig = true;

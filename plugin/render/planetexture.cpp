@@ -164,6 +164,13 @@ void PlaneTexture::setNativeNv12(void *texture, unsigned int slice,
 #endif
 }
 
+void PlaneTexture::setNativeSourceRect(const QRect &rect) {
+  if (rect == m_nativeSourceRect)
+    return;
+  m_nativeSourceRect = rect;
+  m_dirty = true;
+}
+
 void PlaneTexture::commitTextureOperations(QRhi *rhi, QRhiResourceUpdateBatch *batch) {
   /* Applies to both the D3D11 zero-copy path below and the generic QRhi
    * upload path further down (rhi->newTexture/isFeatureSupported) — not
@@ -315,8 +322,15 @@ void PlaneTexture::commitTextureOperations(QRhi *rhi, QRhiResourceUpdateBatch *b
       return;
     }
 
-    const RECT sourceRect = {0, 0, m_nativeSourceSize.width(),
-                             m_nativeSourceSize.height()};
+    /* Zoom Detail off (empty rect): the whole frame, exactly as before.
+     * On: only the viewed part. YuvMaterial derives that rect from this same
+     * frame's size, so it always lies inside the texture. */
+    const RECT sourceRect =
+        m_nativeSourceRect.isEmpty()
+            ? RECT{0, 0, m_nativeSourceSize.width(), m_nativeSourceSize.height()}
+            : RECT{m_nativeSourceRect.left(), m_nativeSourceRect.top(),
+                   m_nativeSourceRect.left() + m_nativeSourceRect.width(),
+                   m_nativeSourceRect.top() + m_nativeSourceRect.height()};
     const RECT outputRect = {0, 0, m_size.width(), m_size.height()};
     m_native->videoContext->VideoProcessorSetOutputTargetRect(
         m_native->processor, TRUE, &outputRect);

@@ -43,6 +43,7 @@ add_library(player SHARED
     src/queue/frame_queue.c
     src/output/frame_slot.c
     src/output/output_scaler.c
+    src/output/view_rect.c
     src/decode/decoder.c
     src/decode/load_monitor.c
     src/decode/cpu_probe.c

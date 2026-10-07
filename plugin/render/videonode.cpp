@@ -30,6 +30,13 @@ void VideoNode::setRect(const QRectF &bounds, const QSize &source, bool keepAspe
   markDirty(QSGNode::DirtyGeometry);
 }
 
+bool VideoNode::setView(const PlayerViewRect &view) {
+  if (!m_material->setView(view))
+    return false;
+  markDirty(QSGNode::DirtyMaterial);
+  return true;
+}
+
 void VideoNode::setFrame(PlayerFrame *frame, const PlayerFrameInfo &info) {
   m_material->setFrame(frame, info);
   markDirty(QSGNode::DirtyMaterial);

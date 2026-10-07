@@ -189,6 +189,7 @@ player_copy_runtime(test_frame_slot)
 add_executable(test_output_scaler
     tests/test_output_scaler.c
     core/player/src/output/output_scaler.c
+    core/player/src/output/view_rect.c
     core/player/src/platform/player_compat.c)
 target_compile_definitions(test_output_scaler PRIVATE PLAYER_STATIC)
 target_include_directories(test_output_scaler PRIVATE
@@ -198,6 +199,17 @@ target_include_directories(test_output_scaler PRIVATE
 target_link_libraries(test_output_scaler PRIVATE ffmpeg ${PLAYER_TEST_PLATFORM_LIBS})
 add_test(NAME test_output_scaler COMMAND test_output_scaler)
 player_copy_runtime(test_output_scaler)
+
+# Pure math: no FFmpeg, no player library.
+add_executable(test_view_rect
+    tests/test_view_rect.c
+    core/player/src/output/view_rect.c)
+target_compile_definitions(test_view_rect PRIVATE PLAYER_STATIC)
+target_include_directories(test_view_rect PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/core/player/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+target_link_libraries(test_view_rect PRIVATE ${PLAYER_TEST_PLATFORM_LIBS})
+add_test(NAME test_view_rect COMMAND test_view_rect)
 
 add_executable(test_packet_queue
     tests/test_packet_queue.c

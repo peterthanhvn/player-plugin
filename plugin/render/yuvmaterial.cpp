@@ -147,6 +147,29 @@ int YuvMaterial::compare(const QSGMaterial *other) const {
   return this < other ? -1 : 1;
 }
 
+namespace {
+/* Empty when Zoom Detail is off: PlaneTexture then reads the whole frame on
+ * its original path. */
+QRect viewSourceRect(const PlayerViewRect &view, const QSize &frame) {
+  if (!view.active)
+    return QRect();
+  int x = 0, y = 0, width = 0, height = 0;
+  player_view_source_rect(&view, frame.width(), frame.height(), &x, &y, &width,
+                          &height);
+  return QRect(x, y, width, height);
+}
+} // namespace
+
+bool YuvMaterial::setView(const PlayerViewRect &view) {
+  if (player_view_equal(&view, &m_view))
+    return false;
+  m_view = view;
+  if (m_format == PLAYER_PIX_D3D11_NV12 && m_pendingFrame &&
+      !m_nativeFrameSize.isEmpty())
+    m_planes[0]->setNativeSourceRect(viewSourceRect(m_view, m_nativeFrameSize));
+  return true;
+}
+
 void YuvMaterial::setFrame(PlayerFrame *frame, const PlayerFrameInfo &info) {
   player_frame_release(m_pendingFrame);
   m_pendingFrame = frame;
@@ -164,8 +187,13 @@ void YuvMaterial::setFrame(PlayerFrame *frame, const PlayerFrameInfo &info) {
 
   if (m_format == PLAYER_PIX_D3D11_NV12) {
     const QSize output = m_renderSize.isEmpty() ? luma : m_renderSize;
+    /* Output keeps the tile's size whatever the view: PlaneTexture rebuilds
+     * its video processor when the output size changes, which must not happen
+     * on every wheel notch. The processor scales the cropped region up or down. */
     m_planes[0]->setNativeNv12(info.native_texture, info.native_slice, luma,
                                output.boundedTo(luma));
+    m_nativeFrameSize = luma;
+    m_planes[0]->setNativeSourceRect(viewSourceRect(m_view, luma));
     return;
   }
 

@@ -1,4 +1,5 @@
 #include "player_private.h"
+#include "player_sync.h"
 
 void player_play(Player *player) {
   if (!player)
@@ -108,6 +109,15 @@ void player_set_output_size(Player *player, int width, int height) {
     return;
   output_scaler_set_size(&player->output_scaler, width, height);
   frame_slot_request_publish(&player->frame_slot);
+  player_atomic_exchange(&player->output_refresh_requested, 1);
+}
+
+void player_set_view_rect(Player *player, const PlayerViewRect *view) {
+  if (!player)
+    return;
+  output_scaler_set_view(&player->output_scaler, view);
+  frame_slot_request_publish(&player->frame_slot);
+  player_atomic_exchange(&player->output_refresh_requested, 1);
 }
 
 void player_cycle_stream(Player *player, int codec_type) {

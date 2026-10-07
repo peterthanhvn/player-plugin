@@ -537,6 +537,59 @@ void VideoItem::switchStream(const QVariantMap &config) {
   setSourceConfig(config);
 }
 
+/* Giới hạn zoom in, tính lúc nhận thao tác: vùng crop không nhỏ hơn 1/4 số
+ * pixel của ô theo chiều rộng — quá đó chỉ còn nội suy. Chặn trên ở 0.5 để
+ * nguồn rất nhỏ so với ô vẫn zoom được 2 lần. Core tự áp sàn tuyệt đối 1/32. */
+double VideoItem::zoomMinSize() const {
+  if (m_sourceWidth <= 0 || m_sourceHeight <= 0)
+    return 0.0;
+  const qreal dpr = window() ? window()->effectiveDevicePixelRatio() : 1.0;
+  const QRectF bounds =
+      (m_aspectRatioMode == Ratio16x9 || m_aspectRatioMode == Ratio4x3)
+          ? contentRect()
+          : boundingRect();
+  const QRectF target = videoTargetRect(
+      bounds, QSize(m_sourceWidth, m_sourceHeight), m_aspectRatioMode == Auto);
+  const double tilePixels = target.width() * dpr;
+  return qMin(tilePixels / (4.0 * m_sourceWidth), 0.5);
+}
+
+void VideoItem::applyZoomView(const PlayerViewRect &view, const char *kind,
+                              int logLevel) {
+  const bool changed = !player_view_equal(&view, &m_view);
+  m_view = view;
+  PLAYER_DIAGNOSTIC_LOG(
+      logLevel, "videoitem",
+      "zoomDetail kind=%s changed=%d active=%d cx=%.3f cy=%.3f size=%.3f url=%s",
+      kind, int(changed), m_view.active, m_view.cx, m_view.cy, m_view.size,
+      m_openRequest.url.toUtf8().constData());
+  if (!changed)
+    return;
+  /* Software: core crop trước khi scale và phát lại frame cuối. D3D11: render
+   * thread đọc m_view ở lần updatePaintNode kế tiếp. */
+  m_handle.setViewRect(m_view);
+  update();
+}
+
+void VideoItem::zoomDetailRegion(double cx, double cy, double w, double h) {
+  PlayerViewRect view = m_view;
+  player_view_zoom_region(&view, cx, cy, w, h, zoomMinSize());
+  applyZoomView(view, "region", PLAYER_LOG_LEVEL_INFO);
+}
+
+void VideoItem::zoomDetailWheel(double cx, double cy, double notches) {
+  /* Một cú vuốt touchpad là hàng chục sự kiện: không ghi ở mức INFO. */
+  PlayerViewRect view = m_view;
+  player_view_zoom_wheel(&view, cx, cy, notches, zoomMinSize());
+  applyZoomView(view, "wheel", PLAYER_LOG_LEVEL_DEBUG);
+}
+
+void VideoItem::resetZoomDetail() {
+  PlayerViewRect view = m_view;
+  player_view_reset(&view);
+  applyZoomView(view, "reset", PLAYER_LOG_LEVEL_INFO);
+}
+
 void VideoItem::setMaxRenderFps(int fps) {
   fps = qBound(1, fps, 240);
   if (m_maxRenderFps == fps)
@@ -751,6 +804,11 @@ QSGNode *VideoItem::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
      * về `old` nguyên xi thì node vẫn mang kích thước của frame TRƯỚC — phần ô
      * vừa nở ra lộ nền cho tới khi frame kế tiếp về. Ở 30fps là ~33ms mỗi bước
      * animation, đủ để thấy một dải trắng bám theo cạnh phải và cạnh dưới. */
+    /* Zoom Detail đổi khi không có frame mới (pause, chờ keyframe sau khi đổi
+     * decoder, nguồn đứng): node D3D11 vẫn giữ frame cuối nên blit lại được
+     * với vùng nguồn mới. Frame software được core crop và phát lại. */
+    if (auto *hardware = dynamic_cast<VideoNode *>(old))
+      hardware->setView(m_view);
     if (old && !m_lastFrameSize.isEmpty() && drawRect != m_lastDrawRect) {
       m_lastDrawRect = drawRect;
       if (auto *software = dynamic_cast<SoftwareVideoNode *>(old)) {
@@ -828,6 +886,9 @@ QSGNode *VideoItem::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
 
   const qreal dpr = window() ? window()->effectiveDevicePixelRatio() : 1.0;
   node->setRect(drawRect, QSize(info.width, info.height), keepAspect, dpr);
+  /* Trước setFrame: frame này phải được blit với đúng view hiện tại. Node mới
+   * (vd. sau khi đổi decoder CPU -> GPU) cũng nhận view ngay tại đây. */
+  node->setView(m_view);
   node->setFrame(frame, info);
 
   m_lastFrameSize = QSize(info.width, info.height);

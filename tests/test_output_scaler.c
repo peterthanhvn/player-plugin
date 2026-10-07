@@ -4,7 +4,160 @@
 #include <libavutil/frame.h>
 #include <libavutil/pixfmt.h>
 
+#include <stdlib.h>
 #include <string.h>
+
+/* Four flat quadrants, told apart by luma and by chroma:
+ *   top-left dark/neutral, top-right bright/neutral,
+ *   bottom-left mid/blue-ish, bottom-right mid/red-ish. */
+static AVFrame *make_quadrants(enum AVPixelFormat format, int width, int height) {
+  static const uint8_t luma[4] = {32, 224, 128, 128};
+  static const uint8_t cb[4] = {128, 128, 208, 96};
+  static const uint8_t cr[4] = {128, 128, 96, 208};
+  AVFrame *frame = av_frame_alloc();
+  if (!frame)
+    return NULL;
+  frame->format = format;
+  frame->width = width;
+  frame->height = height;
+  frame->color_range = AVCOL_RANGE_MPEG;
+  if (av_frame_get_buffer(frame, 32) < 0 || av_frame_make_writable(frame) < 0) {
+    av_frame_free(&frame);
+    return NULL;
+  }
+  for (int y = 0; y < height; ++y)
+    for (int x = 0; x < width; ++x)
+      frame->data[0][y * frame->linesize[0] + x] =
+          luma[(y >= height / 2) * 2 + (x >= width / 2)];
+  for (int y = 0; y < height / 2; ++y)
+    for (int x = 0; x < width / 2; ++x) {
+      const int q = (y >= height / 4) * 2 + (x >= width / 4);
+      if (format == AV_PIX_FMT_NV12) {
+        frame->data[1][y * frame->linesize[1] + x * 2] = cb[q];
+        frame->data[1][y * frame->linesize[1] + x * 2 + 1] = cr[q];
+      } else {
+        frame->data[1][y * frame->linesize[1] + x] = cb[q];
+        frame->data[2][y * frame->linesize[2] + x] = cr[q];
+      }
+    }
+  return frame;
+}
+
+/* Every pixel of a BGRA frame must match one reference pixel, within the
+ * rounding of the colour conversion. */
+static int is_flat(const AVFrame *frame, const uint8_t reference[4]) {
+  for (int y = 0; y < frame->height; ++y)
+    for (int x = 0; x < frame->width; ++x)
+      for (int c = 0; c < 3; ++c) {
+        const int delta =
+            frame->data[0][y * frame->linesize[0] + x * 4 + c] - reference[c];
+        if (delta < -3 || delta > 3)
+          return 0;
+      }
+  return 1;
+}
+
+static PlayerViewRect quadrant_view(double cx, double cy) {
+  PlayerViewRect view;
+  view.active = 1;
+  view.cx = cx;
+  view.cy = cy;
+  view.size = 0.25; /* strictly inside one quadrant: no edge blending */
+  return view;
+}
+
+/* A view must be cut out of the full-size source before scaling, with the
+ * chroma planes cropped at the matching place. */
+static void test_view_crop(enum AVPixelFormat format) {
+  PlayerOutputScaler scaler;
+  CHECK(output_scaler_init(&scaler) == 0);
+  AVFrame *source = make_quadrants(format, 1280, 720);
+  CHECK(source != NULL);
+  if (!source) {
+    output_scaler_destroy(&scaler);
+    return;
+  }
+
+  static const double centres[4][2] = {
+      {0.25, 0.25}, {0.75, 0.25}, {0.25, 0.75}, {0.75, 0.75}};
+  uint8_t colours[4][4];
+
+  /* The tile is larger than the crop: output is the crop, never upscaled. */
+  output_scaler_set_size(&scaler, 1280, 720);
+  for (int q = 0; q < 4; ++q) {
+    const PlayerViewRect view = quadrant_view(centres[q][0], centres[q][1]);
+    output_scaler_set_view(&scaler, &view);
+    AVFrame *out = output_scaler_process(&scaler, source);
+    CHECK(out != NULL);
+    if (!out)
+      continue;
+    CHECK(out->format == AV_PIX_FMT_BGRA);
+    CHECK(out->width == 320 && out->height == 180);
+    memcpy(colours[q], out->data[0], 4);
+    CHECK(is_flat(out, colours[q]));
+  }
+  /* Luma: dark vs bright top row. Chroma: blue-ish vs red-ish bottom row
+   * (BGRA byte order: [0] is blue, [2] is red). */
+  CHECK(colours[0][1] + 100 < colours[1][1]);
+  CHECK(colours[2][0] > colours[2][2] + 40);
+  CHECK(colours[3][2] > colours[3][0] + 40);
+
+  /* The tile is smaller than the crop: the crop is scaled down to the tile. */
+  output_scaler_set_size(&scaler, 160, 90);
+  {
+    const PlayerViewRect view = quadrant_view(0.75, 0.75);
+    output_scaler_set_view(&scaler, &view);
+    AVFrame *out = output_scaler_process(&scaler, source);
+    CHECK(out != NULL);
+    if (out) {
+      CHECK(out->width == 160 && out->height == 90);
+      CHECK(is_flat(out, colours[3]));
+    }
+  }
+
+  /* Moving a view of the same size must not need a new size, only new pixels. */
+  {
+    const PlayerViewRect view = quadrant_view(0.25, 0.75);
+    output_scaler_set_view(&scaler, &view);
+    AVFrame *out = output_scaler_process(&scaler, source);
+    CHECK(out != NULL);
+    if (out) {
+      CHECK(out->width == 160 && out->height == 90);
+      CHECK(is_flat(out, colours[2]));
+    }
+  }
+
+  /* Back to the whole frame: all four quadrants are in the picture again. */
+  output_scaler_set_view(&scaler, NULL);
+  output_scaler_set_size(&scaler, 640, 360);
+  {
+    AVFrame *out = output_scaler_process(&scaler, source);
+    CHECK(out != NULL);
+    if (out) {
+      CHECK(out->width == 640 && out->height == 360);
+      CHECK(!is_flat(out, colours[0]));
+      const uint8_t *top_left = out->data[0] + 40 * out->linesize[0] + 40 * 4;
+      const uint8_t *bottom_right =
+          out->data[0] + 320 * out->linesize[0] + 600 * 4;
+      CHECK(abs(top_left[1] - colours[0][1]) <= 3);
+      CHECK(abs(bottom_right[2] - colours[3][2]) <= 3);
+    }
+  }
+
+  /* An inactive view carrying stale coordinates is still the whole frame. */
+  {
+    PlayerViewRect stale = quadrant_view(0.25, 0.25);
+    stale.active = 0;
+    output_scaler_set_view(&scaler, &stale);
+    AVFrame *out = output_scaler_process(&scaler, source);
+    CHECK(out != NULL);
+    if (out)
+      CHECK(out->width == 640 && out->height == 360);
+  }
+
+  av_frame_free(&source);
+  output_scaler_destroy(&scaler);
+}
 
 int main(void) {
   PlayerOutputScaler scaler;
@@ -56,5 +209,8 @@ int main(void) {
 
   av_frame_free(&source);
   output_scaler_destroy(&scaler);
-  return 0;
+
+  test_view_crop(AV_PIX_FMT_YUV420P);
+  test_view_crop(AV_PIX_FMT_NV12);
+  TEST_MAIN_END();
 }
