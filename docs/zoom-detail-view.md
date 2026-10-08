@@ -60,6 +60,7 @@ PLAYER_API void player_view_zoom_region(PlayerViewRect *view, double cx, double 
                                         double w, double h, double min_size);
 PLAYER_API void player_view_zoom_wheel(PlayerViewRect *view, double cx, double cy,
                                        double notches, double min_size);
+PLAYER_API void player_view_set(PlayerViewRect *view, int active, double cx, double cy, double size);
 PLAYER_API int  player_view_equal(const PlayerViewRect *a, const PlayerViewRect *b);
 PLAYER_API void player_view_source_rect(const PlayerViewRect *view,
                                         int frame_width, int frame_height,
@@ -174,7 +175,15 @@ Render thread đọc `m_view` trong `updatePaintNode`, lúc GUI thread đang b�
 Q_INVOKABLE void zoomDetailRegion(double cx, double cy, double w, double h);
 Q_INVOKABLE void zoomDetailWheel(double cx, double cy, double notches);   // đổi chữ ký
 Q_INVOKABLE void resetZoomDetail();                                       // mới
+Q_INVOKABLE void setZoomDetailView(bool active, double cx, double cy, double size);
+
+signals:
+void zoomDetailViewChanged(bool active, double cx, double cy, double size);
 ```
+
+`zoomDetailViewChanged` phát mỗi khi view thực sự đổi, với giá trị SAU khi tính, bất kể do thao tác nào. Bên nghe chuyển tiếp được nguyên vẹn mà không cần biết thuật toán; iVMS dùng nó để gửi view sang Virtual Matrix.
+
+`setZoomDetailView` đặt thẳng một view do nơi khác tính (slave nhận view của master). Nó dùng `player_view_set` của core: tuyệt đối, không phụ thuộc view hiện tại, và **không** áp giới hạn zoom theo kích thước tile, chỉ áp sàn 1/32 và giữ view trong khung. Hai `VideoItem` nhận cùng giá trị thì hiện cùng một vùng.
 
 Cả ba ghi một dòng log, component `videoitem`. `region` và `reset` ở mức INFO; `wheel` ở mức DEBUG vì một cú vuốt touchpad là hàng chục sự kiện.
 

@@ -97,6 +97,20 @@ void player_view_zoom_wheel(PlayerViewRect *view, double cx, double cy,
          anchor_y - cy * size + size / 2.0, size);
 }
 
+void player_view_set(PlayerViewRect *view, int active, double cx, double cy,
+                     double size) {
+  if (!view)
+    return;
+  if (!active || !isfinite(cx) || !isfinite(cy) || !isfinite(size) ||
+      size <= 0.0) {
+    set_whole_frame(view);
+    return;
+  }
+  /* Only the absolute floor: the sender already applied its own limit, and
+   * applying this surface's limit would show a different picture. */
+  settle(view, cx, cy, clamp(size, VIEW_MIN_SIZE, 1.0));
+}
+
 int player_view_equal(const PlayerViewRect *a, const PlayerViewRect *b) {
   const PlayerViewRect x = normalized(a);
   const PlayerViewRect y = normalized(b);

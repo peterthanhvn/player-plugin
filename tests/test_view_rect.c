@@ -173,6 +173,41 @@ int main(void) {
     player_view_zoom_wheel(NULL, 0.5, 0.5, 1.0, kMin);
   }
 
+  /* player_view_set is absolute: same values, same view, whatever was there. */
+  {
+    PlayerViewRect a = region(full, 0.2, 0.2, 0.3, 0.3, kMin);
+    PlayerViewRect b = full;
+    player_view_set(&a, 1, 0.625, 0.375, 0.25);
+    player_view_set(&b, 1, 0.625, 0.375, 0.25);
+    CHECK(VIEW_IS(a, 0.625, 0.375, 0.25));
+    CHECK(equal(a, b));
+    /* A view produced by the zoom functions survives the round trip exactly. */
+    const PlayerViewRect sent = wheel(region(full, 0.5, 0.5, 0.5, 0.5, kMin), 0.75, 0.25, 1.0, kMin);
+    PlayerViewRect received = full;
+    player_view_set(&received, sent.active, sent.cx, sent.cy, sent.size);
+    CHECK(received.cx == sent.cx && received.cy == sent.cy && received.size == sent.size);
+    /* No caller-specific zoom limit: only the absolute floor applies. */
+    player_view_set(&a, 1, 0.5, 0.5, 0.05);
+    CHECK(VIEW_IS(a, 0.5, 0.5, 0.05));
+    player_view_set(&a, 1, 0.5, 0.5, 0.0001);
+    CHECK(VIEW_IS(a, 0.5, 0.5, ABSOLUTE_MIN_SIZE));
+    /* The centre is moved so the view stays inside the frame. */
+    player_view_set(&a, 1, 0.95, 0.02, 0.4);
+    CHECK(VIEW_IS(a, 0.8, 0.2, 0.4));
+    /* Inactive, whole-frame or malformed values all mean the whole frame. */
+    player_view_set(&a, 0, 0.3, 0.3, 0.2);
+    CHECK(a.active == 0);
+    player_view_set(&a, 1, 0.5, 0.5, 1.0);
+    CHECK(a.active == 0);
+    a = region(full, 0.5, 0.5, 0.5, 0.5, kMin);
+    player_view_set(&a, 1, NAN, 0.5, 0.2);
+    CHECK(a.active == 0);
+    a = region(full, 0.5, 0.5, 0.5, 0.5, kMin);
+    player_view_set(&a, 1, 0.5, 0.5, -1.0);
+    CHECK(a.active == 0);
+    player_view_set(NULL, 1, 0.5, 0.5, 0.5);
+  }
+
   CHECK(equal(full, identity()));
   CHECK(!equal(full, view));
   {

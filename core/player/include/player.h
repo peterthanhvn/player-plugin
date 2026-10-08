@@ -560,6 +560,15 @@ PLAYER_API void player_view_zoom_wheel(PlayerViewRect *view, double cx,
                                        double cy, double notches,
                                        double min_size);
 
+/* Take over a view computed elsewhere (another surface showing the same
+ * camera). Unlike the zoom functions this is absolute: the result does not
+ * depend on the view's previous value, and no caller-specific zoom limit is
+ * applied, so two surfaces given the same values show the same picture.
+ * active == 0, or values that do not describe part of the frame, give the
+ * whole frame; the centre is moved so the view stays inside it. */
+PLAYER_API void player_view_set(PlayerViewRect *view, int active, double cx,
+                                double cy, double size);
+
 /* Non-zero when both views show the same part of the frame. NULL and inactive
  * views are all "the whole frame". */
 PLAYER_API int player_view_equal(const PlayerViewRect *a,

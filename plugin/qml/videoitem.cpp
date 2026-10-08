@@ -569,6 +569,8 @@ void VideoItem::applyZoomView(const PlayerViewRect &view, const char *kind,
    * thread đọc m_view ở lần updatePaintNode kế tiếp. */
   m_handle.setViewRect(m_view);
   update();
+  emit zoomDetailViewChanged(m_view.active != 0, m_view.cx, m_view.cy,
+                             m_view.size);
 }
 
 void VideoItem::zoomDetailRegion(double cx, double cy, double w, double h) {
@@ -582,6 +584,13 @@ void VideoItem::zoomDetailWheel(double cx, double cy, double notches) {
   PlayerViewRect view = m_view;
   player_view_zoom_wheel(&view, cx, cy, notches, zoomMinSize());
   applyZoomView(view, "wheel", PLAYER_LOG_LEVEL_DEBUG);
+}
+
+void VideoItem::setZoomDetailView(bool active, double cx, double cy,
+                                  double size) {
+  PlayerViewRect view = m_view;
+  player_view_set(&view, active ? 1 : 0, cx, cy, size);
+  applyZoomView(view, "set", PLAYER_LOG_LEVEL_INFO);
 }
 
 void VideoItem::resetZoomDetail() {

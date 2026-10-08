@@ -137,6 +137,11 @@ public:
   Q_INVOKABLE void zoomDetailWheel(double cx, double cy, double notches);
   /* Về toàn cảnh. iVMS gọi khi tắt mode Zoom Detail. */
   Q_INVOKABLE void resetZoomDetail();
+  /* Đặt thẳng view do nơi khác tính (vd. slave nhận view của master). Tuyệt
+   * đối: không phụ thuộc view hiện tại, không áp giới hạn zoom theo kích thước
+   * ô này — hai VideoItem nhận cùng giá trị thì hiện cùng một vùng. */
+  Q_INVOKABLE void setZoomDetailView(bool active, double cx, double cy,
+                                     double size);
 
   /* RenderClock gọi trên GUI thread. Trả true nếu đã yêu cầu vẽ lại. */
   bool maybeUpdate(qint64 nowMs);
@@ -161,6 +166,11 @@ signals:
    * onContentBoundsChanged sẽ biến mất. Giữ 4 tham số để khớp chữ ký mà
    * GridItemCamera.qml bên iVMS đang bind. */
   void contentBoundsChanged(int x, int y, int width, int height);
+  /* View Zoom Detail vừa đổi, bất kể do thao tác nào (vẽ vùng, lăn chuột,
+   * reset, setZoomDetailView). Giá trị là kết quả SAU khi tính, nên bên nghe
+   * chuyển tiếp được nguyên vẹn mà không cần biết thuật toán. active = false
+   * nghĩa là toàn cảnh. */
+  void zoomDetailViewChanged(bool active, double cx, double cy, double size);
   void playerStateChanged(int playerState);
   /* RTMP session URLs carry an expiring VMS streaming token. The native
    * player cannot refresh it, so ask the owning model for a new sourceConfig. */
