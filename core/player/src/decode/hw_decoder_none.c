@@ -11,8 +11,8 @@
  * without hwaccel; only HARDWARE_ONLY mode surfaces it as a real failure,
  * which is correct here too since hardware decode genuinely isn't available).
  *
- * No GPU slot is ever reserved and no adapter is reported, so the runtime
- * backend governor never promotes a stream. */
+ * No adapter is ever reported, so the allocator never places a stream on a
+ * GPU. */
 
 #include "hw_decoder.h"
 #include "player_private.h"
@@ -71,14 +71,57 @@ void hw_decoder_close(HwDecoder *hw) {
   (void)hw;
 }
 
+void hw_decoder_set_stream_rate(HwDecoder *hw, double fps, int max_render_fps) {
+  (void)hw; (void)fps; (void)max_render_fps;
+}
+const char *hw_decoder_debug_alloc_reason(HwDecoder *hw) {
+  (void)hw;
+  return "";
+}
+void hw_decoder_alloc_init(void) {}
+void hw_decoder_alloc_shutdown(void) {}
+void hw_decoder_debug_alloc_reinit(void) {}
+double hw_decoder_debug_ticket_cost(HwDecoder *hw) { (void)hw; return 0; }
+void hw_decoder_debug_pool_mask(long long mask) { (void)mask; }
+void hw_decoder_set_url(HwDecoder *hw, const char *url) { (void)hw; (void)url; }
+
+int hw_decoder_qt_adapter(HwDecoder *hw) {
+  (void)hw;
+  return -1;
+}
+
+void hw_decoder_debug_fail_qt_device(int fail) { (void)fail; }
+void hw_decoder_debug_fail_shared_transfer(int fail) { (void)fail; }
+int hw_decoder_device_error(HwDecoder *hw) { (void)hw; return 0; }
+int hw_decoder_mark_saturated(HwDecoder *hw, const char *url) { (void)hw; (void)url; return 0; }
+int hw_decoder_reprice(HwDecoder *hw, double fps, int width, int height, const char *url) {
+  (void)hw; (void)fps; (void)width; (void)height; (void)url; return 0;
+}
+double hw_decoder_costed_fps(HwDecoder *hw) { (void)hw; return 0; }
+void hw_decoder_debug_readmit_interval(int ms) { (void)ms; }
+void hw_decoder_debug_readmit_probe_hook(void (*hook)(int adapter)) { (void)hook; }
+int hw_decoder_check_device_lost(HwDecoder *hw) { (void)hw; return 0; }
+void hw_decoder_debug_fail_shared_decode(int fail) { (void)fail; }
+int hw_decoder_debug_decode_failing(HwDecoder *hw) { (void)hw; return 0; }
+
+void hw_decoder_flush(HwDecoder *hw) { (void)hw; }
+void hw_decoder_set_serial(HwDecoder *hw, int serial) { (void)hw; (void)serial; }
+int hw_decoder_drain(HwDecoder *hw, AVFrame **resolved) {
+  (void)hw; (void)resolved;
+  return 0;
+}
+
 int hw_decoder_adapter(HwDecoder *hw) {
   (void)hw;
   return -1;
 }
 
 int hw_decoder_resolve_frame(HwDecoder *hw, AVFrame *frame,
-                             AVFrame **resolved, int *native_nv12) {
+                             AVFrame **resolved, int *native_nv12,
+                             int download_w, int download_h) {
   (void)hw;
+  (void)download_w;
+  (void)download_h;
   if (!frame || !resolved || !native_nv12)
     return AVERROR(EINVAL);
   *resolved = frame;
@@ -95,6 +138,13 @@ const char *hw_decoder_backend_name(PlayerDecodeBackend backend) {
   (void)backend;
   return "software";
 }
+
+int hw_decoder_pool_has_srv(HwDecoder *hw) {
+  (void)hw;
+  return 0;
+}
+
+void hw_decoder_debug_refuse_srv_pool(int refuse) { (void)refuse; }
 
 size_t hw_decoder_fallback_reason(HwDecoder *hw, char *buffer,
                                   size_t buffer_size) {
@@ -128,6 +178,11 @@ void player_set_decode_mode(Player *player, PlayerDecodeMode mode) {
   hw_decoder_set_mode(player->hw_decoder, mode);
 }
 
+void player_set_max_render_fps(Player *player, int fps) {
+  if (player)
+    player->config.max_render_fps = fps > 0 ? (fps > 240 ? 240 : fps) : 30;
+}
+
 void player_set_d3d11_device(Player *player, void *device) {
   (void)player;
   (void)device;
@@ -155,15 +210,4 @@ size_t player_get_fallback_reason(Player *player, char *buffer,
                                   size_t buffer_size) {
   return hw_decoder_fallback_reason(player ? player->hw_decoder : NULL,
                                     buffer, buffer_size);
-}
-
-/* Same argument checks as hw_decoder.c. A software request is already
- * satisfied, so nothing is queued for video_thread. */
-int player_request_decode_backend(Player *player, int use_hardware) {
-  if (!player) return AVERROR(EINVAL);
-  if (player->video_stream < 0) return AVERROR(EAGAIN);
-  if (use_hardware && player->config.decode_mode == PLAYER_DECODE_MODE_SOFTWARE_ONLY)
-    return AVERROR(EPERM);
-  if (use_hardware) return AVERROR(ENOTSUP);
-  return 0;
 }

@@ -3,7 +3,7 @@
 
 
 #include "player_private.h"
-#include "backend_governor.h"
+#include "gpu_allocator.h"
 #include "load_control_config.h"
 #include <libavutil/log.h>
 #include <math.h>
@@ -342,16 +342,23 @@ static void update_video_pts(Player *is, double pts, int serial) {
 
 static void deliver_video_frame(Player *is, Frame *vp) {
   /* process_thread is the single publisher: the renderer sees only the frame
-   * selected by the PTS scheduler, never every frame produced by decode. */
-  if (!frame_slot_should_publish(&is->frame_slot))
+   * selected by the PTS scheduler, never every frame produced by decode. A
+   * due frame replaces one the renderer has not taken yet (latest wins). */
+  const int passthrough = vp->frame->format == AV_PIX_FMT_D3D11;
+  if (!frame_slot_should_publish(&is->frame_slot, passthrough))
     return;
 
   AVFrame *output = output_scaler_process(&is->output_scaler, vp->frame);
   if (!output)
     return;
-  frame_slot_publish(&is->frame_slot, output, vp->pts, vp->duration,
-                     player_get_duration(is));
+  const int published = frame_slot_publish(&is->frame_slot, output, vp->pts,
+                                           vp->duration,
+                                           player_get_duration(is));
+  if (published < 0)
+    return;
   stats_displayed(&is->stats);
+  if (published > 0)
+    stats_superseded(&is->stats);
 
   // if (is->video_callback) {
   //   PlayerVideoFrame frame;
@@ -572,7 +579,9 @@ void video_refresh(Player *is, double *remaining_time) {
   is->force_refresh = 0;
 }
 
-static int get_video_frame(Player *is, AVFrame *frame) {
+/* *decoded counts every picture out of the decoder (shown, dropped or
+ * still in the readback ring): the saturated guard's decode rate. */
+static int get_video_frame(Player *is, AVFrame *frame, uint64_t *decoded) {
   int got_picture;
 
   if (is->viddec.avctx) {
@@ -595,12 +604,51 @@ static int get_video_frame(Player *is, AVFrame *frame) {
   int64_t start_time = av_gettime_relative();
   if ((got_picture = decoder_decode_frame(&is->viddec, frame, NULL)) < 0)
     return -1;
+  if (got_picture)
+    ++*decoded;
+
+  /* End of stream (decoder_decode_frame returns 0 once with finished set):
+   * the secondary readback ring still holds the last frame; emit it. */
+  int drained = 0;
+  if (!got_picture && is->viddec.finished == is->viddec.pkt_serial) {
+    AVFrame *last = NULL;
+    if (hw_decoder_drain(is->hw_decoder, &last) > 0 && last) {
+      av_frame_unref(frame);
+      av_frame_move_ref(frame, last);
+      got_picture = drained = 1;
+    }
+  }
 
   if (got_picture) {
     AVFrame *resolved = NULL;
     int native_nv12 = 0;
-    int resolve_ret = hw_decoder_resolve_frame(is->hw_decoder, frame,
-                                                &resolved, &native_nv12);
+    int download_w = 0, download_h = 0;
+    int resolve_ret = 0;
+    if (!drained) {
+      if (frame->format == AV_PIX_FMT_D3D11)
+        output_scaler_download_size(&is->output_scaler, frame->width,
+                                    frame->height, &download_w, &download_h);
+      /* A frame of another packet serial never leaves the readback ring. */
+      hw_decoder_set_serial(is->hw_decoder, is->viddec.pkt_serial);
+      resolve_ret = hw_decoder_resolve_frame(is->hw_decoder, frame, &resolved,
+                                             &native_nv12, download_w, download_h);
+    } else {
+      resolved = frame;
+    }
+    /* EAGAIN: secondary readback ring warming up (one frame late); EINVAL: a
+     * GPU frame that must not reach Qt. Drop this frame, keep decoding. */
+    if (resolve_ret == AVERROR(EAGAIN) || resolve_ret == AVERROR(EINVAL)) {
+      av_frame_unref(frame);
+      return 0;
+    }
+    /* d3d11va-shared session on a lost device (TDR, driver reset): drop the
+     * frame and keep the thread; video_thread moves the stream to software
+     * (lost_gpu_step). Any other failure (a Qt-device download) ends the
+     * thread as before. */
+    if (resolve_ret < 0 && hw_decoder_device_error(is->hw_decoder)) {
+      av_frame_unref(frame);
+      return 0;
+    }
     if (resolve_ret < 0)
       return resolve_ret;
     if (resolved != frame) {
@@ -728,11 +776,152 @@ static void lower_own_priority(void) {
 #endif
 }
 
+/* ---- Saturated guard and lost-GPU fallback (spec 5.5, 5.7) -------------- */
+
+#ifdef PLAYER_STATIC
+/* Test hook: > 0 scales the decoded fps the saturated guard sees and treats
+ * the window as decoder-bound (as a GPU that cannot keep up would be). */
+static volatile double debug_saturation_ratio;
+void player_debug_saturation_input(double decoded_ratio) {
+  debug_saturation_ratio = decoded_ratio > 0 ? decoded_ratio : 0;
+}
+#endif
+
+/* Share of a window the decoder may spend blocked on a full picture queue
+ * and still count as the bottleneck. */
+#define GPU_HEALTH_OUTPUT_WAIT_SHARE 0.10
+
+/* Per video_thread state. */
+typedef struct GpuHealth {
+  GaSatWindow window;
+  int64_t start;          /* start of the current 1 s window, 0 = none */
+  uint64_t decoded;       /* decoded counter at the window start */
+  uint64_t input_waits;   /* viddec.input_waits at the window start */
+  uint64_t arrived;       /* videoq.put_count at the window start */
+  int empty_seen;         /* the queue was empty at an iteration this window */
+  int64_t output_wait_us; /* time blocked on the picture queue this window */
+  int adapter;            /* GPU of the window */
+  int serial;             /* packet serial of the window (a seek restarts it) */
+  GaRateWindow rate;      /* measured arrival rate of a live stream (reprice) */
+  int64_t fallback_next;  /* next software-fallback attempt, 0 = now */
+  int fallback_logged;
+} GpuHealth;
+
+static uint64_t videoq_put_count(Player *is) {
+  ffp_mutex_lock(is->videoq.mutex);
+  uint64_t n = is->videoq.put_count;
+  ffp_mutex_unlock(is->videoq.mutex);
+  return n;
+}
+
+static void gpu_health_restart(Player *is, GpuHealth *h, int64_t now, uint64_t decoded,
+                               int adapter, int serial) {
+  memset(&h->window, 0, sizeof(h->window));
+  memset(&h->rate, 0, sizeof(h->rate)); /* new session or seek: measure again */
+  h->start = now;
+  h->decoded = decoded;
+  h->input_waits = is->viddec.input_waits;
+  h->arrived = videoq_put_count(is);
+  h->empty_seen = 0;
+  h->output_wait_us = 0;
+  h->adapter = adapter;
+  h->serial = serial;
+}
+
+/* Once per second for a GPU stream: decoded fps of the last window vs the
+ * reference rate (ga_saturation_step). A window counts only when the
+ * decoder was the bottleneck all along: the packet queue never ran empty,
+ * the decoder never waited for a packet, and it barely waited on the
+ * picture queue. Live sources also measure the arrival rate (an undeclared
+ * rate is never taken as 30). 5 s behind -> the adapter is flagged saturated
+ * (no new stream; this one is not moved). Pause, step, a seek (including
+ * accurate seek), a backend change or a blocked window (> 3 s) restart the
+ * count. Called once per loop iteration. */
+static void gpu_health_step(Player *is, GpuHealth *h, uint64_t decoded,
+                            double source_fps, int64_t now) {
+  const int adapter = hw_decoder_device_error(is->hw_decoder)
+                          ? -1 : hw_decoder_adapter(is->hw_decoder);
+  const int serial = is->viddec.pkt_serial;
+  if (adapter < 0 || is->paused || is->step || is->accurate_seek_v_active) {
+    h->start = 0;
+    return;
+  }
+  if (!h->start || adapter != h->adapter || serial != h->serial) {
+    gpu_health_restart(is, h, now, decoded, adapter, serial);
+    return;
+  }
+  if (is->videoq.nb_packets == 0)
+    h->empty_seen = 1;
+  const int64_t elapsed = now - h->start;
+  if (elapsed < 1000)
+    return;
+  if (elapsed > 3000) { /* the thread waited (input, pause edge): not a sample */
+    gpu_health_restart(is, h, now, decoded, adapter, serial);
+    return;
+  }
+  GaSatSample sample;
+  sample.decoded_fps = (double)(decoded - h->decoded) * 1000.0 / (double)elapsed;
+  /* The decode target follows the playback speed. */
+  const double speed = is->playback_speed > 0 ? is->playback_speed : 1.0;
+  sample.source_fps = source_fps > 0 && source_fps <= 240 ? source_fps * speed : 0;
+  const uint64_t arrived = videoq_put_count(is);
+  /* Files: the reader is throttled by the queue, so arrival follows the
+   * decoder; only live sources have an independent arrival rate. */
+  sample.arrival_fps = is->realtime || is->is_client_source
+                           ? (double)(arrived - h->arrived) * 1000.0 / (double)elapsed
+                           : -1;
+  sample.starved = h->empty_seen || is->videoq.nb_packets == 0 ||
+                   is->viddec.input_waits != h->input_waits ||
+                   h->output_wait_us > (int64_t)(GPU_HEALTH_OUTPUT_WAIT_SHARE * elapsed * 1000);
+#ifdef PLAYER_STATIC
+  if (debug_saturation_ratio > 0) {
+    sample.decoded_fps *= debug_saturation_ratio;
+    sample.starved = 0;
+  }
+#endif
+  h->start = now;
+  h->decoded = decoded;
+  h->input_waits = is->viddec.input_waits;
+  h->arrived = arrived;
+  h->empty_seen = 0;
+  h->output_wait_us = 0;
+  /* Live streams are costed at open from a declared rate (ahihi:// declares
+   * none: 30); once the arrival rate is stable, the session's allocator cost
+   * follows it, so later streams see the real room on this GPU. */
+  double measured = 0;
+  if (sample.arrival_fps > 0 && speed == 1.0 &&
+      ga_rate_step(&h->rate, sample.arrival_fps, hw_decoder_costed_fps(is->hw_decoder), &measured))
+    hw_decoder_reprice(is->hw_decoder, measured, is->video_st->codecpar->width,
+                       is->video_st->codecpar->height, is->filename);
+  if (ga_saturation_step(&h->window, &sample, now))
+    hw_decoder_mark_saturated(is->hw_decoder, is->filename);
+}
+
+/* The d3d11va-shared device of this stream is lost: reopen in software,
+ * retried at most every GPU_DEVICE_ERROR_RETRY_MS on failure. */
+static void lost_gpu_step(Player *is, GpuHealth *h, int64_t now) {
+  if (!hw_decoder_device_error(is->hw_decoder) || now < h->fallback_next)
+    return;
+  int result = player_fallback_to_software(is);
+  if (result >= 0) {
+    h->fallback_next = 0;
+    h->fallback_logged = 0;
+    h->start = 0;
+    return;
+  }
+  h->fallback_next = now + GPU_DEVICE_ERROR_RETRY_MS;
+  if (!h->fallback_logged) {
+    h->fallback_logged = 1;
+    char text[96];
+    av_strerror(result, text, sizeof(text));
+    av_log(NULL, AV_LOG_WARNING,
+           "[hwdecode] software fallback failed: %s url=%s; retrying every %d ms\n",
+           text, is->filename ? is->filename : "(none)", GPU_DEVICE_ERROR_RETRY_MS);
+  }
+}
+
 int video_thread(void *arg) {
   Player *is = arg;
-  player_atomic_exchange(&is->decode_switch_request,0);
-  BackendParticipant participant = {0};
-  int switch_wait_logged = 0;
   AVFrame *frame = av_frame_alloc();
   double pts;
   double duration;
@@ -747,6 +936,13 @@ int video_thread(void *arg) {
   enum AVPixelFormat last_format = -2;
   int last_serial = -1;
   int last_vfilter_idx = 0;
+  /* Source rate for the saturated guard (the filter rate may differ). */
+  const AVRational guessed_rate = frame_rate;
+  const double source_fps =
+      guessed_rate.num > 0 && guessed_rate.den > 0 ? av_q2d(guessed_rate) : 0;
+  GpuHealth health;
+  memset(&health, 0, sizeof(health));
+  uint64_t decoded = 0;
 
   if (!frame)
     return AVERROR(ENOMEM);
@@ -755,70 +951,17 @@ int video_thread(void *arg) {
 
   for (;;) {
     int64_t iter_start = av_gettime_relative();
+    {
+      const int64_t now = player_tick_ms();
+      lost_gpu_step(is, &health, now);
+      gpu_health_step(is, &health, decoded, source_fps, now);
+    }
 
-    /* All switches, including explicit ABI requests, share one global owner.
-     * No monitor thread retains a Player pointer or rebuilds a codec. */
-    int64_t now = player_tick_ms();
-    long manual = 0;
-    if (!participant.target)
-      manual = player_atomic_exchange(&is->decode_switch_request,0);
-    int hardware = hw_decoder_backend(is->hw_decoder) != PLAYER_DECODE_SOFTWARE;
-    /* Conservative trial estimate: 32 surfaces at four bytes per pixel.
-     * Actual driver allocation is checked again through measured DXGI usage. */
-    participant.estimated_mib = is->viddec.avctx ?
-        (double)is->viddec.avctx->width * is->viddec.avctx->height * GPU_ESTIMATED_SURFACE_COUNT * GPU_ESTIMATED_BYTES_PER_PIXEL / 1048576.0 : 0;
-    int request = participant.target ? 0 : backend_governor_claim(
-        &participant,hw_decoder_adapter(is->hw_decoder),hardware,
-        is->config.decode_mode == PLAYER_DECODE_MODE_AUTO,
-        player_atomic_load(&is->hw_promotion_blocked),manual,now);
-    if (manual && !request)
-      player_atomic_cas(&is->decode_switch_request,manual,0);
-    if (request) {
-      int want_hardware = request == 1;
-      /* Only automatic admission can exceed the four initial slots. */
-      decode_scheduler_runtime_gpu_permission(want_hardware ? (manual ? 2 : 1) : 0);
-      int result = player_switch_video_decoder(is,want_hardware);
-      decode_scheduler_runtime_gpu_permission(0);
-      switch_wait_logged = 0;
-      av_log(NULL,AV_LOG_INFO,
-          "[gpu-governor] begin player=%p adapter=%d target=%s origin=%s result=%d\n",
-          (void *)is,hw_decoder_adapter(is->hw_decoder),
-          want_hardware ? "GPU" : "CPU",manual ? "ABI" : "AUTO",result);
-      if (result < 0) {
-        if (want_hardware && result != AVERROR(ENOSPC) &&
-            result != AVERROR(EAGAIN) && result != AVERROR(EPERM))
-          player_atomic_exchange(&is->hw_promotion_blocked,1);
-        backend_governor_finish(&participant,hardware,0,player_tick_ms());
-      }
-    }
-    /* A timeout is diagnostic only: never free the global token while this
-     * owner may still complete a switch. Closing/aborting joins this thread. */
-    if (participant.target && !switch_wait_logged &&
-        now-participant.started>GPU_SWITCH_WARNING_MS) {
-      switch_wait_logged=1;
-      av_log(NULL,AV_LOG_WARNING,
-          "[gpu-governor] waiting for confirmation player=%p; further switches blocked\n",
-          (void *)is);
-    }
-    ret = get_video_frame(is, frame);
+    ret = get_video_frame(is, frame, &decoded);
     if (ret < 0)
       goto the_end;
     if (!ret)
       continue;
-    participant.last_frame=player_tick_ms();
-    if (participant.target) {
-      hardware=hw_decoder_backend(is->hw_decoder) != PLAYER_DECODE_SOFTWARE;
-      int success=hardware == (participant.target==1);
-      if (!success && participant.target==1)
-        player_atomic_exchange(&is->hw_promotion_blocked,1);
-      av_log(NULL,AV_LOG_INFO,
-          "[gpu-governor] confirmed player=%p target=%s actual=%s success=%d elapsed_ms=%lld\n",
-          (void *)is,participant.target==1 ? "GPU" : "CPU",
-          hardware ? "GPU" : "CPU",success,
-          (long long)(participant.last_frame-participant.started));
-      backend_governor_finish(&participant,hardware,success,participant.last_frame);
-    }
-
     /* Capture per-frame metadata from the RAW decoded frame. opaque_ref does
      * NOT survive the filter graph (buffersrc->buffersink), so read the
      * live-edge marker and pkt_pos here, before av_buffersrc_add_frame. */
@@ -920,6 +1063,7 @@ int video_thread(void *arg) {
                           is->viddec.pkt_serial, frame_live_edge);
       int64_t t4 = av_gettime_relative();
       total_queue_time += (t4 - t3);
+      health.output_wait_us += t4 - t3; /* blocked on a full picture queue */
 
       av_frame_unref(frame);
       if (is->videoq.serial != is->viddec.pkt_serial)
@@ -947,7 +1091,6 @@ int video_thread(void *arg) {
       goto the_end;
   }
 the_end:
-  backend_governor_leave(&participant,player_tick_ms());
   avfilter_graph_free(&graph);
   av_frame_free(&frame);
   return 0;

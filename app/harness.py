@@ -12,6 +12,7 @@ Sửa danh sách URLS ngay bên dưới rồi chạy:
     python app/harness.py
 """
 
+import os
 import sys
 import time
 from pathlib import Path
@@ -30,7 +31,7 @@ from PySide6.QtCore import QTimer, QUrl
 from PySide6.QtQuickWidgets import QQuickWidget
 from PySide6.QtWidgets import QApplication, QMainWindow
 
-from player_plugin import configure_engine
+from player_plugin import configure_engine, prepare, render_adapter
 from qmlsupport import configure_diagnostics
 from player_types import PlayerSourceType, URLSourceType
 
@@ -132,6 +133,21 @@ def _start_measuring(app, seconds: int, stream_count: int) -> None:
     QTimer.singleShot(2000 + seconds * 1000, finish)
 
 
+def report_render_adapter() -> None:
+    """Nạp plugin (prepare) ngay sau QApplication, như VMS.py, rồi in GPU mà
+    core đã chọn cho Qt. Plugin tự chọn lúc nạp — app không cần gọi gì."""
+    prepare()
+    st = render_adapter.status()
+    if st is None:
+        print("render adapter: chua co trang thai", file=sys.stderr)
+        return
+    luid = (f"0x{st.luid[1] & 0xFFFFFFFF:08x}:0x{st.luid[0]:08x}" if st.luid else "-")
+    print(f"render adapter luid={luid} index={st.dxgi_index} reason={st.reason} "
+          f"in_time={'?' if st.in_time is None else int(st.in_time)} applied={int(st.applied)} "
+          f"QT_D3D_ADAPTER_INDEX={os.environ.get('QT_D3D_ADAPTER_INDEX', '-')}",
+          file=sys.stderr)
+
+
 def main() -> int:
     urls = [u for u in URLS if u.strip()]
     if not urls:
@@ -142,6 +158,7 @@ def main() -> int:
     configure_diagnostics()
 
     app = QApplication(sys.argv[:1])
+    report_render_adapter()
 
     win = QMainWindow()
     win.setWindowTitle("VideoItem harness")

@@ -77,6 +77,7 @@ void PlayerHandle::coreStatsCallback(void *userData,
   map.insert(QStringLiteral("total_bytes"), qlonglong(report->total_bytes));
   map.insert(QStringLiteral("frames_decoded"), report->frames_decoded);
   map.insert(QStringLiteral("frames_displayed"), report->frames_displayed);
+  map.insert(QStringLiteral("frames_superseded"), report->frames_superseded);
   map.insert(QStringLiteral("drops_early"), report->drops_early);
   map.insert(QStringLiteral("drops_late"), report->drops_late);
   map.insert(QStringLiteral("drops_queue"), report->drops_queue);
@@ -360,6 +361,7 @@ void PlayerHandle::startPendingOpen() {
   config.softwareThreads = m_softwareThreads;
   config.d3d11Device = m_d3d11Device;
   config.performanceLog = m_performanceLog;
+  config.maxRenderFps = m_maxRenderFps;
   const RuntimeConfig appliedConfig = m_appliedConfig;
   const bool hasAppliedConfig = m_hasAppliedConfig;
   QPointer<PlayerHandle> self(this);
@@ -470,6 +472,7 @@ void PlayerHandle::startPendingOpen() {
             player_set_opt(raw, "decoder_threads", threads.constData());
           }
           player_set_d3d11_device(raw, config.d3d11Device);
+          player_set_max_render_fps(raw, config.maxRenderFps);
           player_set_performance_log(raw, config.performanceLog ? 1 : 0);
         }
 

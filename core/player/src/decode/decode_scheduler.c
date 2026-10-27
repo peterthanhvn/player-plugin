@@ -4,19 +4,9 @@
 #include <math.h>
 static PlayerLock g_lock = PLAYER_LOCK_INIT;
 static PlayerCond g_cond = PLAYER_COND_INIT;
-static int used, waiting, limit = CPU_GATE_MIN_CONCURRENCY, healthy, delay_ms, hardware;
+static int used, waiting, limit = CPU_GATE_MIN_CONCURRENCY, healthy, delay_ms;
 static int64_t next_start, sampled;
 static double load;
-static int gpu_open_paused;
-static PLAYER_THREAD_LOCAL int runtime_gpu_permission;
-void decode_scheduler_runtime_gpu_permission(int enabled) {
-  runtime_gpu_permission = enabled;
-}
-void decode_scheduler_pause_gpu_open(int paused) {
-  player_lock(&g_lock);
-  gpu_open_paused = paused;
-  player_unlock(&g_lock);
-}
 typedef struct Waiter { struct Waiter *next; } Waiter;
 static Waiter *head, *tail;
 static void remove_waiter(Waiter *w) {
@@ -54,9 +44,12 @@ void decode_scheduler_cpu_sample(double pct, int valid) {
   player_cond_wake_all(&g_cond);
   player_unlock(&g_lock);
 }
-void decode_scheduler_stats(int *active, int *queued, int *cap, int *delay) {
+void decode_scheduler_stats(int *active, int *queued, int *cap, int *delay,
+                            int *fresh) {
   player_lock_shared(&g_lock);
   *active = used; *queued = waiting; *cap = limit; *delay = delay_ms;
+  if (fresh)
+    *fresh = sampled && player_tick_ms() - sampled <= CPU_SAMPLE_MAX_AGE_MS;
   player_unlock_shared(&g_lock);
 }
 int decode_scheduler_acquire(DecodeWorkClass kind,
@@ -91,26 +84,6 @@ void decode_scheduler_release(DecodeWorkClass kind) {
   if (used > 0) --used;
   player_cond_wake_all(&g_cond);
   player_unlock(&g_lock);
-}
-int decode_scheduler_reserve_gpu_slot(void) {
-  player_lock(&g_lock);
-  int accepted = runtime_gpu_permission == 1 ||
-      (hardware < GPU_INITIAL_STREAM_LIMIT && (runtime_gpu_permission == 2 || !gpu_open_paused));
-  runtime_gpu_permission = 0;
-  if (accepted) ++hardware;
-  player_unlock(&g_lock);
-  return accepted;
-}
-void decode_scheduler_release_gpu_slot(void) {
-  player_lock(&g_lock);
-  if (hardware > 0) --hardware;
-  player_unlock(&g_lock);
-}
-void decode_scheduler_gpu_slots(int *reserved, int *capacity) {
-  player_lock_shared(&g_lock);
-  if (reserved) *reserved = hardware;
-  if (capacity) *capacity = GPU_INITIAL_STREAM_LIMIT;
-  player_unlock_shared(&g_lock);
 }
 void decode_scheduler_wake_all(void) {
   player_lock(&g_lock);

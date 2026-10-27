@@ -53,8 +53,18 @@ static int build_format_ctx(Player *is, DescribeStreamInfo *v,
   else
     vst->time_base = (AVRational){1, 90000};
 
-  if (v->fr_num > 0 && v->fr_den > 0)
-    vst->avg_frame_rate = (AVRational){v->fr_num, v->fr_den};
+  /* Declared rate (frame_rate, else fps). av_guess_frame_rate reads
+   * r_frame_rate, so both are set: the GPU allocator costs the stream with
+   * it at open instead of the 30 fps default. */
+  const double declared = describe_stream_rate(v);
+  if (declared > 0) {
+    const AVRational fr = v->fr_num > 0 && v->fr_den > 0 &&
+                                  (double)v->fr_num / v->fr_den == declared
+                              ? (AVRational){v->fr_num, v->fr_den}
+                              : av_d2q(declared, 1001000);
+    vst->avg_frame_rate = fr;
+    vst->r_frame_rate = fr;
+  }
 
   is->ic           = ic;
   is->video_stream = vst->index; /* 0 */
@@ -301,6 +311,20 @@ int client_source_read_thread(void *arg) {
          "[ahihi] describe: video idx=%d codec=%d, audio idx=%d codec=%d rate=%d\n",
          src->video_desc_index, v->codec_id,
          src->audio_desc_index, a ? a->codec_id : -1, a ? a->sample_rate : 0);
+  /* Every stream the server described, as parsed: shows which fields it
+   * sends (0 / -1 / -99 = absent). frame_rate is what the GPU allocator costs
+   * the stream with; without it the stream is costed at 30 fps. */
+  for (int i = 0; i < src->client.describe->count; ++i) {
+    const DescribeStreamInfo *s = &src->client.describe->streams[i];
+    av_log(NULL, AV_LOG_INFO,
+           "[ahihi] describe stream=%d/%d index=%d type=%d codec=%d profile=%d level=%d "
+           "bit_rate=%lld timebase=%d/%d frame_rate=%d/%d fps=%.3f %dx%d pix_fmt=%d "
+           "sample_rate=%d channels=%d sample_fmt=%d frame_size=%d extradata=%d url=%s\n",
+           i, src->client.describe->count, s->index, s->media_type, s->codec_id, s->profile,
+           s->level, (long long)s->bit_rate, s->tb_num, s->tb_den, s->fr_num, s->fr_den, s->fps,
+           s->width, s->height, s->pix_fmt, s->sample_rate, s->channels, s->sample_fmt,
+           s->frame_size, s->extradata_size, is->filename ? is->filename : "(none)");
+  }
 
   if (build_format_ctx(is, v, a) < 0) {
     player_report_error(is, AVERROR(ENOMEM), "synthetic ctx build failed");

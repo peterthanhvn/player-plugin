@@ -36,8 +36,18 @@ int decoder_decode_frame(Decoder *d, AVFrame *frame, AVSubtitle *sub) {
           if (decode_scheduler_acquire(work_class,
                                        &d->queue->abort_request) < 0)
             return -1;
+#ifdef PLAYER_STATIC /* test hook: the picture was dropped (no frame) */
+          if (hw_decoder_debug_decode_failing(d->hw_decoder))
+            ret = AVERROR(EAGAIN);
+          else
+#endif
           ret = avcodec_receive_frame(d->avctx, frame);
           decode_scheduler_release(work_class);
+          /* A secondary-GPU device lost mid-stream (TDR): report "no frame"
+           * and keep the thread (hw_decoder.h). */
+          if (ret < 0 && ret != AVERROR(EAGAIN) && ret != AVERROR_EOF &&
+              hw_decoder_check_device_lost(d->hw_decoder))
+            return 0;
           if (ret >= 0) {
             frame->pts = frame->best_effort_timestamp;
           }
@@ -72,8 +82,10 @@ int decoder_decode_frame(Decoder *d, AVFrame *frame, AVSubtitle *sub) {
     }
 
     do {
-      if (d->queue->nb_packets == 0)
+      if (d->queue->nb_packets == 0) {
+        ++d->input_waits; /* about to block for input (saturated guard) */
         ffp_cond_signal(d->empty_queue_cond);
+      }
       if (d->packet_pending) {
         d->packet_pending = 0;
       } else {
@@ -82,6 +94,7 @@ int decoder_decode_frame(Decoder *d, AVFrame *frame, AVSubtitle *sub) {
           return -1;
         if (old_serial != d->pkt_serial) {
           avcodec_flush_buffers(d->avctx);
+          hw_decoder_flush(d->hw_decoder); /* secondary readback ring */
           d->finished = 0;
           d->next_pts = d->start_pts;
           d->next_pts_tb = d->start_pts_tb;
@@ -89,6 +102,7 @@ int decoder_decode_frame(Decoder *d, AVFrame *frame, AVSubtitle *sub) {
           /* Vua nhay GOP o tang packet: don DPB nhung KHONG dung serial, de
            * video_thread khoi dung lai filter graph. */
           avcodec_flush_buffers(d->avctx);
+          hw_decoder_flush(d->hw_decoder);
         }
       }
       if (d->queue->serial == d->pkt_serial)
@@ -125,7 +139,14 @@ int decoder_decode_frame(Decoder *d, AVFrame *frame, AVSubtitle *sub) {
                                      &d->queue->abort_request) < 0)
           return -1;
       }
-      int send_ret = avcodec_send_packet(d->avctx, d->pkt);
+      int send_ret;
+#ifdef PLAYER_STATIC /* test hook: hwaccel begin/end_frame failed */
+      if (d->avctx->codec_type == AVMEDIA_TYPE_VIDEO &&
+          hw_decoder_debug_decode_failing(d->hw_decoder))
+        send_ret = AVERROR_EXTERNAL;
+      else
+#endif
+      send_ret = avcodec_send_packet(d->avctx, d->pkt);
       if (d->avctx->codec_type == AVMEDIA_TYPE_VIDEO)
         decode_scheduler_release(send_class);
       if (send_ret == AVERROR(EAGAIN)) {
@@ -135,6 +156,14 @@ int decoder_decode_frame(Decoder *d, AVFrame *frame, AVSubtitle *sub) {
         d->packet_pending = 1;
       } else {
         av_packet_unref(d->pkt);
+        /* begin/end_frame failed on a removed secondary device: the picture
+         * is dropped and no frame will ever come out. Return "no frame" and
+         * keep the thread (hw_decoder_check_device_lost asks the device only
+         * on such failures). */
+        if (send_ret < 0 && send_ret != AVERROR_EOF &&
+            d->avctx->codec_type == AVMEDIA_TYPE_VIDEO &&
+            hw_decoder_check_device_lost(d->hw_decoder))
+          return 0;
       }
     }
   }

@@ -7,6 +7,7 @@
 #include <libavutil/pixfmt.h>
 #include <libswscale/swscale.h>
 
+#include <math.h>
 #include <string.h>
 
 static void reset_frames(PlayerOutputScaler *scaler) {
@@ -67,6 +68,68 @@ void output_scaler_set_view(PlayerOutputScaler *scaler,
   else
     player_view_reset(&scaler->view);
   ffp_mutex_unlock(scaler->config_mutex);
+}
+
+static int download_axis(int src, int req, double view_size) {
+  if (src <= 0)
+    return 0;
+  if (req <= 0)
+    return src;
+  /* -1e-9: 960 / 0.25 must stay 3840, not round up past it. */
+  int size = (int)ceil(req / view_size - 1e-9);
+  const int floor8 = (src + 7) / 8;
+  if (size < floor8)
+    size = floor8;
+  size = (size + 1) & ~1;
+  if (size > src)
+    size = src & ~1 ? src & ~1 : src;
+  return size < 2 ? FFMIN(2, src) : size;
+}
+
+void output_download_size(int src_w, int src_h, int req_w, int req_h,
+                          const PlayerViewRect *view, int *w, int *h) {
+  double view_size = view && view->active && view->size > 0 && view->size < 1
+                         ? view->size : 1.0;
+  if (req_w <= 0 || req_h <= 0)
+    req_w = req_h = 0; /* no UI size yet: source size */
+  if (w)
+    *w = download_axis(src_w, req_w, view_size);
+  if (h)
+    *h = download_axis(src_h, req_h, view_size);
+}
+
+void output_scaler_download_size(PlayerOutputScaler *scaler, int src_w,
+                                 int src_h, int *w, int *h) {
+  int req_w = 0, req_h = 0;
+  PlayerViewRect view;
+  player_view_reset(&view);
+  if (scaler && scaler->config_mutex) {
+    ffp_mutex_lock(scaler->config_mutex);
+    req_w = scaler->requested_width;
+    req_h = scaler->requested_height;
+    view = scaler->view;
+    ffp_mutex_unlock(scaler->config_mutex);
+  }
+  output_download_size(src_w, src_h, req_w, req_h, &view, w, h);
+}
+
+/* Same choice as frame_slot.c map_matrix: the frame's tag, else HD (>= 720
+ * rows) BT.709 and SD BT.601. A secondary-GPU download is cell-sized, so an
+ * untagged one carries its source's implied matrix (secondary_scaler). */
+int output_scaler_sws_colorspace(const AVFrame *source) {
+  switch (source->colorspace) {
+  case AVCOL_SPC_BT709:
+    return SWS_CS_ITU709;
+  case AVCOL_SPC_BT470BG:
+  case AVCOL_SPC_SMPTE170M:
+  case AVCOL_SPC_FCC:
+    return SWS_CS_ITU601;
+  case AVCOL_SPC_BT2020_NCL:
+  case AVCOL_SPC_BT2020_CL:
+    return SWS_CS_BT2020;
+  default:
+    return source->height >= 720 ? SWS_CS_ITU709 : SWS_CS_ITU601;
+  }
 }
 
 typedef struct CropRect {
@@ -158,21 +221,22 @@ AVFrame *output_scaler_process(PlayerOutputScaler *scaler, AVFrame *source) {
     scaler->scale_flags = flags;
   }
 
+  /* A ring slot whose buffer is still referenced elsewhere (frame slot or
+   * renderer) gets a fresh buffer; the referenced one is never rewritten, so
+   * the caller may publish any number of outputs before the consumer takes
+   * one. sws_scale writes every pixel, so nothing needs copying. */
   AVFrame *output = scaler->frames[scaler->next_frame++ % 3];
   if (output->format != AV_PIX_FMT_BGRA || output->width != output_width ||
-      output->height != output_height) {
+      output->height != output_height || !av_frame_is_writable(output)) {
     av_frame_unref(output);
     output->format = AV_PIX_FMT_BGRA;
     output->width = output_width;
     output->height = output_height;
     if (av_frame_get_buffer(output, 32) < 0)
       return NULL;
-  } else if (av_frame_make_writable(output) < 0) {
-    return NULL;
   }
 
-  const int color_space = source->height >= 720 ? SWS_CS_ITU709
-                                                 : SWS_CS_ITU601;
+  const int color_space = output_scaler_sws_colorspace(source);
   const int *coefficients = sws_getCoefficients(color_space);
   const int source_full_range = source->color_range == AVCOL_RANGE_JPEG;
   if (sws_setColorspaceDetails(scaler->sws, coefficients, source_full_range,

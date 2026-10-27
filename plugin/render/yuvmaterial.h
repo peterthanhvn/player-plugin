@@ -25,6 +25,8 @@ public:
   /* Nhận ownership của reference frame mới. Gọi trên render thread. */
   void setFrame(PlayerFrame *frame, const PlayerFrameInfo &info);
   void setRenderSize(const QSize &size) { m_renderSize = size; }
+  /* VideoItem.renderPath for native D3D11 frames; applies from the next frame. */
+  void setRenderPath(RenderPathSetting setting) { m_renderPath = setting; }
   /* Zoom Detail view; only native D3D11 frames are cropped here (software
    * frames arrive already cropped by the core). Re-targets the frame currently
    * held, so it also works when no new frame arrives. Returns true if changed. */
@@ -43,10 +45,10 @@ private:
   PlaneTexture *m_planes[3] = {nullptr, nullptr, nullptr};
   QMatrix4x4    m_colorMatrix;
   PlayerFrame  *m_pendingFrame = nullptr;
-  PlayerColorRange m_matrixRange = PLAYER_RANGE_LIMITED;
-  int           m_matrixHeight = 0;
+  PlayerFrameColor m_matrixColor{}; /* tags m_colorMatrix was built from */
   bool          m_hasColorMatrix = false;
   QSize         m_renderSize;
+  RenderPathSetting m_renderPath = RenderPathSetting::Auto;
   PlayerViewRect m_view{}; /* zero = not zoomed */
   QSize         m_nativeFrameSize; /* luma size of the D3D11 frame being held */
 };

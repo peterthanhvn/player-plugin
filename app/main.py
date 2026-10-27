@@ -41,12 +41,27 @@ from PySide6.QtWidgets import (
 
 from bridge import GridBridge
 from camera_tree import CAMERA_MIME, CameraTree, load_cameras
-from player_plugin import configure_engine
+from player_plugin import configure_engine, prepare, render_adapter
 from player_plugin import logging as player_logging
 from qmlsupport import configure_diagnostics
 
 QML_FILE = ROOT / "app" / "qml" / "Grid.qml"
 CAMERAS_FILE = ROOT / "app" / "cameras.json"
+
+
+def report_render_adapter() -> None:
+    """Nạp plugin (prepare) ngay sau QApplication, như VMS.py, rồi in GPU mà
+    core đã chọn cho Qt. Plugin tự chọn lúc nạp — app không cần gọi gì."""
+    prepare()
+    st = render_adapter.status()
+    if st is None:
+        print("render adapter: chua co trang thai", file=sys.stderr)
+        return
+    luid = (f"0x{st.luid[1] & 0xFFFFFFFF:08x}:0x{st.luid[0]:08x}" if st.luid else "-")
+    print(f"render adapter luid={luid} index={st.dxgi_index} reason={st.reason} "
+          f"in_time={'?' if st.in_time is None else int(st.in_time)} applied={int(st.applied)} "
+          f"QT_D3D_ADAPTER_INDEX={os.environ.get('QT_D3D_ADAPTER_INDEX', '-')}",
+          file=sys.stderr)
 
 
 class GridView(QQuickWidget):
@@ -296,6 +311,7 @@ class MainWindow(QMainWindow):
 def main() -> int:
     configure_diagnostics()
     app = QApplication(sys.argv[:1])
+    report_render_adapter()
 
     cameras = load_cameras(CAMERAS_FILE)
     if not cameras:

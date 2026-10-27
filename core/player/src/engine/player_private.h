@@ -139,6 +139,7 @@ typedef struct PlayerConfig {
   int decoder_threads; /* 0 = FFmpeg auto */
   PlayerDecodeMode decode_mode;
   char *hwaccel;       /* av_strdup'd, NULL = disabled */
+  int max_render_fps;  /* render rate cap of the cell (GPU placement), default 30 */
 
   /* Playback */
   int framedrop; /* 1=always, 0=never, -1=auto */
@@ -189,6 +190,8 @@ typedef struct PacketQueue {
   int64_t rate_t0;   /* moc cua so do hien tai */
   int rate_count;    /* so packet da ve trong cua so */
   double pkt_rate;   /* packet/giay do duoc; 0 = chua do xong */
+  /* Packets ever put (under mutex): the saturated guard's arrival rate. */
+  uint64_t put_count;
   PlayerStatsCore *stats; /* optional owner used for overflow-drop accounting */
   FFPMutex *mutex;
   FFPCond *cond;
@@ -316,6 +319,9 @@ typedef struct Decoder {
   AVRational next_pts_tb;
   FFPThread *decoder_tid;
   HwDecoder *hw_decoder;
+  /* Times the decoder found its packet queue empty (it then blocks for
+   * input). Decoder thread only: the saturated guard's "starved" signal. */
+  uint64_t input_waits;
 } Decoder;
 
 /* Decoder functions */
@@ -461,9 +467,6 @@ struct Player {
   int64_t audio_pace_last;  /* wall-clock (us) of the last delivery */
 
   /* Video */
-  /* Atomic mailbox: 0 idle, 1 GPU, 2 CPU. Latest queued request wins. */
-  volatile long decode_switch_request;
-  volatile long hw_promotion_blocked;
   /* Set by any thread that changed the output (size, view); process_thread
    * consumes it and delivers the last shown frame again. */
   volatile long output_refresh_requested;

@@ -1,8 +1,10 @@
 #include "output_scaler.h"
+#include "frame_slot.h"
 #include "test_util.h"
 
 #include <libavutil/frame.h>
 #include <libavutil/pixfmt.h>
+#include <libswscale/swscale.h>
 
 #include <stdlib.h>
 #include <string.h>
@@ -159,6 +161,184 @@ static void test_view_crop(enum AVPixelFormat format) {
   output_scaler_destroy(&scaler);
 }
 
+static void fill_luma(AVFrame *frame, uint8_t y, uint8_t c) {
+  for (int row = 0; row < frame->height; ++row)
+    memset(frame->data[0] + row * frame->linesize[0], y, frame->width);
+  for (int row = 0; row < frame->height / 2; ++row) {
+    memset(frame->data[1] + row * frame->linesize[1], c, frame->width / 2);
+    memset(frame->data[2] + row * frame->linesize[2], c, frame->width / 2);
+  }
+}
+
+/* Latest wins over the scaler's three-frame ring: five scaled frames
+ * published with no acquire leave the newest intact in the slot, the replaced
+ * ones are freed, and a frame the consumer holds is never rewritten. */
+static void test_published_outputs_stay_intact(void) {
+  PlayerOutputScaler scaler;
+  CHECK(output_scaler_init(&scaler) == 0);
+  output_scaler_set_size(&scaler, 64, 36);
+  FrameSlot slot;
+  CHECK(frame_slot_init(&slot) == 0);
+  AVFrame *source = make_quadrants(AV_PIX_FMT_YUV420P, 128, 72);
+  CHECK(source != NULL);
+
+  /* Hold one frame like the renderer does: luma 40. */
+  fill_luma(source, 40, 128);
+  CHECK(frame_slot_publish(&slot, output_scaler_process(&scaler, source), 0.0,
+                           0.0, -1.0) == 0);
+  PlayerFrame *held = NULL;
+  CHECK(frame_slot_acquire(&slot, 0, &held) == 1);
+  PlayerFrameInfo info;
+  player_frame_info(held, &info);
+  const uint8_t held_blue = info.plane[0][0];
+
+  AVBufferRef *previous = NULL;
+  for (int i = 0; i < 5; ++i) {
+    fill_luma(source, (uint8_t)(60 + 30 * i), 128);
+    AVFrame *out = output_scaler_process(&scaler, source);
+    CHECK(out != NULL);
+    if (!out)
+      break;
+    CHECK(frame_slot_publish(&slot, out, 0.04 * (i + 1), 0.04, -1.0) ==
+          (i > 0));
+    /* The slot dropped the frame it replaced: what is left is the scaler's
+     * ring slot and this test's own reference. */
+    if (previous)
+      CHECK(av_buffer_get_ref_count(previous) == 2);
+    av_buffer_unref(&previous);
+    previous = av_buffer_ref(out->buf[0]);
+  }
+  av_buffer_unref(&previous);
+
+  /* The held frame was not overwritten by the ring wrapping around. */
+  player_frame_info(held, &info);
+  CHECK(info.plane[0][0] == held_blue);
+  player_frame_release(held);
+
+  PlayerFrame *latest = NULL;
+  CHECK(frame_slot_acquire(&slot, 1, &latest) == 1);
+  player_frame_info(latest, &info);
+  CHECK(info.seq == 6);
+  const uint8_t expected[4] = {info.plane[0][0], info.plane[0][1],
+                               info.plane[0][2], 255};
+  CHECK(info.plane[0][0] > held_blue + 100); /* luma 180, not 40 */
+  /* Newest content, unmodified by the later ring slots: still flat. */
+  AVFrame view = {0};
+  view.width = info.width;
+  view.height = info.height;
+  view.data[0] = (uint8_t *)info.plane[0];
+  view.linesize[0] = info.linesize[0];
+  CHECK(is_flat(&view, expected));
+  player_frame_release(latest);
+
+  av_frame_free(&source);
+  frame_slot_destroy(&slot);
+  output_scaler_destroy(&scaler);
+}
+
+/* Secondary-GPU download size: cell size divided by the zoom, never above the
+ * source, never below 1/8 of it, always even. */
+/* BT.709-tagged SD-sized frame: converted with BT.709, not by its height.
+ * Limited-range Y=81 Cb=90 Cr=240 is pure red (255,0,0) in BT.601 but
+ * (~255,~22,~1) in... use a grey-free probe: Y=126 Cb=128 Cr=200. */
+static void convert_one(enum AVColorSpace tag, uint8_t bgra[4]) {
+  PlayerOutputScaler scaler;
+  CHECK(output_scaler_init(&scaler) == 0);
+  AVFrame *f = av_frame_alloc();
+  f->format = AV_PIX_FMT_NV12;
+  f->width = 960;
+  f->height = 540;
+  f->color_range = AVCOL_RANGE_MPEG;
+  f->colorspace = tag;
+  CHECK(av_frame_get_buffer(f, 32) == 0);
+  memset(f->data[0], 126, (size_t)f->linesize[0] * f->height);
+  for (int y = 0; y < f->height / 2; ++y)
+    for (int x = 0; x < f->width / 2; ++x) {
+      f->data[1][y * f->linesize[1] + 2 * x] = 128;
+      f->data[1][y * f->linesize[1] + 2 * x + 1] = 200;
+    }
+  AVFrame *out = output_scaler_process(&scaler, f);
+  CHECK(out != NULL);
+  if (out)
+    memcpy(bgra, out->data[0] + 270 * out->linesize[0] + 480 * 4, 4);
+  av_frame_free(&f);
+  output_scaler_destroy(&scaler);
+}
+
+static void test_tagged_matrix(void) {
+  uint8_t c709[4] = {0}, c601[4] = {0}, untagged[4] = {0};
+  convert_one(AVCOL_SPC_BT709, c709);
+  convert_one(AVCOL_SPC_SMPTE170M, c601);
+  convert_one(AVCOL_SPC_UNSPECIFIED, untagged);
+  /* Y=126 Cr=200 limited: G = 1.164(Y-16) - k*(Cr-128).
+   * BT.709 k=0.533 -> G ~ 90; BT.601 k=0.813 -> G ~ 70. R: 709 1.793 -> ~257
+   * clipped 255; 601 1.596 -> ~243. */
+  printf("tagged matrix: 709 BGR=%d,%d,%d 601 BGR=%d,%d,%d untagged=%d,%d,%d\n",
+         c709[0], c709[1], c709[2], c601[0], c601[1], c601[2],
+         untagged[0], untagged[1], untagged[2]);
+  CHECK(c709[1] >= 87 && c709[1] <= 93);
+  CHECK(c601[1] >= 67 && c601[1] <= 73);
+  CHECK(c709[2] >= 252);
+  CHECK(c601[2] >= 239 && c601[2] <= 247);
+  /* Untagged 540-row frame: height rule -> BT.601 (unchanged fallback). */
+  CHECK(untagged[1] == c601[1]);
+  AVFrame probe = {0};
+  probe.height = 2160;
+  CHECK(output_scaler_sws_colorspace(&probe) == SWS_CS_ITU709);
+  probe.height = 540;
+  CHECK(output_scaler_sws_colorspace(&probe) == SWS_CS_ITU601);
+  probe.colorspace = AVCOL_SPC_BT709;
+  CHECK(output_scaler_sws_colorspace(&probe) == SWS_CS_ITU709);
+  probe.colorspace = AVCOL_SPC_BT2020_NCL;
+  CHECK(output_scaler_sws_colorspace(&probe) == SWS_CS_BT2020);
+}
+
+static void test_download_size(void) {
+  PlayerViewRect inactive = {0, 0.5, 0.5, 1.0};
+  PlayerViewRect quarter = {1, 0.5, 0.5, 0.25};
+  PlayerViewRect half = {1, 0.5, 0.5, 0.5};
+  int w = 0, h = 0;
+  /* download_size_cell */
+  output_download_size(3840, 2160, 960, 540, &inactive, &w, &h);
+  CHECK(w == 960 && h == 540);
+  output_download_size(3840, 2160, 960, 540, NULL, &w, &h);
+  CHECK(w == 960 && h == 540);
+  /* download_size_grows_with_zoom */
+  output_download_size(3840, 2160, 960, 540, &quarter, &w, &h);
+  CHECK(w == 3840 && h == 2160);
+  output_download_size(3840, 2160, 960, 540, &half, &w, &h);
+  CHECK(w == 1920 && h == 1080);
+  /* download_size_floor_8x */
+  output_download_size(3840, 2160, 320, 180, &inactive, &w, &h);
+  CHECK(w == 480 && h == 270);
+  /* download_size_no_request */
+  output_download_size(3840, 2160, 0, 0, &inactive, &w, &h);
+  CHECK(w == 3840 && h == 2160);
+  /* never above the source */
+  output_download_size(1280, 720, 1920, 1080, &inactive, &w, &h);
+  CHECK(w == 1280 && h == 720);
+  /* always even */
+  output_download_size(3840, 2160, 961, 541, &inactive, &w, &h);
+  CHECK(w == 962 && h == 542);
+  output_download_size(3840, 2160, 1001, 601, &half, &w, &h);
+  CHECK(!(w & 1) && !(h & 1) && w >= 2002 && h >= 1202);
+  output_download_size(1000, 562, 100, 60, &inactive, &w, &h); /* floor 125x71 -> even */
+  CHECK(!(w & 1) && !(h & 1) && w >= 125 && h >= 71 && w <= 1000 && h <= 562);
+
+  /* the scaler's configured size and view */
+  PlayerOutputScaler scaler;
+  CHECK(output_scaler_init(&scaler) == 0);
+  output_scaler_download_size(&scaler, 3840, 2160, &w, &h);
+  CHECK(w == 3840 && h == 2160); /* no UI size yet */
+  output_scaler_set_size(&scaler, 960, 540);
+  output_scaler_download_size(&scaler, 3840, 2160, &w, &h);
+  CHECK(w == 960 && h == 540);
+  output_scaler_set_view(&scaler, &half);
+  output_scaler_download_size(&scaler, 3840, 2160, &w, &h);
+  CHECK(w == 1920 && h == 1080);
+  output_scaler_destroy(&scaler);
+}
+
 int main(void) {
   PlayerOutputScaler scaler;
   CHECK(output_scaler_init(&scaler) == 0);
@@ -212,5 +392,8 @@ int main(void) {
 
   test_view_crop(AV_PIX_FMT_YUV420P);
   test_view_crop(AV_PIX_FMT_NV12);
+  test_published_outputs_stay_intact();
+  test_download_size();
+  test_tagged_matrix();
   TEST_MAIN_END();
 }

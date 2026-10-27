@@ -1,9 +1,13 @@
 #include "render/renderclock.h"
 
 #include "qml/videoitem.h"
+#include "render/renderpacing.h"
 
 RenderClock::RenderClock() {
   m_elapsed.start();
+  /* CoarseTimer at 33 ms fires every ~48 ms on Windows (≈21 fps for
+   * maxRenderFps=30); see kRenderTimerType in renderpacing.h. */
+  m_timer.setTimerType(kRenderTimerType);
   connect(&m_timer, &QTimer::timeout, this, &RenderClock::tick);
 }
 
@@ -42,7 +46,8 @@ void RenderClock::retune() {
   for (const Entry &e : std::as_const(m_items))
     fastest = qMax(fastest, e.maxFps);
 
-  const int interval = qMax(1, 1000 / fastest);
+  /* 1× the fastest cap: one window repaint per period (see renderpacing.h). */
+  const int interval = renderTimerIntervalMs(fastest);
   if (m_timer.interval() != interval)
     m_timer.setInterval(interval);
   if (!m_timer.isActive())
@@ -50,19 +55,19 @@ void RenderClock::retune() {
 }
 
 void RenderClock::tick() {
-  const qint64 now = m_elapsed.elapsed();
+  const qint64 now      = m_elapsed.elapsed();
+  const int    interval = m_timer.interval();
 
   for (auto it = m_items.begin(); it != m_items.end(); ++it) {
     VideoItem *item = it.key();
     Entry     &e    = it.value();
 
-    const qint64 minGap = 1000 / e.maxFps;
-    if (now - e.lastUpdMs < minGap)
+    if (!renderDue(now, e.nextDueUs, interval))
       continue;
 
     if (!item->maybeUpdate(now))
       continue; /* item tự quyết: không hiển thị, hoặc chưa có frame mới */
 
-    e.lastUpdMs = now;
+    e.nextDueUs = nextRenderDue(now, e.nextDueUs, e.maxFps, interval);
   }
 }

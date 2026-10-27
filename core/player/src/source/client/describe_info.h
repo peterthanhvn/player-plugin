@@ -51,6 +51,9 @@ typedef struct DescribeInfo {
 
 DescribeInfo *describe_info_parse(const char *json);
 void describe_info_free(DescribeInfo *info);
+/* Declared rate of a stream: frame_rate num/den, else fps; each only when
+ * in (0, 240]. 0 when neither is declared (or both are out of range). */
+double describe_stream_rate(const DescribeStreamInfo *s);
 
 #ifdef __cplusplus
 }

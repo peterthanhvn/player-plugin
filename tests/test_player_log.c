@@ -28,6 +28,12 @@ static int file_contains(const char *path, const char *needle) {
 int main(void) {
   const char *path = "test_player_log_output.log";
   remove(path);
+  /* A host may query GPUs before player_global_init: that first enumeration
+   * logs to stderr only. The PROBE lines must still reach the captured
+   * history, and so must the render adapter choice made during init. */
+  uint32_t luid_low = 0;
+  int32_t luid_high = 0;
+  int have_gpu = player_recommended_render_adapter(&luid_low, &luid_high) == 0;
   CHECK(player_global_init() == 0);
 
 #if PLAYER_ENABLE_DIAGNOSTIC_LOG
@@ -42,6 +48,11 @@ int main(void) {
   CHECK(file_contains(path, "history marker"));
   CHECK(file_contains(path, "live marker"));
   CHECK(file_contains(path, "ffmpeg marker"));
+  CHECK(file_contains(path, "[render-adapter] chosen="));
+  if (have_gpu)
+    CHECK(file_contains(path, "[gpu-probe] adapter=0 luid="));
+  else
+    printf("no hardware GPU: gpu-probe history check skipped\n");
   CHECK(player_log_dropped_count() == 0);
 
   /* A full fixed-name log must clear itself and keep exporting instead of

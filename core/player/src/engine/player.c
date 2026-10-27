@@ -1,9 +1,12 @@
 
 #include "player_private.h"
-#include "load_monitor.h"
-#include "backend_governor.h"
+#include "cpu_sampler.h"
+#include "gpu_device_pool.h"
+#include "gpu_probe.h"
 #include "player_log.h"
 #include "player_sync.h"
+#include "render_adapter.h"
+#include "cpu_qos.h"
 #include <libavutil/log.h>
 #include <libavutil/opt.h>
 #include <math.h>
@@ -125,6 +128,35 @@ static void player_init_libxml2(void) {
   /* This function is protected by InitOnce/pthread_once, so native logging
    * initialization is safe even when many cameras create players together. */
   player_log_init(0);
+  /* A host may still enumerate GPUs before this (player_gpu_adapter_count,
+   * player_recommended_render_adapter); those PROBE lines reached stderr only.
+   * Re-emit them first: when nothing was enumerated yet this prints nothing
+   * and render_adapter_init's enumeration logs each adapter once. */
+  gpu_probe_log_adapters();
+  /* Qt's render GPU (QT_D3D_ADAPTER_INDEX). First caller wins: the QML
+   * plugin's startup (QCoreApplication pre-routine, or
+   * player_plugin_process_startup from prepare() / a queued call), which also
+   * reports whether Qt already has a render device; or player_create / a
+   * host without the plugin, where in_time stays unknown. */
+  render_adapter_init();
+  /* Open-time GPU allocator: capacity of every enumerated adapter, logged
+   * once each ([gpu-alloc] adapter=N ...). */
+  hw_decoder_alloc_init();
+  /* A video wall keeps playing while another application has the focus:
+   * Windows must not power-throttle it as background work (cpu_qos.h). */
+  av_log(NULL, AV_LOG_INFO, "[cpu-qos] power throttling opt-out=%d\n", cpu_qos_process_opt_out());
+}
+
+int player_render_thread_qos(void) {
+  const int pinned = cpu_qos_pin_current_thread();
+  static volatile long logged;
+#ifdef _WIN32
+  if (!InterlockedExchange(&logged, 1))
+#else
+  if (!__sync_lock_test_and_set(&logged, 1))
+#endif
+    av_log(NULL, AV_LOG_INFO, "[cpu-qos] render thread on performance cores=%d\n", pinned);
+  return pinned;
 }
 
 /* Process-lifetime XML/log setup; network/session state is separately protected
@@ -174,7 +206,6 @@ int player_global_init(void) {
 void player_global_request_shutdown(void) {
   player_lock(&g_runtime_lock);
   g_runtime_stopping=1;
-  backend_governor_set_stopping();
   player_unlock(&g_runtime_lock);
 }
 
@@ -190,9 +221,14 @@ int player_global_try_deinit(void) {
   player_unlock(&g_runtime_lock);
   /* No runtime lock across joins, driver calls or log callbacks. */
   av_log(NULL,AV_LOG_INFO,"[player-runtime] deinit begin\n");
-  load_monitor_stop();
+  cpu_sampler_stop();
+  /* No player is left: no ticket or decoder references the allocator, the
+   * pooled devices or the probe's adapters. */
+  hw_decoder_alloc_shutdown();
+  gpu_device_pool_shutdown();
+  gpu_probe_shutdown();
   if (initialized) avformat_network_deinit();
-  av_log(NULL,AV_LOG_INFO,"[player-runtime] monitor and network stopped; draining log export\n");
+  av_log(NULL,AV_LOG_INFO,"[player-runtime] sampler and network stopped; draining log export\n");
   player_log_stop_export();
   int log_result=player_log_wait_for_stop(3000);
   player_lock(&g_runtime_lock);
@@ -521,6 +557,7 @@ static Player *player_create_internal(void) {
   is->config.autorotate = 1;
   is->config.decoder_threads = 0;
   is->config.decode_mode = PLAYER_DECODE_MODE_SOFTWARE_ONLY;
+  is->config.max_render_fps = 30;
 
   /* Source defaults */
   is->url_source = URL_SOURCE_AUTO;
@@ -570,7 +607,7 @@ static Player *player_create_internal(void) {
                         "player=%p created timeout_ms=%d url=(none)",
                         (void *)is, is->config.timeout_ms);
 
-  load_monitor_start();
+  cpu_sampler_start();
   return is;
 }
 

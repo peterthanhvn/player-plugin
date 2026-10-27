@@ -49,6 +49,17 @@ class VideoItem : public QQuickItem {
   Q_PROPERTY(QVariantMap networkQuality READ networkQuality NOTIFY networkQualityChanged)
   Q_PROPERTY(qulonglong playerInstanceId READ playerInstanceId NOTIFY diagnosticChanged)
   Q_PROPERTY(qulonglong sourceGeneration READ sourceGeneration NOTIFY diagnosticChanged)
+  /* How native D3D11 frames are drawn into the tile's BGRA texture. Auto: the
+   * NV12 pixel shader on Intel adapters, the video processor elsewhere. HDR
+   * (PQ/HLG) frames and decoder pools without shader-resource bind always use
+   * the video processor. */
+  Q_PROPERTY(RenderPath renderPath READ renderPath WRITE setRenderPath NOTIFY renderPathChanged)
+  /* Effective path of the last frame shown: "shader", "vp", "software" (CPU
+   * frame), "" before the first frame. */
+  Q_PROPERTY(QString presentPath READ presentPath NOTIFY presentPathChanged)
+  /* Why the shader was wanted (renderPath Shader, or Auto on Intel) but the
+   * video processor drew the last frame; "" otherwise. */
+  Q_PROPERTY(QString presentFallbackReason READ presentFallbackReason NOTIFY presentPathChanged)
 
 public:
   enum State { Idle, Opening, Playing, Ended, Error };
@@ -57,6 +68,10 @@ public:
   /* Khớp 1:1 với src/common/model/aspect_ratio_mode.py của iVMS. */
   enum AspectRatioMode { Fit = 0, Auto = 1, Ratio16x9 = 2, Ratio4x3 = 3 };
   Q_ENUM(AspectRatioMode)
+
+  /* Same values as RenderPathSetting (render/nv12shader.h). */
+  enum RenderPath { RenderAuto = 0, RenderVideoProcessor = 1, RenderShader = 2 };
+  Q_ENUM(RenderPath)
 
   explicit VideoItem(QQuickItem *parent = nullptr);
   ~VideoItem() override;
@@ -97,6 +112,11 @@ public:
 
   int  maxRenderFps() const { return m_maxRenderFps; }
   void setMaxRenderFps(int fps);
+
+  RenderPath renderPath() const { return RenderPath(m_renderPath.load()); }
+  void       setRenderPath(int path);
+  QString    presentPath() const { return m_presentPath; }
+  QString    presentFallbackReason() const { return m_presentFallbackReason; }
 
   /* Giá trị thô của PlayerState (player.h). Việc map sang CameraState của iVMS là
    * logic nghiệp vụ, nằm ở Python — plugin không nên biết. */
@@ -161,6 +181,8 @@ signals:
   void mutedChanged();
   void aspectRatioModeChanged();
   void maxRenderFpsChanged();
+  void renderPathChanged();
+  void presentPathChanged();
   /* Signal THƯỜNG, cố ý không phải NOTIFY của property nào: khi một signal làm
    * NOTIFY, QML chỉ expose handler theo tên PROPERTY (on<Property>Changed), nên
    * onContentBoundsChanged sẽ biến mất. Giữ 4 tham số để khớp chữ ký mà
@@ -205,6 +227,7 @@ private:
   double zoomMinSize() const;
   void   applyZoomView(const PlayerViewRect &view, const char *kind,
                        int logLevel);
+  void   reportPresentPath(const QString &path, const QString &reason);
   void   cancelReconnect();
   void   scheduleReconnect(bool resetBackoff);
   void   attemptReconnect();
@@ -272,5 +295,13 @@ private:
   std::atomic<bool>    m_pendingSeekable{false};
   std::atomic<void *>  m_d3d11Device{nullptr};
   std::atomic<bool>    m_deviceProbeStarted{false};
+  /* GUI thread writes, render thread reads (like m_d3d11Device). */
+  std::atomic<int>     m_renderPath{RenderAuto};
+  /* GUI thread only. */
+  QString m_presentPath;
+  QString m_presentFallbackReason;
+  /* Render thread only: last values queued to the GUI thread. */
+  QString m_reportedPath;
+  QString m_reportedReason;
 
 };

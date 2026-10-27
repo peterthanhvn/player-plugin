@@ -1,0 +1,369 @@
+<title>player-plugin Core Flow</title>
+<style>
+/* Layout: a reading column of numbered stages; each stage pairs one diagram with a code map table. */
+:root {
+  --bg: #f6f7f9;
+  --surface: #ffffff;
+  --ink: #1b2330;
+  --muted: #5b6676;
+  --line: #d7dde6;
+  --accent: #1f6feb;
+  --accent-soft: #e6effd;
+  --gpu: #0f8a6a;
+  --cpu: #b35c00;
+  --warn: #b42318;
+  --code-bg: #eef1f5;
+  --f-display: "IBM Plex Sans Condensed", "Arial Narrow", system-ui, sans-serif;
+  --f-body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --f-mono: "IBM Plex Mono", ui-monospace, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #11151b; --surface: #181e26; --ink: #e4e9f0; --muted: #9aa6b6; --line: #2c3540;
+    --accent: #6ea8ff; --accent-soft: #1b2a40; --gpu: #3fc9a2; --cpu: #f0a35a; --warn: #ff7b72;
+    --code-bg: #1f2731; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #11151b; --surface: #181e26; --ink: #e4e9f0; --muted: #9aa6b6; --line: #2c3540;
+  --accent: #6ea8ff; --accent-soft: #1b2a40; --gpu: #3fc9a2; --cpu: #f0a35a; --warn: #ff7b72;
+  --code-bg: #1f2731; color-scheme: dark;
+}
+body { background: var(--bg); color: var(--ink); font-family: var(--f-body); font-size: 15px; line-height: 1.6; }
+.wrap { max-width: 1040px; margin: 0 auto; padding-inline: 20px; padding-block: 32px 64px; display: grid; gap: 40px; }
+header { display: grid; gap: 10px; }
+.eyebrow { font-family: var(--f-mono); font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
+h1 { font-family: var(--f-display); font-weight: 600; font-size: clamp(28px, 4.2vw, 40px); line-height: 1.15; margin: 0; text-wrap: balance; }
+h2 { font-family: var(--f-display); font-weight: 600; font-size: 22px; margin: 0; text-wrap: balance; display: flex; gap: 12px; align-items: baseline; }
+h2 .n { font-family: var(--f-mono); font-size: 14px; color: var(--accent); font-weight: 500; }
+h3 { font-size: 15px; margin: 0; }
+p { margin: 0; max-width: 72ch; }
+.lede { color: var(--muted); font-size: 16px; }
+section { display: grid; gap: 16px; }
+.legend { display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: 13px; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.sw { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 16px; overflow-x: auto; }
+.diagram pre.mermaid { margin: 0; min-width: 640px; background: transparent; }
+.table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+table { border-collapse: collapse; width: 100%; font-size: 14px; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 600; background: var(--bg); }
+tr:last-child td { border-bottom: 0; }
+code { font-family: var(--f-mono); font-size: 13px; background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+td code { white-space: nowrap; }
+.tag { font-family: var(--f-mono); font-size: 11px; padding: 1px 7px; border-radius: 999px; border: 1px solid currentColor; white-space: nowrap; }
+.tag.gpu { color: var(--gpu); } .tag.cpu { color: var(--cpu); } .tag.qt { color: var(--accent); } .tag.warn { color: var(--warn); }
+.rules { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+.rule { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; display: grid; gap: 6px; align-content: start; }
+.rule h3 { font-family: var(--f-display); font-size: 16px; }
+.rule p, .rule li { font-size: 14px; color: var(--muted); }
+.rule ul { margin: 0; padding-left: 18px; display: grid; gap: 2px; }
+.num { font-variant-numeric: tabular-nums; font-family: var(--f-mono); }
+.review { border-left: 3px solid var(--warn); background: var(--surface); border-radius: 0 10px 10px 0; padding: 14px 18px; display: grid; gap: 8px; }
+.review ol { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
+.review li { max-width: 80ch; }
+nav.toc { display: flex; flex-wrap: wrap; gap: 8px; }
+nav.toc a { font-size: 13px; color: var(--ink); text-decoration: none; border: 1px solid var(--line); background: var(--surface); padding: 4px 10px; border-radius: 999px; }
+nav.toc a:hover, nav.toc a:focus-visible { border-color: var(--accent); color: var(--accent); outline: none; }
+footer { color: var(--muted); font-size: 13px; }
+</style>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+Condensed:wght@500;600&family=IBM+Plex+Sans:wght@400;600&display=swap">
+
+<div class="wrap">
+  <header>
+    <div class="eyebrow">player-plugin · branch feature/gpu-multi-adapter · HEAD 64a85ae</div>
+    <h1>Luồng xử lý của core player-plugin</h1>
+    <p class="lede"><strong class="tag warn">Đã cũ (2026-10-27):</strong> phần đo tải và governor (load_monitor, backend_governor) đã bị gỡ ở commit 90f17bb; luồng được đặt lên GPU một lần lúc mở bằng allocator (<code>gpu_allocator.c</code>), xem <code>docs/superpowers/specs/2026-10-21-open-time-gpu-allocator-design.md</code>. Các <code>file:dòng</code> bên dưới thuộc HEAD 64a85ae.</p>
+    <p class="lede">Từ lúc VMS nạp plugin đến lúc một frame 4K lên ô QML: chọn GPU cho Qt, mở luồng, giải mã trên GPU của Qt / GPU phụ / CPU, đo tải và governor chuyển luồng. Mỗi khối có kèm <code>file:dòng</code> để review.</p>
+    <nav class="toc" aria-label="Mục lục">
+      <a href="#overview">1 · Tổng quan</a>
+      <a href="#startup">2 · Khởi động</a>
+      <a href="#open">3 · Mở luồng</a>
+      <a href="#frame">4 · Đường đi của frame</a>
+      <a href="#render">5 · Render</a>
+      <a href="#load">6 · Đo tải &amp; governor</a>
+      <a href="#rules">7 · Ngưỡng</a>
+      <a href="#review">8 · Điểm cần review</a>
+    </nav>
+  </header>
+
+  <section id="overview">
+    <h2><span class="n">1</span> Tổng quan các lớp và thread</h2>
+    <p>Có 3 lớp: Python SDK (chỉ nạp và cấu hình), plugin Qt (C++, QML <code>VideoItem</code>), và core C (<code>player.dll</code>, FFmpeg). Mỗi luồng camera có 3 thread riêng; toàn process có thêm 1 thread đo tải.</p>
+    <div class="legend">
+      <span><i class="sw" style="background:var(--accent)"></i>GPU của Qt (zero-copy)</span>
+      <span><i class="sw" style="background:var(--gpu)"></i>GPU phụ (thu nhỏ rồi tải về RAM)</span>
+      <span><i class="sw" style="background:var(--cpu)"></i>CPU (software)</span>
+    </div>
+    <div class="diagram">
+<pre class="mermaid">
+flowchart LR
+  subgraph PY["Python (VMS / SDK)"]
+    VMS["VMS.py<br/>QApplication → prepare()"] --> SDK["player_plugin.bootstrap<br/>load_plugin + process_startup"]
+  end
+  subgraph QT["Plugin Qt — GUI / render thread"]
+    VI["VideoItem (QML)"] --> PH["PlayerHandle"]
+    RC["RenderClock<br/>tick 1× maxRenderFps"] --> VI
+    VI --> YM["YuvMaterial / PlaneTexture"]
+    YM --> SH["Nv12Shader (Intel)<br/>hoặc VideoProcessorBlt"]
+  end
+  subgraph CORE["Core player.dll — mỗi luồng"]
+    RT["read_thread<br/>packet_queue"] --> VT["video_thread<br/>decode + governor claim"]
+    VT --> FS["frame_slot<br/>latest-wins"]
+    PT["process_thread<br/>pictq → deliver"]
+  end
+  subgraph GLOBAL["Core — toàn process"]
+    LM["load_monitor thread<br/>PDH mỗi 1 s"] --> BG["backend_governor"]
+    RA["render_adapter<br/>QT_D3D_ADAPTER_INDEX"]
+    POOL["gpu_device_pool<br/>device theo LUID"]
+  end
+  SDK --> RA
+  PH --> RT
+  VT <--> BG
+  VT --> POOL
+  FS --> VI
+  PT --> FS
+</pre>
+    </div>
+  </section>
+
+  <section id="startup">
+    <h2><span class="n">2</span> Khởi động: chọn GPU cho Qt</h2>
+    <p>Phải xong trước khi cửa sổ Qt Quick đầu tiên tạo QRhi, vì Qt chỉ đọc <code>QT_D3D_ADAPTER_INDEX</code> trong <code>QRhiD3D11::create</code>.</p>
+    <div class="diagram">
+<pre class="mermaid">
+sequenceDiagram
+  participant V as VMS.py
+  participant B as bootstrap.prepare()
+  participant P as playerqml.dll
+  participant C as player.dll
+  participant Q as Qt RHI
+  V->>V: QApplication(...)
+  V->>B: prepare()
+  B->>P: load_plugin(playerqml.dll)
+  B->>P: player_plugin_process_startup()
+  P->>P: ProcessStartup::run()<br/>đã có QRhi? → in_time
+  P->>C: player_render_adapter_set_in_time()
+  P->>C: player_global_init()
+  C->>C: InitOnce → player_log_init()
+  C->>C: render_adapter_init()<br/>dò GPU, chọn GPU nhiều engine decode nhất
+  C->>C: _putenv_s(QT_D3D_ADAPTER_INDEX)
+  C-->>V: log [render-adapter] chosen=...
+  V->>Q: show window → QRhiD3D11::create đọc env
+</pre>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Bước</th><th>Hàm</th><th>Vị trí</th></tr></thead>
+      <tbody>
+        <tr><td>Nạp plugin, gọi startup</td><td><code>prepare()</code></td><td><code>python/player_plugin/bootstrap.py</code></td></tr>
+        <tr><td>Kiểm tra "quá muộn", gọi init</td><td><code>ProcessStartup::run</code></td><td><code>plugin/runtime/processstartup.cpp:28,60</code></td></tr>
+        <tr><td>Khởi tạo một lần cho process</td><td><code>player_global_init</code></td><td><code>core/player/src/engine/player.c:180</code></td></tr>
+        <tr><td>Chọn GPU + đặt biến môi trường</td><td><code>render_adapter_init</code></td><td><code>core/player/src/engine/render_adapter.c:281</code></td></tr>
+        <tr><td>Liệt kê GPU theo LUID</td><td><code>gpu_probe_enumerate</code></td><td><code>core/player/src/decode/gpu_probe.c:173</code></td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section id="open">
+    <h2><span class="n">3</span> Mở luồng: GPU hay CPU?</h2>
+    <p>Lúc mở, chỉ tối đa <span class="num">4</span> luồng được giải mã trên GPU của Qt. Các luồng sau chạy CPU, rồi được governor đưa dần lên GPU (mục 6).</p>
+    <div class="diagram">
+<pre class="mermaid">
+flowchart TD
+  A["VideoItem.setSourceConfig(url, decodeMode)"] --> B["PlayerHandle::open<br/>(PlayerManager worker)"]
+  B --> C["player_create → player_open<br/>tạo read_thread, process_thread"]
+  C --> D["stream_component_open<br/>tạo video_thread"]
+  D --> E{"decodeMode?"}
+  E -- SOFTWARE_ONLY --> SW["software decode"]
+  E -- AUTO / HARDWARE_ONLY --> F["hw_decoder_configure"]
+  F --> G{"decode_scheduler_reserve_gpu_slot<br/>hardware &lt; 4 và GPU không bị chặn mở?"}
+  G -- không --> SW
+  G -- có --> H["select_format / get_format"]
+  H --> I["new_frames_ctx trên device Qt<br/>pool = FFmpeg +3, BIND_SHADER_RESOURCE"]
+  I --> QTGPU["d3d11va-qt (GPU của Qt)"]
+  SW --> CPUD["software (CPU)"]
+  style QTGPU stroke:#1f6feb,stroke-width:2px
+  style CPUD stroke:#b35c00,stroke-width:2px
+</pre>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Bước</th><th>Hàm</th><th>Vị trí</th></tr></thead>
+      <tbody>
+        <tr><td>Nhận cấu hình từ QML</td><td><code>VideoItem::setSourceConfig</code></td><td><code>plugin/qml/videoitem.cpp:233</code></td></tr>
+        <tr><td>Mở trên worker</td><td><code>PlayerHandle::open</code></td><td><code>plugin/playback/playerhandle.cpp:302</code></td></tr>
+        <tr><td>Tạo player, thread đọc</td><td><code>player_create</code> / <code>player_open</code></td><td><code>engine/player.c:590</code>, <code>engine/player_lifecycle.c:89</code></td></tr>
+        <tr><td>Mở decoder video</td><td><code>stream_component_open</code></td><td><code>engine/player_stream.c:325</code></td></tr>
+        <tr><td>Chọn GPU/CPU lúc mở</td><td><code>hw_decoder_configure</code></td><td><code>decode/hw_decoder.c:502</code></td></tr>
+        <tr><td>Giới hạn 4 slot ban đầu</td><td><code>decode_scheduler_reserve_gpu_slot</code></td><td><code>decode/decode_scheduler.c:95</code></td></tr>
+        <tr><td>Tạo pool frame decode</td><td><code>new_frames_ctx</code>, <code>select_format</code></td><td><code>decode/hw_decoder.c:217, 296</code></td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section id="frame">
+    <h2><span class="n">4</span> Đường đi của một frame theo backend</h2>
+    <p>Ba backend dùng chung khung <code>video_thread → frame_slot → VideoItem</code>; khác nhau ở chỗ frame nằm trên GPU nào và có tải về RAM hay không.</p>
+    <div class="diagram">
+<pre class="mermaid">
+flowchart LR
+  PKT["packet_queue"] --> DEC["decoder_decode_frame<br/>(video_thread)"]
+  DEC --> RES["hw_decoder_resolve_frame"]
+  RES -- d3d11va-qt --> Z["giữ texture NV12<br/>trên GPU của Qt (zero-copy)"]
+  RES -- d3d11va-shared --> S["secondary_scaler_download<br/>VP thu nhỏ trên GPU phụ<br/>→ ring 2 staging → RAM cỡ ô"]
+  RES -- software --> W["frame CPU 4K"]
+  W --> OS["output_scaler_process<br/>thu nhỏ CPU về cỡ ô"]
+  S --> OS
+  Z --> PUB["frame_slot_publish (latest-wins)"]
+  OS --> PUB
+  PUB --> ACQ["player_acquire_frame<br/>(VideoItem::updatePaintNode)"]
+  style Z stroke:#1f6feb,stroke-width:2px
+  style S stroke:#0f8a6a,stroke-width:2px
+  style W stroke:#b35c00,stroke-width:2px
+</pre>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Bước</th><th>Hàm</th><th>Vị trí</th><th>Ghi chú</th></tr></thead>
+      <tbody>
+        <tr><td>Vòng giải mã + claim governor</td><td><code>video_thread</code></td><td><code>engine/player_video.c:886</code></td><td>gọi <code>backend_governor_claim</code> mỗi vòng</td></tr>
+        <tr><td>Lấy frame, resolve</td><td><code>get_video_frame</code></td><td><code>engine/player_video.c:585</code></td><td>lỗi thiết bị GPU phụ → bỏ frame, hạ CPU</td></tr>
+        <tr><td>Phân nhánh theo backend</td><td><code>hw_decoder_resolve_frame</code></td><td><code>decode/hw_decoder.c:591</code></td><td><span class="tag qt">qt</span> <span class="tag gpu">shared</span> <span class="tag cpu">sw</span></td></tr>
+        <tr><td>GPU phụ: thu nhỏ + tải về</td><td><code>secondary_scaler_download</code></td><td><code>decode/secondary_scaler.c:356</code></td><td>trễ 1 frame (ring 2 staging)</td></tr>
+        <tr><td>Phát hiện mất thiết bị</td><td><code>hw_decoder_check_device_lost</code></td><td><code>decode/hw_decoder.c:729</code></td><td>chỉ GPU phụ</td></tr>
+        <tr><td>Thu nhỏ CPU về cỡ ô</td><td><code>output_scaler_process</code></td><td><code>output/output_scaler.c:163</code></td><td>ma trận màu theo tag</td></tr>
+        <tr><td>Đưa frame cho UI</td><td><code>deliver_video_frame</code> → <code>frame_slot_publish</code></td><td><code>engine/player_video.c:346</code>, <code>output/frame_slot.c:91</code></td><td>frame mới thay frame cũ chưa lấy</td></tr>
+        <tr><td>UI lấy frame</td><td><code>player_acquire_frame</code> / <code>frame_slot_acquire</code></td><td><code>engine/player.c:662</code>, <code>output/frame_slot.c:129</code></td><td></td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section id="render">
+    <h2><span class="n">5</span> Render trên Qt (GUI / render thread)</h2>
+    <p>Mọi ô đều được vẽ bằng GPU của Qt, kể cả ô giải mã trên GPU phụ hoặc CPU. Đây là phần tốn engine 3D của Intel (đo VMS: shader thu nhỏ 4K chiếm phần lớn).</p>
+    <div class="diagram">
+<pre class="mermaid">
+flowchart TD
+  T["RenderClock::tick (33 ms với 30 fps)"] --> M["VideoItem::maybeUpdate<br/>có frame mới? → update()"]
+  M --> U["VideoItem::updatePaintNode<br/>player_acquire_frame"]
+  U --> SF["YuvMaterial::setFrame"]
+  SF -- D3D11 NV12 --> CN["PlaneTexture::commitNative"]
+  SF -- NV12/I420 RAM --> UP["upload texture (QRhi)<br/>yuv_nv12.frag"]
+  CN --> P{"choosePresentPath<br/>Intel + SRV + SDR?"}
+  P -- Shader --> SH["Nv12Shader::draw<br/>NV12 4K → BGRA cỡ ô"]
+  P -- VP --> VP["VideoProcessorBlt<br/>(NVIDIA / HDR / không SRV)"]
+  SH --> BG["texture BGRA (createFrom)<br/>bgra.frag vẽ vào scene"]
+  VP --> BG
+  BG --> WIN["QQuickWidget vẽ cả cửa sổ<br/>→ DWM"]
+  UP --> WIN
+</pre>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Bước</th><th>Hàm</th><th>Vị trí</th></tr></thead>
+      <tbody>
+        <tr><td>Nhịp vẽ</td><td><code>RenderClock::tick</code>, <code>renderTimerIntervalMs</code></td><td><code>plugin/render/renderclock.cpp:57</code>, <code>plugin/render/renderpacing.h</code></td></tr>
+        <tr><td>Quyết định vẽ lại ô</td><td><code>VideoItem::maybeUpdate</code></td><td><code>plugin/qml/videoitem.cpp:785</code></td></tr>
+        <tr><td>Lấy frame, dựng node</td><td><code>VideoItem::updatePaintNode</code></td><td><code>plugin/qml/videoitem.cpp:814</code></td></tr>
+        <tr><td>Gán frame vào material</td><td><code>YuvMaterial::setFrame</code></td><td><code>plugin/render/yuvmaterial.cpp:144</code></td></tr>
+        <tr><td>Chọn shader / VP</td><td><code>PlaneTexture::commitNative</code></td><td><code>plugin/render/planetexture.cpp:604</code></td></tr>
+        <tr><td>Shader NV12 → BGRA</td><td><code>Nv12Shader::draw</code></td><td><code>plugin/render/nv12shader.cpp:165</code>, <code>plugin/shaders/nv12_present.hlsl</code></td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section id="load">
+    <h2><span class="n">6</span> Đo tải và governor chuyển luồng</h2>
+    <p>Một thread đo tải từng GPU mỗi giây. Mỗi <code>video_thread</code> hỏi governor ở mỗi vòng; cả process chỉ có một "token" chuyển đổi, nên mỗi lúc chỉ một luồng được chuyển.</p>
+    <div class="diagram">
+<pre class="mermaid">
+flowchart TD
+  subgraph MON["load_monitor thread (1 s)"]
+    PDH["gpu_probe_get<br/>PDH: decode / 3D / VP / copy + bộ nhớ"] --> FC["adapter_health_collapsed<br/>(chỉ nguồn có fps khai báo)"]
+    FC --> SAM["backend_governor_sample<br/>EMA 3 s, healthy / down / block_open"]
+  end
+  subgraph VTH["video_thread (mỗi luồng)"]
+    CL["backend_governor_claim"] --> Q1{"đang CPU và<br/>có GPU 'up' ≥ 5 s?"}
+    Q1 -- có --> PICK["backend_governor_pick<br/>ưu tiên GPU của Qt, rồi headroom lớn nhất"]
+    PICK --> UPG["player_switch_video_decoder(GPU)<br/>resync về keyframe"]
+    CL --> Q2{"đang GPU và GPU đó 'down'?<br/>decode-hot / memory / fps-collapse / device-error"}
+    Q2 -- có --> DN["player_switch_video_decoder(CPU)"]
+    UPG --> FIN["backend_governor_finish<br/>xác nhận ở frame đầu, chờ quan sát 5 s"]
+    DN --> FIN
+  end
+  SAM -.-> CL
+</pre>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Bước</th><th>Hàm</th><th>Vị trí</th></tr></thead>
+      <tbody>
+        <tr><td>Vòng đo tải</td><td><code>run</code></td><td><code>decode/load_monitor.c:17</code> (khởi động ở <code>:101</code>)</td></tr>
+        <tr><td>Đọc PDH theo LUID</td><td><code>gpu_probe_get</code></td><td><code>decode/gpu_probe.c:318</code></td></tr>
+        <tr><td>Tín hiệu fps sụp</td><td><code>fps_health_frame</code>, <code>adapter_health_collapsed</code></td><td><code>engine/player_video.c:805</code>, <code>decode/adapter_health.c:111</code></td></tr>
+        <tr><td>Cập nhật trạng thái GPU</td><td><code>backend_governor_sample</code></td><td><code>decode/backend_governor.c:73</code></td></tr>
+        <tr><td>Xin chuyển</td><td><code>backend_governor_claim</code></td><td><code>decode/backend_governor.c:169</code></td></tr>
+        <tr><td>Chọn GPU đích</td><td><code>backend_governor_pick</code></td><td><code>decode/backend_governor.c:32</code></td></tr>
+        <tr><td>Kết thúc chuyển</td><td><code>backend_governor_finish</code></td><td><code>decode/backend_governor.c:239</code></td></tr>
+        <tr><td>Đổi decoder giữa chừng</td><td><code>player_switch_video_decoder</code></td><td><code>engine/player_stream.c:208</code></td></tr>
+        <tr><td>Device decode theo GPU</td><td><code>gpu_device_pool_acquire</code></td><td><code>decode/gpu_device_pool.c:114</code></td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section id="rules">
+    <h2><span class="n">7</span> Ngưỡng hiện tại</h2>
+    <p>Trong <code>core/player/src/decode/load_control_config.h</code>. Ngưỡng render đang ở bản chưa commit (90/95).</p>
+    <div class="rules">
+      <div class="rule">
+        <h3>Đưa lên GPU (promote)</h3>
+        <ul>
+          <li>decode EMA &lt; <span class="num">70</span>%, tức thời &lt; <span class="num">85</span>%</li>
+          <li>render EMA &lt; <span class="num">90</span>%, tức thời &lt; <span class="num">95</span>% <span class="tag warn">chưa commit</span></li>
+          <li>bộ nhớ &lt; <span class="num">80</span>%, còn ≥ <span class="num">256</span> MiB sau khi cộng ước lượng</li>
+          <li>khoẻ liên tục <span class="num">5 s</span>, mỗi lần chuyển cách nhau ≥ <span class="num">5 s</span></li>
+        </ul>
+      </div>
+      <div class="rule">
+        <h3>Hạ về CPU (demote)</h3>
+        <ul>
+          <li>decode EMA &gt; <span class="num">90</span>% giữ <span class="num">3 s</span></li>
+          <li>bộ nhớ &gt; <span class="num">90</span>% giữ <span class="num">2 s</span>; khẩn cấp ≥ <span class="num">95</span>%</li>
+          <li>fps-collapse (chỉ nguồn có fps khai báo)</li>
+          <li>lỗi thiết bị GPU phụ: hạ ngay</li>
+          <li>không có luật hạ theo tải render</li>
+        </ul>
+      </div>
+      <div class="rule">
+        <h3>Lúc mở</h3>
+        <ul>
+          <li>tối đa <span class="num">4</span> luồng GPU, chỉ trên GPU của Qt</li>
+          <li>GPU phụ chỉ nhận luồng qua promote</li>
+          <li>sau lỗi chuyển: chờ <span class="num">30 s</span> mới thử lại</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section id="review">
+    <h2><span class="n">8</span> Điểm cần review</h2>
+    <div class="review">
+      <ol>
+        <li><strong>Mở hàng loạt camera</strong>: 4 slot ban đầu + promote từng luồng một khiến 16/20 luồng 4K chạy CPU lúc đầu. Trên iGPU, CPU bận làm % 3D của Intel tăng, governor dừng ở 14 (đo 2026-10-20). Xem <code>decode_scheduler.c:95</code> và vòng claim ở <code>player_video.c:886</code>.</li>
+        <li><strong>Shader thu nhỏ 4K</strong> là phần tốn 3D chính (VMS: 3D ~80% → ~16% khi tắt). Bộ lọc 2 tap ở tỉ lệ &gt; 10× đọc nhiều bộ nhớ: <code>nv12shader.cpp:165</code>, <code>nv12_present.hlsl</code>.</li>
+        <li><strong>Không có luật hạ khi 3D đầy</strong>: render chỉ chặn promote. Ở 3D 90%+ cả cửa sổ có thể giật mà không tự thoát.</li>
+        <li><strong>Ngưỡng render 90/95</strong> chưa đo lại được (VMS giữ khoá DLL lúc cài). Cần cài và chạy lại phép mở 20 luồng cùng lúc.</li>
+        <li><strong>RAM trên iGPU</strong>: mỗi luồng 4K trên Intel tốn ~0.35–0.4 GB RAM máy (pool <span class="num">20</span> frame). Governor không tính RAM máy khi promote lên iGPU.</li>
+        <li><strong>fps-collapse</strong> bỏ qua nguồn không khai báo fps (camera <code>ahihi://</code>), nên với các nguồn này chỉ còn bảo vệ bằng tải đo được.</li>
+      </ol>
+    </div>
+  </section>
+
+  <footer>Đường dẫn tương đối tính từ <code>lib_3rdparty/source/player-plugin/</code>; core nằm dưới <code>core/player/src/</code>. Số dòng theo HEAD 64a85ae cộng thay đổi ngưỡng chưa commit.</footer>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@10.9.1/dist/mermaid.min.js"></script>
+<script>
+  if (window.mermaid) {
+    const dark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+    mermaid.initialize({ startOnLoad: true, theme: dark ? "dark" : "default", securityLevel: "strict",
+                         flowchart: { htmlLabels: true, curve: "basis" } });
+  }
+</script>

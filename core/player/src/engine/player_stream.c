@@ -205,31 +205,24 @@ static int audio_open(Player *is, AVChannelLayout *wanted_channel_layout,
   return buf_size;
 }
 
-int player_switch_video_decoder(Player *is, int use_hardware) {
+/* Lost GPU (spec 5.7): reopen the video decoder in software, once. The GPU
+ * ticket and device go with hw_decoder_close (after the old context is
+ * freed); the stream stays on the CPU until it is reopened. Video thread
+ * only (it owns viddec.avctx). */
+int player_fallback_to_software(Player *is) {
   if (!is || is->video_stream < 0 || !is->video_st)
     return AVERROR(EINVAL);
 
   Decoder *d = &is->viddec;
   if (!d->avctx)
     return AVERROR(EINVAL);
-
-  const int already_hardware =
-      hw_decoder_backend(is->hw_decoder) != PLAYER_DECODE_SOFTWARE ||
-      (!use_hardware && d->avctx->hw_device_ctx != NULL);
-  if (!!use_hardware == already_hardware)
-    return 0;
-  /* Nguoi dung ep software thi khong ai duoc tu y nang len hardware. */
-  if (use_hardware &&
-      is->config.decode_mode == PLAYER_DECODE_MODE_SOFTWARE_ONLY)
+  if (hw_decoder_backend(is->hw_decoder) == PLAYER_DECODE_SOFTWARE &&
+      d->avctx->hw_device_ctx == NULL)
+    return 0; /* already software */
+  /* The user ruled out software decode: the stream stays on its GPU
+   * session (frames are dropped while the device is lost). */
+  if (is->config.decode_mode == PLAYER_DECODE_MODE_HARDWARE_ONLY)
     return AVERROR(EPERM);
-  /* Luong nay da thu GPU va hong that su: khong dung lai nua.
-   *
-   * Kiem o DAY chu khong chi o player_request_decode_backend() vi day moi la
-   * noi thuc thi: yeu cau co the duoc dat luc co chan chua bat, roi co duoc
-   * bat ngay sau do (luc xac nhan get_format), va video_thread van nuot yeu
-   * cau cu - dung lai ca decoder cho mot lan chac chan hong. */
-  if (use_hardware && player_atomic_load(&is->hw_promotion_blocked))
-    return AVERROR(ENOTSUP);
 
   const AVCodec *codec =
       avcodec_find_decoder(is->video_st->codecpar->codec_id);
@@ -264,30 +257,12 @@ int player_switch_video_decoder(Player *is, int use_hardware) {
     avctx->flags2 |= AV_CODEC_FLAG2_FAST;
   avctx->flags |= AV_CODEC_FLAG_COPY_OPAQUE;
 
-  AVRational guessed_rate = av_guess_frame_rate(is->ic, is->video_st, NULL);
-  double fps = guessed_rate.den ? av_q2d(guessed_rate) : 0.0;
-
-  if (use_hardware) {
-    ret = hw_decoder_configure(is->hw_decoder, avctx, codec);
-    /* configure() tra 0 ca khi bi tu choi dat cho (che do AUTO); luc do khong
-     * co hw_device_ctx nao duoc gan nen doi cung vo nghia. */
-    if (ret < 0 || !avctx->hw_device_ctx) {
-      hw_decoder_close(is->hw_decoder);
-      if (ret >= 0)
-        ret = AVERROR(ENOSPC);
-      goto fail;
-    }
-  }
-
   av_dict_copy(&opts, is->pending_codec_opts, 0);
   ret = avcodec_open2(avctx, codec, &opts);
   av_dict_free(&opts);
   opts = NULL;
-  if (ret < 0) {
-    if (use_hardware)
-      hw_decoder_close(is->hw_decoder);
+  if (ret < 0)
     goto fail;
-  }
 
   /* Tu day khong con duong lui. */
   AVCodecContext *old = d->avctx;
@@ -300,19 +275,15 @@ int player_switch_video_decoder(Player *is, int use_hardware) {
   /* Nha dat cho + device SAU khi context cu da bien mat: context cu con giu
    * reference rieng toi hw_device_ctx nen tha som cung khong giai phong duoc
    * gi ma con rui ro. */
-  if (!use_hardware)
-    hw_decoder_close(is->hw_decoder);
+  const int adapter = hw_decoder_adapter(is->hw_decoder);
+  hw_decoder_close(is->hw_decoder);
 
   /* Decoder moi chua co DPB: phai bat dau lai tu keyframe. */
   packet_queue_resync_to_key(&is->videoq);
 
-  /* Chu y: sang hardware thi day MOI CHI la "da gan device va mo codec".
-   * DXVA co quyen tu choi o get_format khi giai ma goi dau tien, luc do ta am
-   * tham roi ve software. video_thread kiem tra lai sau frame dau. */
-  av_log(NULL, AV_LOG_INFO,
-         "[hwdecode] runtime switch -> %s (%dx%d @%.1f fps) url=%s\n",
-         use_hardware ? "hardware (cho get_format xac nhan)" : "software",
-         avctx->width, avctx->height, fps,
+  av_log(NULL, AV_LOG_WARNING,
+         "[hwdecode] lost GPU adapter=%d -> software decode (%dx%d) url=%s\n",
+         adapter, avctx->width, avctx->height,
          is->filename ? is->filename : "(none)");
   return 0;
 
@@ -421,6 +392,15 @@ int stream_component_open(Player *is, int stream_index) {
              "Unsupported hwaccel '%s' in the QRhi pipeline; using software url=%s\n",
              is->config.hwaccel,
              is->filename ? is->filename : "(none)");
+    /* Open-time GPU placement: cost = width x height x fps (no declared rate,
+     * e.g. ahihi:// client streams -> 30 fps). The allocator's decision is
+     * logged by hw_decoder as one line ("[gpu-alloc] open url=... cost=...
+     * -> qt|adapter=N|cpu reason=..."). */
+    AVRational guessed = av_guess_frame_rate(is->ic, ic->streams[stream_index], NULL);
+    hw_decoder_set_stream_rate(is->hw_decoder,
+                               guessed.den ? av_q2d(guessed) : 0.0,
+                               is->config.max_render_fps);
+    hw_decoder_set_url(is->hw_decoder, is->filename);
     if ((ret = hw_decoder_configure(is->hw_decoder, avctx, codec)) < 0) {
       av_log(NULL, AV_LOG_WARNING, "Creating HW Accel failed url=%s\n",
              is->filename ? is->filename : "(none)");

@@ -1,4 +1,7 @@
 #include "player_private.h"
+#include "gpu_counters.h"
+#include "gpu_probe.h"
+#include "load_control_config.h"
 
 /* ============================================================================
  * STATE QUERY
@@ -197,3 +200,42 @@ void player_set_position_callback(Player *player,
   player->position_interval_ms = interval_ms > 0 ? interval_ms : 500;
 }
 
+/* ============================================================================
+ * RENDER ADAPTER
+ * ============================================================================
+ */
+
+int player_recommended_render_adapter(uint32_t *luid_low, int32_t *luid_high) {
+  GpuRenderCandidate c[LOAD_GPU_MAX_ADAPTERS];
+  GpuAdapterInfo info[LOAD_GPU_MAX_ADAPTERS];
+  int n = 0;
+  int count = gpu_probe_enumerate();
+  /* Probe indexes are stable but may hold removed adapters: keep only live
+   * ones. Decode engines come from D3DKMT at enumeration, memory from one
+   * DXGI read, so this works before player_global_init. */
+  for (int i = 0; i < count && n < LOAD_GPU_MAX_ADAPTERS; ++i) {
+    if (!gpu_probe_adapter_info(i, &info[n]))
+      continue;
+    c[n].decode_engines = info[n].decode_engines;
+    gpu_probe_available_mib(i, &c[n].available_mib);
+    ++n;
+  }
+  int best = gpu_pick_render_adapter(c, n);
+  if (best < 0)
+    return -1;
+  if (luid_low)
+    *luid_low = info[best].luid_low;
+  if (luid_high)
+    *luid_high = info[best].luid_high;
+  return 0;
+}
+
+int player_gpu_adapter_count(void) {
+  /* Live adapters only: a removed one keeps its probe slot. */
+  GpuAdapterInfo info;
+  int live = 0;
+  int count = gpu_probe_enumerate();
+  for (int i = 0; i < count; ++i)
+    live += gpu_probe_adapter_info(i, &info);
+  return live;
+}

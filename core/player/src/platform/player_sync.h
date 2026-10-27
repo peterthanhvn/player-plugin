@@ -1,6 +1,6 @@
 /*
  * Statically initializable locks, timed condition waits, a monotonic tick and
- * long-sized atomics for the load-control code.
+ * long-sized atomics.
  *
  * FFPMutex/FFPCond (player_compat.h) are heap objects with no static
  * initializer, so process-global state that must work before any init call
@@ -51,14 +51,6 @@ static inline long player_atomic_exchange(volatile long *value, long desired) {
 }
 static inline long player_atomic_load(volatile long *value) {
   return InterlockedCompareExchange(value, 0, 0);
-}
-/* Stores desired only when *value == expected; returns the previous value. */
-static inline long player_atomic_cas(volatile long *value, long desired,
-                                     long expected) {
-  return InterlockedCompareExchange(value, desired, expected);
-}
-static inline long player_atomic_increment(volatile long *value) {
-  return InterlockedIncrement(value);
 }
 
 #else /* POSIX */
@@ -119,14 +111,6 @@ static inline long player_atomic_exchange(volatile long *value, long desired) {
 }
 static inline long player_atomic_load(volatile long *value) {
   return __atomic_load_n(value, __ATOMIC_SEQ_CST);
-}
-/* Stores desired only when *value == expected; returns the previous value. */
-static inline long player_atomic_cas(volatile long *value, long desired,
-                                     long expected) {
-  return __sync_val_compare_and_swap(value, expected, desired);
-}
-static inline long player_atomic_increment(volatile long *value) {
-  return __atomic_add_fetch(value, 1, __ATOMIC_SEQ_CST);
 }
 
 #endif

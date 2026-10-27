@@ -54,6 +54,9 @@ public:
   void setSoftwareCodecThreads(int threads) { m_softwareThreads=threads; }
   void setD3D11Device(void *device) { m_d3d11Device = device; }
   void setPerformanceLog(bool enabled) { m_performanceLog = enabled; }
+  /* VideoItem.maxRenderFps: costs the render term of the GPU placement at
+   * open (player_set_max_render_fps). Applied at the next open. */
+  void setMaxRenderFps(int fps) { m_maxRenderFps = fps; }
   /* Bật/tắt cả báo cáo lẫn bộ đếm hot-path; interval được áp dụng runtime. */
   void setStatsEnabled(bool enabled, int intervalMs);
   void setOutputSize(int width, int height);
@@ -109,6 +112,7 @@ private:
     int softwareThreads = 1;
     void *d3d11Device = nullptr;
     bool performanceLog = false;
+    int maxRenderFps = 30;
   };
 
   static void coreStateCallback(void *userData, PlayerState state);
@@ -152,6 +156,7 @@ private:
   int m_softwareThreads = 1;
   void       *m_d3d11Device = nullptr;
   bool        m_performanceLog = false;
+  int         m_maxRenderFps = 30;
   /* Cổng bật/tắt stats, process thread đọc còn GUI thread ghi -> shared_ptr
    * atomic, cùng kiểu vòng đời với m_callbackGeneration. */
   std::shared_ptr<std::atomic<bool>> m_statsGate =

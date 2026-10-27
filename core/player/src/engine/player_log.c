@@ -209,11 +209,9 @@ static int player_log_writer(void *unused) {
     ffp_mutex_unlock(g_log.mutex);
 
     if (have_record && g_log.file) {
-      long before = ftell(g_log.file);
-      player_log_write_record(g_log.file, &record);
-      long after = ftell(g_log.file);
-      if (before >= 0 && after >= before)
-        g_log.written_bytes += (uint64_t)(after - before);
+      /* Clear before writing, not after: clearing right after the record
+       * that crossed the limit erased that (newest) record. */
+      int clear_failed = 0;
       if (g_log.written_bytes >= g_log.max_file_bytes) {
         if (player_log_clear_file(g_log.file) == 0) {
           long reset_position = ftell(g_log.file);
@@ -221,12 +219,20 @@ static int player_log_writer(void *unused) {
                                     ? (uint64_t)reset_position
                                     : 0;
         } else {
+          clear_failed = 1;
           ffp_mutex_lock(g_log.mutex);
           g_log.state = PLAYER_LOG_EXPORT_ERROR;
           g_log.stop_requested = 1;
           should_stop = 1;
           ffp_mutex_unlock(g_log.mutex);
         }
+      }
+      if (!clear_failed) {
+        long before = ftell(g_log.file);
+        player_log_write_record(g_log.file, &record);
+        long after = ftell(g_log.file);
+        if (before >= 0 && after >= before)
+          g_log.written_bytes += (uint64_t)(after - before);
       }
     }
 

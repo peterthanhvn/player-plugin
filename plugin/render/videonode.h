@@ -23,6 +23,12 @@ public:
 
   PlayerPixFmt format() const { return m_material->format(); }
 
+  void setRenderPath(RenderPathSetting setting) { m_material->setRenderPath(setting); }
+  /* Path the last committed native frame took ("shader"/"vp"), "" before the
+   * first one; reason: why the shader was wanted but not used (else ""). */
+  QString presentPath() const;
+  QString presentFallbackReason() const;
+
 private:
   QSGGeometry  m_geometry;
   YuvMaterial *m_material;

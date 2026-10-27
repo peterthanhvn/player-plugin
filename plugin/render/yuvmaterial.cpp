@@ -1,46 +1,17 @@
 #include "render/yuvmaterial.h"
 
+#include "render/colormatrix.h"
+
 #include <cstring>
 
 namespace {
 
-/*
- * Ma trận chuyển YUV -> RGB, gói luôn phần bù dải màu.
- *
- * Tác động lên vec4(Y, U, V, 1) với các thành phần đã chuẩn hoá về [0,1].
- * Cột cuối là hằng số: nó bù đi phần offset (Y-16/255, U-128/255, V-128/255)
- * nên shader không phải trừ tay.
- *
- * Chọn hệ số theo chiều cao: SD dùng BT.601, HD trở lên dùng BT.709. Đây là quy
- * ước thực tế khi nguồn không khai báo colorspace, đúng với đa số camera IP.
- */
-QMatrix4x4 makeColorMatrix(PlayerColorRange range, int height) {
-  const bool hd = height >= 720;
-
-  if (range == PLAYER_RANGE_FULL) {
-    if (hd) /* BT.709 full */
-      return QMatrix4x4(1.0f,  0.000000f,  1.574800f, -0.787400f,
-                        1.0f, -0.187324f, -0.468124f,  0.327724f,
-                        1.0f,  1.855600f,  0.000000f, -0.927800f,
-                        0.0f,  0.0f,       0.0f,       1.0f);
-    /* BT.601 full */
-    return QMatrix4x4(1.0f,  0.000000f,  1.402000f, -0.701000f,
-                      1.0f, -0.344136f, -0.714136f,  0.529136f,
-                      1.0f,  1.772000f,  0.000000f, -0.886000f,
-                      0.0f,  0.0f,       0.0f,       1.0f);
-  }
-
-  if (hd) /* BT.709 limited */
-    return QMatrix4x4(1.164383f,  0.000000f,  1.792741f, -0.972945f,
-                      1.164383f, -0.213249f, -0.532909f,  0.301983f,
-                      1.164383f,  2.112402f,  0.000000f, -1.133402f,
-                      0.0f,       0.0f,       0.0f,       1.0f);
-
-  /* BT.601 limited — mặc định phổ biến nhất của camera SD */
-  return QMatrix4x4(1.164383f,  0.000000f,  1.596027f, -0.874202f,
-                    1.164383f, -0.391762f, -0.812968f,  0.531668f,
-                    1.164383f,  2.017232f,  0.000000f, -1.085631f,
-                    0.0f,       0.0f,       0.0f,       1.0f);
+/* Ma trận chuyển YUV -> RGB của frame; hệ số dùng chung với Nv12Shader
+ * (render/colormatrix.h). QMatrix4x4(const float *) nhận row-major. */
+QMatrix4x4 makeColorMatrix(const PlayerFrameColor &c) {
+  float rows[16];
+  colorMatrixRows(c, rows);
+  return QMatrix4x4(rows);
 }
 
 /* Bố cục uniform block, phải khớp chính xác với cả hai shader:
@@ -174,11 +145,12 @@ void YuvMaterial::setFrame(PlayerFrame *frame, const PlayerFrameInfo &info) {
   player_frame_release(m_pendingFrame);
   m_pendingFrame = frame;
 
-  if (!m_hasColorMatrix || m_matrixRange != info.range ||
-      m_matrixHeight != info.height) {
-    m_colorMatrix = makeColorMatrix(info.range, info.height);
-    m_matrixRange = info.range;
-    m_matrixHeight = info.height;
+  PlayerFrameColor color;
+  player_frame_color(frame, &color);
+  if (!m_hasColorMatrix || m_matrixColor.matrix != color.matrix ||
+      m_matrixColor.range != color.range) {
+    m_colorMatrix = makeColorMatrix(color);
+    m_matrixColor = color;
     m_hasColorMatrix = true;
   }
 
@@ -191,7 +163,7 @@ void YuvMaterial::setFrame(PlayerFrame *frame, const PlayerFrameInfo &info) {
      * its video processor when the output size changes, which must not happen
      * on every wheel notch. The processor scales the cropped region up or down. */
     m_planes[0]->setNativeNv12(info.native_texture, info.native_slice, luma,
-                               output.boundedTo(luma));
+                               output.boundedTo(luma), color, m_renderPath);
     m_nativeFrameSize = luma;
     m_planes[0]->setNativeSourceRect(viewSourceRect(m_view, luma));
     return;

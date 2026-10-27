@@ -67,6 +67,7 @@ static int packet_queue_put_private(PacketQueue *q, AVPacket *pkt) {
     return ret;
 
   q->nb_packets++;
+  q->put_count++;
   q->size += pkt1.pkt->size + sizeof(pkt1);
   q->duration += pkt1.pkt->duration;
   ffp_cond_signal(q->cond);

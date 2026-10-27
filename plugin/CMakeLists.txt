@@ -37,9 +37,12 @@ qt_add_qml_module(playerqml
         playback/playerhandle.h  playback/playerhandle.cpp
         runtime/playermanager.h runtime/playermanager.cpp
         runtime/applicationshutdown.h runtime/applicationshutdown.cpp
+        runtime/processstartup.h runtime/processstartup.cpp
         api/plugin_api.h api/plugin_api.cpp
         audio/audiooutput.h   audio/audiooutput.cpp
         render/renderclock.h   render/renderclock.cpp
+        render/nv12shader.h    render/nv12shader.cpp
+        render/colormatrix.h
 )
 
 # PREFIX là "/" chứ không phải "/shaders": qt_add_shaders lấy đường dẫn tương
@@ -66,6 +69,17 @@ target_include_directories(playerqml PRIVATE
 
 target_link_libraries(playerqml PRIVATE Qt6::Quick Qt6::Gui Qt6::GuiPrivate Qt6::Multimedia
                                         player ffmpeg)
+
+# NV12 present shader (Nv12Shader): HLSL compiled at build time by fxc
+# (player_nv12_shader_headers, root CMakeLists.txt). The plugin cannot work
+# without it, so a missing fxc is fatal here (the optional tools just skip).
+if(WIN32)
+    if(NOT PLAYER_FXC)
+        message(FATAL_ERROR "fxc.exe (Windows SDK) not found: the QML plugin needs it "
+                            "to compile plugin/shaders/nv12_present.hlsl. Set PLAYER_FXC.")
+    endif()
+    player_nv12_shader_headers(playerqml)
+endif()
 
 # OUTPUT_DIRECTORY chỉ quyết định chỗ đặt qmldir/qmltypes; DLL vẫn rơi vào thư
 # mục build mặc định. QML engine lại tìm plugin NGAY CẠNH qmldir, nên phải kéo
@@ -144,3 +158,30 @@ foreach(scenario queued inflight held handles quit window autoquit autowindow tr
             ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
     endif()
 endforeach()
+
+# Luật nhịp của RenderClock là hàm thuần (render/renderpacing.h) — test chỉ cần
+# Qt6::Core, không cần event loop hay GPU.
+add_executable(test_render_pacing ../tests/test_render_pacing.cpp)
+target_include_directories(test_render_pacing PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(test_render_pacing PRIVATE Qt6::Core)
+add_test(NAME test_render_pacing COMMAND test_render_pacing)
+if(WIN32)
+    set_tests_properties(test_render_pacing PROPERTIES
+        ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+endif()
+
+# Nv12Shader: pure helpers + real draws on every D3D11 adapter (WARP when
+# none), compared with a CPU reference and the video processor. No Qt. Exit 77
+# when no device can sample NV12 (CI VM): reported as skipped.
+if(WIN32)
+    add_executable(test_nv12_shader ../tests/test_nv12_shader.cpp
+        render/nv12shader.cpp)
+    player_nv12_shader_headers(test_nv12_shader)
+    target_include_directories(test_nv12_shader PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/core/player/include)
+    # No player library: diagnostics compile out; failures surface as return values.
+    target_compile_definitions(test_nv12_shader PRIVATE PLAYER_STATIC PLAYER_ENABLE_DIAGNOSTIC_LOG=0)
+    target_link_libraries(test_nv12_shader PRIVATE d3d11 dxgi)
+    add_test(NAME test_nv12_shader COMMAND test_nv12_shader)
+    set_tests_properties(test_nv12_shader PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
+endif()

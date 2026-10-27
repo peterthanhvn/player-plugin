@@ -134,3 +134,13 @@ void describe_info_free(DescribeInfo *info) {
   }
   free(info);
 }
+
+double describe_stream_rate(const DescribeStreamInfo *s) {
+  if (!s) return 0.0;
+  if (s->fr_num > 0 && s->fr_den > 0) {
+    const double fr = (double)s->fr_num / (double)s->fr_den;
+    if (fr > 0.0 && fr <= 240.0) return fr;
+  }
+  if (s->fps > 0.0 && s->fps <= 240.0) return s->fps;
+  return 0.0;
+}

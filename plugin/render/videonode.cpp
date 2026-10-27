@@ -37,6 +37,21 @@ bool VideoNode::setView(const PlayerViewRect &view) {
   return true;
 }
 
+QString VideoNode::presentPath() const {
+  const PlaneTexture *plane = m_material->plane(0);
+  if (m_material->format() != PLAYER_PIX_D3D11_NV12 || !plane || !plane->hasPresented())
+    return QString();
+  return plane->lastPresentPath() == PresentPath::Shader ? QStringLiteral("shader")
+                                                         : QStringLiteral("vp");
+}
+
+QString VideoNode::presentFallbackReason() const {
+  const PlaneTexture *plane = m_material->plane(0);
+  if (m_material->format() != PLAYER_PIX_D3D11_NV12 || !plane)
+    return QString();
+  return QString::fromUtf8(plane->shaderFallbackReason());
+}
+
 void VideoNode::setFrame(PlayerFrame *frame, const PlayerFrameInfo &info) {
   m_material->setFrame(frame, info);
   markDirty(QSGNode::DirtyMaterial);

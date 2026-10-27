@@ -76,6 +76,40 @@ PLAYER_API void player_global_request_shutdown(void);
  * worker. The legacy void deinit also refuses teardown when Players remain. */
 PLAYER_API int player_global_try_deinit(void);
 
+/* GPU the host should create its Qt/D3D11 render device on: the hardware
+ * adapter with the most video-decode engines, ties broken by more available
+ * memory. Measured values only. Does not need player_global_init.
+ * Returns 0 with the LUID in luid_low/luid_high, negative when no hardware
+ * GPU exists. */
+PLAYER_API int player_recommended_render_adapter(uint32_t *luid_low, int32_t *luid_high);
+/* Number of hardware GPUs (software/Basic Render excluded). Does not need
+ * player_global_init. */
+PLAYER_API int player_gpu_adapter_count(void);
+/* Qt's render adapter is chosen once per process by the first
+ * player_global_init, whichever path reaches it first:
+ *  - the QML plugin's process startup: a QCoreApplication pre-routine when
+ *    playerqml.dll loads before the application, or the exported
+ *    player_plugin_process_startup (called by the Python SDK's prepare(),
+ *    queued by the plugin otherwise). This path checks whether Qt already has
+ *    a render device (in_time 0/1);
+ *  - player_create, or a direct player_global_init by a host without the
+ *    plugin: nobody checked, in_time = -1 (unknown).
+ * On 2+ GPUs it sets QT_D3D_ADAPTER_INDEX to the recommended adapter unless
+ * the env already has it or PLAYER_RENDER_ADAPTER says otherwise; with an
+ * unknown in_time it still sets it (best effort), so applied=1 is then no
+ * guarantee that Qt uses it. 0 with *out filled, negative before that
+ * selection ran. */
+PLAYER_API int player_render_adapter_status(PlayerRenderAdapterStatus *out);
+/* INTERNAL (QML plugin only, not part of the host API): report whether Qt
+ * already created its render device, before player_global_init runs. */
+PLAYER_API void player_render_adapter_set_in_time(int in_time);
+/* INTERNAL (QML plugin only): keep the calling thread (the Qt scene-graph
+ * render thread) on the performance cores of a hybrid CPU, so it does not
+ * end up on the efficiency cores when the host window loses the focus.
+ * Number of cores it may now run on, 0 when nothing changed (not hybrid,
+ * non-Windows). Logged once per process. */
+PLAYER_API int player_render_thread_qos(void);
+
 /**
  * Set FFmpeg log verbosity level.
  * Values: 0=quiet, 8=panic, 16=fatal, 24=error, 32=warning, 40=info, 48=verbose, 56=debug
@@ -177,12 +211,11 @@ PLAYER_API void player_destroy(Player *player);
 
 PLAYER_API void player_set_hardware_decode(Player *player, int enabled);
 PLAYER_API void player_set_decode_mode(Player *player, PlayerDecodeMode mode);
-/* Queue a runtime backend request: nonzero = GPU, zero = CPU.
- * Returns 0 when queued, not when completed; inspect player_get_decode_backend.
- * GPU admission still obeys the process-wide four-slot cap. Caller must keep
- * Player alive and serialize open/close/config changes with this request. */
-PLAYER_API int player_request_decode_backend(Player *player, int use_hardware);
 PLAYER_API void player_set_d3d11_device(Player *player, void *device);
+/* Render rate cap of the cell showing this player (VideoItem.maxRenderFps;
+ * default 30, clamped to 1..240). Costs the render term of the open-time GPU
+ * placement; set before player_open. */
+PLAYER_API void player_set_max_render_fps(Player *player, int fps);
 PLAYER_API void player_set_performance_log(Player *player, int enabled);
 PLAYER_API int player_is_hardware_decode_active(Player *player);
 PLAYER_API PlayerDecodeBackend player_get_decode_backend(Player *player);
@@ -196,6 +229,9 @@ PLAYER_API int player_acquire_frame(Player *player, uint64_t last_seq,
 PLAYER_API uint64_t player_latest_seq(Player *player);
 PLAYER_API void player_frame_info(const PlayerFrame *frame,
                                   PlayerFrameInfo *info);
+/* Matrix: the stream's tag; untagged → height >= 720 ? BT.709 : BT.601. */
+PLAYER_API void player_frame_color(const PlayerFrame *frame,
+                                   PlayerFrameColor *out);
 PLAYER_API void player_frame_release(PlayerFrame *frame);
 
 /* ============================================================================

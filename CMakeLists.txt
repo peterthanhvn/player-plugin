@@ -143,10 +143,10 @@ function(player_copy_runtime target)
 endfunction()
 
 # Tests that compile core sources directly need the platform's thread library
-# and, on Windows, the D3D11/PDH import libraries hw_decoder.c/gpu_probe.c use.
+# and, on Windows, the D3D11/DXGI import libraries hw_decoder.c/gpu_probe.c use.
 if(WIN32)
     set(PLAYER_TEST_PLATFORM_LIBS)
-    set(PLAYER_TEST_HW_LIBS dxguid pdh)
+    set(PLAYER_TEST_HW_LIBS dxguid d3d11 dxgi gdi32)
 else()
     set(PLAYER_TEST_PLATFORM_LIBS Threads::Threads m)
     set(PLAYER_TEST_HW_LIBS)
@@ -189,6 +189,7 @@ player_copy_runtime(test_frame_slot)
 add_executable(test_output_scaler
     tests/test_output_scaler.c
     core/player/src/output/output_scaler.c
+    core/player/src/output/frame_slot.c
     core/player/src/output/view_rect.c
     core/player/src/platform/player_compat.c)
 target_compile_definitions(test_output_scaler PRIVATE PLAYER_STATIC)
@@ -228,7 +229,10 @@ add_executable(test_hw_decoder
     tests/test_hw_decoder.c
     ${PLAYER_GPU_PROBE_SRC}
     ${PLAYER_HW_DECODER_SRC}
-    core/player/src/decode/decode_scheduler.c
+    core/player/src/decode/gpu_allocator.c
+    core/player/src/decode/gpu_capacity.c
+    core/player/src/output/output_scaler.c
+    core/player/src/output/view_rect.c
     core/player/src/platform/player_compat.c)
 target_compile_definitions(test_hw_decoder PRIVATE PLAYER_STATIC)
 target_include_directories(test_hw_decoder PRIVATE
@@ -237,7 +241,10 @@ target_include_directories(test_hw_decoder PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/tests)
 target_link_libraries(test_hw_decoder PRIVATE ffmpeg
     ${PLAYER_TEST_HW_LIBS} ${PLAYER_TEST_PLATFORM_LIBS})
-add_test(NAME test_hw_decoder COMMAND test_hw_decoder)
+set(PLAYER_HW_DECODER_CLIP "" CACHE FILEPATH
+    "4K clip for test_hw_decoder's allocator settle test (missing: that part skips)")
+add_test(NAME test_hw_decoder COMMAND test_hw_decoder "${PLAYER_HW_DECODER_CLIP}")
+set_tests_properties(test_hw_decoder PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77)
 player_copy_runtime(test_hw_decoder)
 
 add_executable(test_player_lifecycle tests/test_player_lifecycle.c)
@@ -264,7 +271,19 @@ target_include_directories(test_player_source PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/tests)
 add_test(NAME test_player_source COMMAND test_player_source)
 
-set_tests_properties(test_frame_slot test_packet_queue test_hw_decoder
+add_executable(test_describe_rate
+    tests/test_describe_rate.c
+    core/player/src/source/client/describe_info.c
+    core/player/src/third_party/cjson/cJSON.c)
+target_include_directories(test_describe_rate PRIVATE
+    ${PLAYER_CORE_DIR}/src/source/client
+    ${PLAYER_CORE_DIR}/src/third_party/cjson
+    ${PLAYER_CORE_DIR}/src/third_party
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+add_test(NAME test_describe_rate COMMAND test_describe_rate)
+set_tests_properties(test_describe_rate PROPERTIES TIMEOUT 15)
+
+set_tests_properties(test_frame_slot test_packet_queue
     test_player_lifecycle test_player_log test_player_source test_output_scaler
     PROPERTIES TIMEOUT 30)
 
@@ -280,6 +299,45 @@ player_copy_runtime(probe_frame)
 # plugin QML (Plan 2)
 # ============================================================================
 
+# NV12 present shader: plugin/shaders/nv12_present.hlsl compiled by fxc into
+# C headers (g_nv12_present_vs / g_nv12_present_ps), so nothing loads
+# d3dcompiler_47.dll at run time. /WX: a shader warning (X3xxx) fails the
+# build. player_nv12_shader_headers(target) adds the generated headers of the
+# calling directory to `target` and its include path; one fxc rule per
+# directory. PLAYER_FXC empty = no fxc: callers decide (plugin: fatal; tools: skip).
+if(WIN32)
+    find_program(PLAYER_FXC fxc
+        HINTS "$ENV{WindowsSdkVerBinPath}/x64"
+              "C:/Program Files (x86)/Windows Kits/10/bin/${CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION}/x64")
+endif()
+set(PLAYER_NV12_HLSL ${CMAKE_CURRENT_SOURCE_DIR}/plugin/shaders/nv12_present.hlsl)
+function(player_nv12_shader_headers target)
+    set(gen ${CMAKE_CURRENT_BINARY_DIR}/generated)
+    get_directory_property(done PLAYER_NV12_SHADER_RULES)
+    if(NOT done)
+        file(MAKE_DIRECTORY ${gen})
+        add_custom_command(
+            OUTPUT ${gen}/nv12_present_vs.h
+            COMMAND ${PLAYER_FXC} /nologo /WX /T vs_4_0 /E vs /O3 /Vn g_nv12_present_vs
+                    /Fh ${gen}/nv12_present_vs.h ${PLAYER_NV12_HLSL}
+            DEPENDS ${PLAYER_NV12_HLSL}
+            COMMENT "fxc: nv12_present.hlsl (vs_4_0)"
+            VERBATIM)
+        add_custom_command(
+            OUTPUT ${gen}/nv12_present_ps.h
+            COMMAND ${PLAYER_FXC} /nologo /WX /T ps_4_0 /E ps /O3 /Vn g_nv12_present_ps
+                    /Fh ${gen}/nv12_present_ps.h ${PLAYER_NV12_HLSL}
+            DEPENDS ${PLAYER_NV12_HLSL}
+            COMMENT "fxc: nv12_present.hlsl (ps_4_0)"
+            VERBATIM)
+        set_directory_properties(PROPERTIES PLAYER_NV12_SHADER_RULES TRUE)
+    endif()
+    target_sources(${target} PRIVATE
+        ${gen}/nv12_present_vs.h ${gen}/nv12_present_ps.h ${PLAYER_NV12_HLSL})
+    set_source_files_properties(${PLAYER_NV12_HLSL} PROPERTIES HEADER_FILE_ONLY TRUE)
+    target_include_directories(${target} PRIVATE ${gen})
+endfunction()
+
 # Tắt được để ai chỉ cần core (ví dụ chạy probe_frame) không phải cài Qt.
 option(BUILD_QML_PLUGIN "Build the Qt/QML VideoItem plugin" ON)
 if(BUILD_QML_PLUGIN)
@@ -294,40 +352,43 @@ install(DIRECTORY sdk/examples DESTINATION .
     PATTERN "__pycache__" EXCLUDE)
 install(FILES sdk/README.md DESTINATION .)
 
-add_executable(test_cpu_gate tests/test_cpu_gate.c core/player/src/decode/decode_scheduler.c)
+add_executable(test_cpu_gate tests/test_cpu_gate.c
+    core/player/src/decode/decode_scheduler.c
+    core/player/src/decode/cpu_sampler.c
+    core/player/src/decode/cpu_probe.c
+    core/player/src/platform/player_compat.c)
 target_include_directories(test_cpu_gate PRIVATE
     core/player/src/decode core/player/src/platform tests)
 target_link_libraries(test_cpu_gate PRIVATE ${PLAYER_TEST_PLATFORM_LIBS})
 add_test(NAME test_cpu_gate COMMAND test_cpu_gate)
 set_tests_properties(test_cpu_gate PROPERTIES TIMEOUT 30)
-add_executable(test_load_runtime tests/test_load_runtime.c)
-target_include_directories(test_load_runtime PRIVATE core/player/src/platform)
-target_link_libraries(test_load_runtime PRIVATE player)
-player_copy_runtime(test_load_runtime)
 
-add_executable(test_load_monitor_wait tests/test_load_monitor_wait.c
-    core/player/src/decode/cpu_probe.c
-    core/player/src/platform/player_compat.c)
-target_compile_definitions(test_load_monitor_wait PRIVATE PLAYER_STATIC)
-target_include_directories(test_load_monitor_wait PRIVATE
-    core/player/include ${PLAYER_CORE_PRIVATE_INCLUDE_DIRS})
-target_link_libraries(test_load_monitor_wait PRIVATE ffmpeg ${PLAYER_TEST_PLATFORM_LIBS})
-player_copy_runtime(test_load_monitor_wait)
-add_test(NAME test_load_monitor_wait COMMAND test_load_monitor_wait)
-set_tests_properties(test_load_monitor_wait PROPERTIES TIMEOUT 15)
-
-add_executable(test_runtime_backend tests/test_runtime_backend.c)
-target_include_directories(test_runtime_backend PRIVATE core/player/src/platform)
-target_link_libraries(test_runtime_backend PRIVATE player)
-player_copy_runtime(test_runtime_backend)
-
-add_executable(test_backend_governor tests/test_backend_governor.c
-    core/player/src/decode/backend_governor.c core/player/src/decode/decode_scheduler.c)
-target_include_directories(test_backend_governor PRIVATE
-    core/player/src/decode core/player/src/platform tests)
-target_link_libraries(test_backend_governor PRIVATE ${PLAYER_TEST_PLATFORM_LIBS})
-add_test(NAME test_backend_governor COMMAND test_backend_governor)
-set_tests_properties(test_backend_governor PROPERTIES TIMEOUT 15)
+# Lost-GPU fallback and saturated guard end to end: the whole engine is
+# compiled in (PLAYER_STATIC) to reach the hw_decoder / video_thread hooks.
+# Needs a D3D11 video adapter and a clip: exits 77 otherwise.
+if(WIN32)
+    add_executable(test_device_error tests/test_device_error.c ${PLAYER_CORE_SOURCES})
+    target_compile_definitions(test_device_error PRIVATE PLAYER_STATIC _CRT_SECURE_NO_WARNINGS
+        PLAYER_ENABLE_DIAGNOSTIC_LOG=$<BOOL:${PLAYER_ENABLE_DIAGNOSTIC_LOG}>)
+    target_include_directories(test_device_error PRIVATE
+        core/player/include ${PLAYER_CORE_PRIVATE_INCLUDE_DIRS} tests)
+    target_link_libraries(test_device_error PRIVATE ffmpeg ws2_32 bcrypt
+        ${PLAYER_TEST_HW_LIBS} ${PLAYER_TEST_PLATFORM_LIBS})
+    player_copy_runtime(test_device_error)
+    # A long clip: the stream must stay PLAYING through the whole test (the
+    # short bars clip reached EOF while the broken session dropped frames).
+    set(PLAYER_DEVICE_ERROR_LONG_CLIP "" CACHE FILEPATH
+        "Clip of a few minutes for test_device_error (missing file: the test skips)")
+    add_test(NAME test_device_error
+        COMMAND test_device_error "${PLAYER_DEVICE_ERROR_LONG_CLIP}" transfer)
+    add_test(NAME test_device_error_decode
+        COMMAND test_device_error "${PLAYER_DEVICE_ERROR_LONG_CLIP}" decode)
+    add_test(NAME test_device_error_saturated
+        COMMAND test_device_error "${PLAYER_DEVICE_ERROR_LONG_CLIP}" saturated)
+    set_tests_properties(test_device_error test_device_error_decode
+        test_device_error_saturated
+        PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
+endif()
 
 add_executable(test_cpu_probe tests/test_cpu_probe.c core/player/src/decode/cpu_probe.c)
 target_include_directories(test_cpu_probe PRIVATE
@@ -335,3 +396,117 @@ target_include_directories(test_cpu_probe PRIVATE
 target_link_libraries(test_cpu_probe PRIVATE ${PLAYER_TEST_PLATFORM_LIBS})
 add_test(NAME test_cpu_probe COMMAND test_cpu_probe)
 set_tests_properties(test_cpu_probe PROPERTIES TIMEOUT 15)
+
+add_executable(test_cpu_qos tests/test_cpu_qos.c core/player/src/platform/cpu_qos.c)
+target_include_directories(test_cpu_qos PRIVATE core/player/src/platform)
+target_link_libraries(test_cpu_qos PRIVATE ${PLAYER_TEST_PLATFORM_LIBS})
+add_test(NAME test_cpu_qos COMMAND test_cpu_qos)
+set_tests_properties(test_cpu_qos PROPERTIES TIMEOUT 15)
+
+add_executable(test_gpu_counters tests/test_gpu_counters.c
+    core/player/src/decode/gpu_counters.c)
+target_include_directories(test_gpu_counters PRIVATE core/player/src/decode)
+target_link_libraries(test_gpu_counters PRIVATE ${PLAYER_TEST_PLATFORM_LIBS})
+add_test(NAME test_gpu_counters COMMAND test_gpu_counters)
+set_tests_properties(test_gpu_counters PROPERTIES TIMEOUT 15)
+
+if(WIN32)
+    add_executable(test_gpu_probe tests/test_gpu_probe.c ${PLAYER_GPU_PROBE_SRC})
+    target_compile_definitions(test_gpu_probe PRIVATE PLAYER_STATIC)
+    target_include_directories(test_gpu_probe PRIVATE
+        core/player/include ${PLAYER_CORE_PRIVATE_INCLUDE_DIRS})
+    target_link_libraries(test_gpu_probe PRIVATE ffmpeg
+        ${PLAYER_TEST_HW_LIBS} ${PLAYER_TEST_PLATFORM_LIBS})
+    add_test(NAME test_gpu_probe COMMAND test_gpu_probe)
+    set_tests_properties(test_gpu_probe PROPERTIES TIMEOUT 30 SKIP_RETURN_CODE 77)
+    player_copy_runtime(test_gpu_probe)
+
+    add_executable(test_gpu_device_pool tests/test_gpu_device_pool.c
+        ${PLAYER_GPU_PROBE_SRC})
+    target_compile_definitions(test_gpu_device_pool PRIVATE PLAYER_STATIC)
+    target_include_directories(test_gpu_device_pool PRIVATE
+        core/player/include ${PLAYER_CORE_PRIVATE_INCLUDE_DIRS})
+    target_link_libraries(test_gpu_device_pool PRIVATE ffmpeg
+        ${PLAYER_TEST_HW_LIBS} ${PLAYER_TEST_PLATFORM_LIBS})
+    add_test(NAME test_gpu_device_pool COMMAND test_gpu_device_pool)
+    set_tests_properties(test_gpu_device_pool PROPERTIES TIMEOUT 30 SKIP_RETURN_CODE 77)
+    player_copy_runtime(test_gpu_device_pool)
+endif()
+
+# Render adapter module: pure policy + once-per-process apply with an injected
+# adapter source (no GPU needed). The real probe is linked for the default source.
+add_executable(test_render_adapter tests/test_render_adapter.c
+    core/player/src/engine/render_adapter.c ${PLAYER_GPU_PROBE_SRC})
+target_compile_definitions(test_render_adapter PRIVATE PLAYER_STATIC)
+target_include_directories(test_render_adapter PRIVATE
+    core/player/include ${PLAYER_CORE_PRIVATE_INCLUDE_DIRS} tests)
+target_link_libraries(test_render_adapter PRIVATE ffmpeg
+    ${PLAYER_TEST_HW_LIBS} ${PLAYER_TEST_PLATFORM_LIBS})
+add_test(NAME test_render_adapter COMMAND test_render_adapter)
+set_tests_properties(test_render_adapter PROPERTIES TIMEOUT 30)
+player_copy_runtime(test_render_adapter)
+
+add_executable(test_gpu_allocator tests/test_gpu_allocator.c
+    core/player/src/decode/gpu_allocator.c)
+target_include_directories(test_gpu_allocator PRIVATE
+    core/player/src/decode core/player/src/platform)
+target_link_libraries(test_gpu_allocator PRIVATE ${PLAYER_TEST_PLATFORM_LIBS})
+add_test(NAME test_gpu_allocator COMMAND test_gpu_allocator)
+set_tests_properties(test_gpu_allocator PROPERTIES TIMEOUT 15)
+
+add_executable(test_gpu_capacity tests/test_gpu_capacity.c
+    core/player/src/decode/gpu_capacity.c)
+target_include_directories(test_gpu_capacity PRIVATE
+    core/player/src/decode core/player/src/platform)
+target_compile_definitions(test_gpu_capacity PRIVATE
+    GPU_CAPACITY_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data"
+    GPU_CAPACITY_TEST_TMP="${CMAKE_CURRENT_BINARY_DIR}")
+target_link_libraries(test_gpu_capacity PRIVATE ${PLAYER_TEST_PLATFORM_LIBS})
+add_test(NAME test_gpu_capacity COMMAND test_gpu_capacity)
+set_tests_properties(test_gpu_capacity PROPERTIES TIMEOUT 15)
+
+# gpu_calibrate's JSON writer round-trips through the plugin's reader.
+add_executable(test_gpu_calibrate_json tests/test_gpu_calibrate_json.c
+    core/player/src/decode/gpu_capacity.c)
+target_include_directories(test_gpu_calibrate_json PRIVATE
+    core/player/src/decode core/player/src/platform)
+target_compile_definitions(test_gpu_calibrate_json PRIVATE
+    GPU_CAPACITY_TEST_TMP="${CMAKE_CURRENT_BINARY_DIR}")
+target_link_libraries(test_gpu_calibrate_json PRIVATE ${PLAYER_TEST_PLATFORM_LIBS})
+add_test(NAME test_gpu_calibrate_json COMMAND test_gpu_calibrate_json)
+set_tests_properties(test_gpu_calibrate_json PROPERTIES TIMEOUT 15)
+add_executable(test_gpu_calibrate_render tests/test_gpu_calibrate_render.c
+    core/player/src/decode/gpu_capacity.c)
+target_include_directories(test_gpu_calibrate_render PRIVATE
+    core/player/src/decode core/player/src/platform)
+target_link_libraries(test_gpu_calibrate_render PRIVATE ${PLAYER_TEST_PLATFORM_LIBS})
+add_test(NAME test_gpu_calibrate_render COMMAND test_gpu_calibrate_render)
+set_tests_properties(test_gpu_calibrate_render PROPERTIES TIMEOUT 15)
+
+# gpu_calibrate (tools/gpu_calibrate/README.md): measures decode and render
+# capacity per GPU and writes gpu_capacity.json. Whole engine compiled in
+# (PLAYER_STATIC: pooled devices, probe) + Nv12Shader. Optional: skipped
+# without fxc so the core build never depends on it.
+option(PLAYER_BUILD_GPU_CALIBRATE "Build the gpu_calibrate tool (Windows, needs fxc)" ON)
+if(WIN32 AND PLAYER_BUILD_GPU_CALIBRATE)
+    if(PLAYER_FXC)
+        add_executable(gpu_calibrate tools/gpu_calibrate/main.cpp
+            plugin/render/nv12shader.cpp ${PLAYER_CORE_SOURCES})
+        player_nv12_shader_headers(gpu_calibrate)
+        target_compile_definitions(gpu_calibrate PRIVATE PLAYER_STATIC _CRT_SECURE_NO_WARNINGS
+            PLAYER_ENABLE_DIAGNOSTIC_LOG=$<BOOL:${PLAYER_ENABLE_DIAGNOSTIC_LOG}>
+            GPU_CALIBRATE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tools/gpu_calibrate")
+        target_include_directories(gpu_calibrate PRIVATE
+            plugin core/player/include ${PLAYER_CORE_PRIVATE_INCLUDE_DIRS})
+        target_link_libraries(gpu_calibrate PRIVATE ffmpeg ws2_32 bcrypt
+            ${PLAYER_TEST_HW_LIBS} ${PLAYER_TEST_PLATFORM_LIBS})
+        player_copy_runtime(gpu_calibrate)
+        # SDK package: tools/ holds the tool, its FFmpeg runtime and README;
+        # by default it writes ../qml/Player/gpu_capacity.json (next to player.dll).
+        install(TARGETS gpu_calibrate RUNTIME DESTINATION tools)
+        install(FILES ${PLAYER_RUNTIME_FILES} DESTINATION tools)
+        install(FILES tools/gpu_calibrate/README.md DESTINATION tools RENAME gpu_calibrate.md)
+    else()
+        message(STATUS "gpu_calibrate: fxc not found, tool skipped")
+    endif()
+endif()

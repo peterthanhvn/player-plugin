@@ -1,5 +1,7 @@
 # Load-based decode: cleanup audit and stage-one behavior
 
+> **Đã cũ (2026-10-27):** tài liệu này mô tả runtime governor / load monitor, đã bị gỡ ở commit 90f17bb và thay bằng allocator chọn GPU lúc mở luồng — xem `docs/superpowers/specs/2026-10-21-open-time-gpu-allocator-design.md`. Dòng log `[load-control] PROBE` nay là `[gpu-probe]`. Giữ lại làm lịch sử.
+
 ## History traced
 - 8139639b4e14576794890acfe6ce34e23d9c6ce9 (2026-08-12): introduced weighted
   software admission, MPix/s hardware reservations, public budget setters,

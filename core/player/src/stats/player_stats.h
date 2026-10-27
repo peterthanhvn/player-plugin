@@ -82,7 +82,8 @@ typedef struct PlayerStatsCore {
 
   /* RENDER category — frames handed to the consumer.
    * Writer: process thread (deliver_video_frame). Single writer by design. */
-  atomic_int   displayed;    /* total video frames delivered to the video callback */
+  atomic_int   displayed;    /* total video frames published to the frame slot */
+  atomic_int   superseded;   /* published frames replaced before the renderer took them */
 
   /* DROP category — frames/packets discarded, by reason.
    * Writers: video_thread (early), process thread (late), socket thread (queue). */
@@ -119,6 +120,10 @@ static inline void stats_decoded(PlayerStatsCore *sc, int vid) {
 static inline void stats_displayed(PlayerStatsCore *sc) {
   if (!(atomic_load(&sc->enabled) & PLAYER_STATS_RENDER)) return;
   atomic_fetch_add(&sc->displayed, 1);
+}
+static inline void stats_superseded(PlayerStatsCore *sc) {
+  if (!(atomic_load(&sc->enabled) & PLAYER_STATS_RENDER)) return;
+  atomic_fetch_add(&sc->superseded, 1);
 }
 static inline void stats_drop(PlayerStatsCore *sc, StatsDropKind k) {
   if (!(atomic_load(&sc->enabled) & PLAYER_STATS_DROP)) return;

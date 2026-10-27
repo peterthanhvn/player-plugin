@@ -1,5 +1,6 @@
 """Prepare the SDK and configure QML engines without changing quit policy."""
 from __future__ import annotations
+import ctypes
 import os
 import platform
 from pathlib import Path
@@ -35,13 +36,26 @@ def prepare() -> RuntimeInfo:
             f"{actual_qt}. Install the matching PySide6 build."
         )
 
-    load_plugin(plugin, module)
+    library = load_plugin(plugin, module)
+    _process_startup(library)
 
     _RUNTIME = RuntimeInfo(root, root / "qml", module,
                              str(metadata.get("packageVersion", "unknown")),
                              expected_qt or actual_qt)
     return _RUNTIME
 
+
+def _process_startup(library) -> None:
+    """Run the plugin's process init now (player_global_init, which picks Qt's
+    render GPU). The plugin also schedules it itself; calling it here makes it
+    happen before prepare() returns, i.e. before the host creates a window.
+    An older plugin without the export is not an error."""
+    startup = getattr(library, "player_plugin_process_startup", None)
+    if startup is None:
+        return
+    startup.argtypes = []
+    startup.restype = ctypes.c_int
+    startup()
 
 def install() -> RuntimeInfo:
     """Compatibility alias for prepare()."""

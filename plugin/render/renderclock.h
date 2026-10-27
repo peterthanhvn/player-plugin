@@ -34,7 +34,7 @@ private:
 
   struct Entry {
     int    maxFps    = 20;
-    qint64 lastUpdMs = 0;
+    qint64 nextDueUs = 0; /* hạn chót lần vẽ kế tiếp; 0 = chưa vẽ (renderpacing.h) */
   };
 
   QTimer                    m_timer;

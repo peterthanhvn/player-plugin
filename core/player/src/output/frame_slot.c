@@ -32,6 +32,34 @@ static PlayerPixFmt map_pixel_format(const AVFrame *frame) {
   }
 }
 
+static PlayerColorMatrix map_matrix(const AVFrame *frame) {
+  switch (frame->colorspace) {
+  case AVCOL_SPC_BT709:
+    return PLAYER_MATRIX_BT709;
+  case AVCOL_SPC_BT470BG:
+  case AVCOL_SPC_SMPTE170M:
+  case AVCOL_SPC_FCC:
+    return PLAYER_MATRIX_BT601;
+  case AVCOL_SPC_BT2020_NCL:
+  case AVCOL_SPC_BT2020_CL:
+    return PLAYER_MATRIX_BT2020;
+  default:
+    /* Untagged (or a matrix we do not render): HD is BT.709, SD is BT.601. */
+    return frame->height >= 720 ? PLAYER_MATRIX_BT709 : PLAYER_MATRIX_BT601;
+  }
+}
+
+static PlayerTransfer map_transfer(const AVFrame *frame) {
+  switch (frame->color_trc) {
+  case AVCOL_TRC_SMPTE2084:
+    return PLAYER_TRANSFER_PQ;
+  case AVCOL_TRC_ARIB_STD_B67:
+    return PLAYER_TRANSFER_HLG;
+  default:
+    return PLAYER_TRANSFER_SDR;
+  }
+}
+
 static void frame_free(PlayerFrame *frame) {
   av_frame_free(&frame->frame);
   free(frame);
@@ -80,6 +108,8 @@ int frame_slot_publish(FrameSlot *slot, AVFrame *source, double pts,
   published->range = source->color_range == AVCOL_RANGE_JPEG
                          ? PLAYER_RANGE_FULL
                          : PLAYER_RANGE_LIMITED;
+  published->matrix = map_matrix(source);
+  published->transfer = map_transfer(source);
   published->pts = pts;
   published->duration = duration;
   published->total_duration = total_duration;
@@ -87,10 +117,13 @@ int frame_slot_publish(FrameSlot *slot, AVFrame *source, double pts,
   ffp_mutex_lock(slot->mutex);
   published->seq = ++slot->seq;
   PlayerFrame *old = slot->latest;
+  /* Latest wins: an older frame the consumer never took is replaced, not
+   * kept. The slot's reference to it is dropped below; nothing else held it. */
+  const int superseded = old && slot->acquired_seq < old->seq;
   slot->latest = published;
   ffp_mutex_unlock(slot->mutex);
   player_frame_release(old);
-  return 0;
+  return superseded;
 }
 
 int frame_slot_acquire(FrameSlot *slot, uint64_t last_seq, PlayerFrame **out) {
@@ -112,10 +145,15 @@ uint64_t frame_slot_seq(FrameSlot *slot) {
   return seq;
 }
 
-int frame_slot_should_publish(FrameSlot *slot) {
+int frame_slot_should_publish(FrameSlot *slot, int passthrough) {
+  if (passthrough)
+    return 1;
   ffp_mutex_lock(slot->mutex);
+  /* Allow one frame on top of the one the consumer last took: the newest
+   * frame wins over a single pending one (the consumer syncs a little late),
+   * but a consumer that stopped taking frames costs no further scaling. */
   const int should_publish = !slot->latest ||
-                             slot->acquired_seq >= slot->latest->seq;
+                             slot->latest->seq - slot->acquired_seq <= 1;
   ffp_mutex_unlock(slot->mutex);
   return should_publish;
 }
@@ -125,6 +163,19 @@ void frame_slot_request_publish(FrameSlot *slot) {
   if (slot->latest)
     slot->acquired_seq = slot->latest->seq;
   ffp_mutex_unlock(slot->mutex);
+}
+
+void player_frame_color(const PlayerFrame *frame, PlayerFrameColor *out) {
+  if (!out)
+    return;
+  out->matrix = PLAYER_MATRIX_BT601;
+  out->range = PLAYER_RANGE_LIMITED;
+  out->transfer = PLAYER_TRANSFER_SDR;
+  if (!frame)
+    return;
+  out->matrix = frame->matrix;
+  out->range = frame->range;
+  out->transfer = frame->transfer;
 }
 
 void player_frame_info(const PlayerFrame *frame, PlayerFrameInfo *info) {

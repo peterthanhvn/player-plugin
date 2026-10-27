@@ -6,6 +6,7 @@ void stats_reset(PlayerStatsCore *sc) {
   atomic_store(&sc->in_pkts_v, 0);  atomic_store(&sc->in_pkts_a, 0);
   atomic_store(&sc->dec_v, 0);      atomic_store(&sc->dec_a, 0);
   atomic_store(&sc->displayed, 0);
+  atomic_store(&sc->superseded, 0);
   atomic_store(&sc->drop_early, 0); atomic_store(&sc->drop_late, 0); atomic_store(&sc->drop_queue, 0);
   sc->last_us = 0; sc->last_bytes = 0; sc->last_dec_v = 0; sc->last_disp = 0;
   sc->last_pkts_v = 0; sc->last_pkts_a = 0;
@@ -83,6 +84,7 @@ void stats_tick(Player *is) {
   r.total_bytes = bytes;
   r.frames_decoded = dec;
   r.frames_displayed = disp;
+  r.frames_superseded = atomic_load(&sc->superseded);
   r.drops_early = atomic_load(&sc->drop_early);
   r.drops_late  = atomic_load(&sc->drop_late);
   r.drops_queue = atomic_load(&sc->drop_queue);

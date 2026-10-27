@@ -120,6 +120,7 @@ VideoItem::VideoItem(QQuickItem *parent) : QQuickItem(parent) {
           &VideoItem::audioActiveChanged);
 
   RenderClock::instance()->registerItem(this, m_maxRenderFps);
+  m_handle.setMaxRenderFps(m_maxRenderFps);
 }
 
 VideoItem::~VideoItem() {
@@ -599,11 +600,36 @@ void VideoItem::resetZoomDetail() {
   applyZoomView(view, "reset", PLAYER_LOG_LEVEL_INFO);
 }
 
+void VideoItem::setRenderPath(int path) {
+  if (path < RenderAuto || path > RenderShader || path == m_renderPath.load())
+    return;
+  m_renderPath.store(path);
+  emit renderPathChanged();
+  update();
+}
+
+/* Render thread → GUI thread, only when the value changed. */
+void VideoItem::reportPresentPath(const QString &path, const QString &reason) {
+  if (path == m_reportedPath && reason == m_reportedReason)
+    return;
+  m_reportedPath = path;
+  m_reportedReason = reason;
+  QPointer<VideoItem> self(this);
+  QMetaObject::invokeMethod(this, [self, path, reason] {
+    if (!self || (self->m_presentPath == path && self->m_presentFallbackReason == reason))
+      return;
+    self->m_presentPath = path;
+    self->m_presentFallbackReason = reason;
+    emit self->presentPathChanged();
+  }, Qt::QueuedConnection);
+}
+
 void VideoItem::setMaxRenderFps(int fps) {
   fps = qBound(1, fps, 240);
   if (m_maxRenderFps == fps)
     return;
   m_maxRenderFps = fps;
+  m_handle.setMaxRenderFps(fps);
   RenderClock::instance()->setMaxFps(this, fps);
   emit maxRenderFpsChanged();
 }
@@ -748,6 +774,11 @@ void VideoItem::geometryChange(const QRectF &newGeom, const QRectF &oldGeom) {
 }
 
 QSGNode *VideoItem::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
+  /* Once per render thread (QQuickWidget: the GUI thread; each threaded
+   * QQuickWindow: its own): keep it on the performance cores of a hybrid
+   * CPU, where Windows would move it while the host window is unfocused. */
+  static thread_local bool renderThreadQos = (player_render_thread_qos(), true);
+  (void)renderThreadQos;
   if (m_hardwareDecode && !m_deviceProbeStarted.exchange(true)) {
     void *device = nullptr;
     if (window()) {
@@ -773,6 +804,26 @@ QSGNode *VideoItem::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
       if (!self->m_openRequest.url.isEmpty())
         self->m_handle.open(self->m_openRequest);
     }, Qt::QueuedConnection);
+  } else if (m_hardwareDecode && window()) {
+    /* The item moved to a window whose scene graph runs on another D3D11
+     * device (e.g. on another adapter): decode must follow Qt's device, and
+     * the allocator then places on the new Qt adapter first
+     * (hw_decoder_set_d3d11_device). Reopen once with the new device. */
+    QSGRendererInterface *ri = window()->rendererInterface();
+    void *device = ri && ri->graphicsApi() == QSGRendererInterface::Direct3D11
+                       ? ri->getResource(window(), QSGRendererInterface::DeviceResource)
+                       : nullptr;
+    if (device && device != m_d3d11Device.load()) {
+      m_d3d11Device.store(device);
+      QPointer<VideoItem> self(this);
+      QMetaObject::invokeMethod(this, [self, device] {
+        if (!self)
+          return;
+        self->m_handle.setD3D11Device(device);
+        if (!self->m_openRequest.url.isEmpty())
+          self->m_handle.open(self->m_openRequest);
+      }, Qt::QueuedConnection);
+    }
   }
 
   auto lease = m_handle.acquirePlayer();
@@ -816,8 +867,11 @@ QSGNode *VideoItem::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
     /* Zoom Detail đổi khi không có frame mới (pause, chờ keyframe sau khi đổi
      * decoder, nguồn đứng): node D3D11 vẫn giữ frame cuối nên blit lại được
      * với vùng nguồn mới. Frame software được core crop và phát lại. */
-    if (auto *hardware = dynamic_cast<VideoNode *>(old))
+    if (auto *hardware = dynamic_cast<VideoNode *>(old)) {
       hardware->setView(m_view);
+      /* A paused tile still reports the path its last frame took. */
+      reportPresentPath(hardware->presentPath(), hardware->presentFallbackReason());
+    }
     if (old && !m_lastFrameSize.isEmpty() && drawRect != m_lastDrawRect) {
       m_lastDrawRect = drawRect;
       if (auto *software = dynamic_cast<SoftwareVideoNode *>(old)) {
@@ -863,6 +917,7 @@ QSGNode *VideoItem::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
     m_lastFrameSize = QSize(info.width, info.height);
     m_lastDrawRect  = drawRect;
     m_shownSeq.store(info.seq);
+    reportPresentPath(QStringLiteral("software"), QString());
     return node;
   }
 
@@ -892,6 +947,10 @@ QSGNode *VideoItem::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
   }
   if (!node)
     node = new VideoNode(info.format);
+  /* The path a frame took is known only after commitTextureOperations, i.e.
+   * after this function: report the previous frame's (same tile, same node). */
+  reportPresentPath(node->presentPath(), node->presentFallbackReason());
+  node->setRenderPath(RenderPathSetting(m_renderPath.load()));
 
   const qreal dpr = window() ? window()->effectiveDevicePixelRatio() : 1.0;
   node->setRect(drawRect, QSize(info.width, info.height), keepAspect, dpr);
