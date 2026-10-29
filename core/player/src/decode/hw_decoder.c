@@ -604,9 +604,8 @@ static int alloc_sync_locked(void) {
   }
   int count = gpu_probe_enumerate();
   if (count > GA_MAX_ADAPTERS) count = GA_MAX_ADAPTERS;
-  GpuAdapterInfo info;
   for (int i = 0; i < alloc_known && i < count; ++i)
-    if (!alloc_lost[i] && !gpu_probe_adapter_info(i, &info) && alloc_exclude_locked(i))
+    if (!alloc_lost[i] && !gpu_probe_adapter_present(i) && alloc_exclude_locked(i))
       av_log(NULL, AV_LOG_WARNING, "[gpu-alloc] adapter=%d excluded (removed)\n", i);
   for (int i = alloc_known; i < count; ++i) {
     if (!alloc_add_locked(i)) {
@@ -632,8 +631,7 @@ static void alloc_readmit(void) {
   const int64_t now = player_tick_ms();
   AcquireSRWLockExclusive(&alloc_lock);
   for (int i = 0; i < alloc_known && i < GA_MAX_ADAPTERS; ++i) {
-    GpuAdapterInfo info;
-    if (alloc_lost[i] && now >= alloc_next_try[i] && gpu_probe_adapter_info(i, &info)) {
+    if (alloc_lost[i] && now >= alloc_next_try[i] && gpu_probe_adapter_present(i)) {
       alloc_next_try[i] = now + InterlockedCompareExchange(&alloc_readmit_ms, 0, 0);
       generation[n] = alloc_loss_gen[i];
       candidates[n++] = i;

@@ -182,6 +182,14 @@ int gpu_probe_adapter_info(int adapter, GpuAdapterInfo *out) {
     return ok;
 }
 
+int gpu_probe_adapter_present(int adapter) {
+    int ok;
+    AcquireSRWLockShared(&lock);
+    ok = adapter >= 0 && adapter < count && probes[adapter].adapter != NULL;
+    ReleaseSRWLockShared(&lock);
+    return ok;
+}
+
 int gpu_probe_adapter_dxgi(int adapter, void **dxgi_adapter1) {
     int ok = 0;
     *dxgi_adapter1 = NULL;

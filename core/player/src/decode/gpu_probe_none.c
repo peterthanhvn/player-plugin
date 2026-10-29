@@ -9,6 +9,10 @@ int gpu_probe_adapter_info(int adapter, GpuAdapterInfo *out) {
   (void)out;
   return 0;
 }
+int gpu_probe_adapter_present(int adapter) {
+  (void)adapter;
+  return 0;
+}
 int gpu_probe_adapter_dxgi(int adapter, void **dxgi_adapter1) {
   (void)adapter;
   if (dxgi_adapter1) *dxgi_adapter1 = 0;

@@ -12,6 +12,9 @@ typedef struct GpuAdapterInfo {
  * DXGI enumeration index. Software adapters and Microsoft Basic Render are skipped. */
 int  gpu_probe_enumerate(void);                     /* idempotent, thread-safe; returns adapter count */
 int  gpu_probe_adapter_info(int adapter, GpuAdapterInfo *out);
+/* 1 while the last enumeration still lists the adapter, 0 when it was
+ * removed or the index is out of range. */
+int  gpu_probe_adapter_present(int adapter);
 int  gpu_probe_adapter_dxgi(int adapter, void **dxgi_adapter1);   /* AddRef */
 int  gpu_probe_find_luid(uint32_t luid_low, int32_t luid_high);    /* -1 if absent */
 int  gpu_probe_attach(void *device);   /* maps device -> enumerated index, -1 if none */

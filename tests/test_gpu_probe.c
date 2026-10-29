@@ -35,6 +35,7 @@ int main(void) {
     for (int i = 0; i < n; ++i) {
         GpuAdapterInfo info;
         CHECK(gpu_probe_adapter_info(i, &info));
+        CHECK(gpu_probe_adapter_present(i));
         CHECK(info.vendor_id != 0x1414);
         CHECK(gpu_probe_find_luid(info.luid_low, info.luid_high) == i);
         void *dx = NULL;
@@ -46,6 +47,7 @@ int main(void) {
     }
     GpuAdapterInfo none;
     CHECK(!gpu_probe_adapter_info(n, &none));
+    CHECK(!gpu_probe_adapter_present(n) && !gpu_probe_adapter_present(-1));
     CHECK(gpu_probe_find_luid(0xffffffffu, 0x7fffffff) == -1);
 
     /* attach_maps_to_enumerated_index */
@@ -77,6 +79,7 @@ int main(void) {
     CHECK(!gpu_probe_available_mib(n, &absent) && absent == 0);
     gpu_probe_shutdown();
     CHECK(gpu_probe_adapter_info(0, &none) == 0);
+    CHECK(!gpu_probe_adapter_present(0));
     IDXGIAdapter1_Release(hw);
     printf("gpu probe failures=%d\n", failures);
     return failures ? 1 : 0;
