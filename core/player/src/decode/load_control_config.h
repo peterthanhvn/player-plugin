@@ -20,7 +20,7 @@
 #define CPU_GATE_RECOVERY_SAMPLES            5
 #define CPU_GATE_LOGICAL_CPU_DIVISOR         2
 #define CPU_GATE_MAX_CONCURRENCY             8
-#define CPU_GATE_MIN_CONCURRENCY             5
+#define CPU_GATE_MIN_CONCURRENCY             2
 #define CPU_GATE_REDUCE_DIVISOR              2
 #define CPU_GATE_SPACING_STEP_MS             2
 #define CPU_GATE_SPACING_MAX_MS              20

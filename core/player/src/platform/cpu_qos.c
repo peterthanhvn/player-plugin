@@ -30,6 +30,27 @@ int cpu_qos_pick_performance_sets(const CpuQosSet *sets, int n, uint32_t *out, i
   return k;
 }
 
+int cpu_qos_performance_cpus(const CpuQosCpu *cpus, int n, uint8_t *out, int cap) {
+  if (!cpus || n <= 0 || !out || cap <= 0)
+    return 0;
+  uint8_t top = cpus[0].efficiency_class, low = top;
+  for (int i = 1; i < n; ++i) {
+    if (cpus[i].efficiency_class > top) top = cpus[i].efficiency_class;
+    if (cpus[i].efficiency_class < low) low = cpus[i].efficiency_class;
+  }
+  if (top == low)
+    return 0; /* one core type: the system load already says it all */
+  int k = 0;
+  for (int i = 0; i < n; ++i) {
+    if (cpus[i].efficiency_class != top || cpus[i].group != 0)
+      continue; /* the per-core load table covers group 0 only */
+    if (k == cap)
+      return 0;
+    out[k++] = cpus[i].logical;
+  }
+  return k;
+}
+
 #ifdef _WIN32
 /* Declared here: the SDK headers expose them only for _WIN32_WINNT >= Win8 /
  * Win10, and both are looked up at run time anyway (older Windows: no-op). */
@@ -61,6 +82,43 @@ int cpu_qos_process_opt_out(void) {
  * Id at +8, Group +12, LogicalProcessorIndex +14, CoreIndex +15,
  * LastLevelCacheIndex +16, NumaNodeIndex +17, EfficiencyClass +18. */
 #define CPU_SET_MAX 256
+
+int cpu_qos_query_performance_cpus(uint8_t *out, int cap) {
+  GetSystemCpuSetInformationFn info =
+      (GetSystemCpuSetInformationFn)(void (*)(void))kernel32_proc("GetSystemCpuSetInformation");
+  if (!info)
+    return 0;
+  ULONG bytes = 0;
+  info(NULL, 0, &bytes, NULL, 0);
+  if (!bytes)
+    return 0;
+  unsigned char *buf = (unsigned char *)malloc(bytes);
+  if (!buf)
+    return 0;
+  int k = 0;
+  if (info(buf, bytes, &bytes, NULL, 0)) {
+    CpuQosCpu cpus[CPU_SET_MAX];
+    int n = 0;
+    for (ULONG off = 0; off + 19 <= bytes && n < CPU_SET_MAX;) {
+      ULONG size;
+      memcpy(&size, buf + off, sizeof(size));
+      if (size < 19 || off + size > bytes)
+        break;
+      ULONG type;
+      memcpy(&type, buf + off + 4, sizeof(type));
+      if (type == 0) { /* CpuSetInformation */
+        memcpy(&cpus[n].group, buf + off + 12, sizeof(cpus[n].group));
+        cpus[n].logical = buf[off + 14];
+        cpus[n].efficiency_class = buf[off + 18];
+        ++n;
+      }
+      off += size;
+    }
+    k = cpu_qos_performance_cpus(cpus, n, out, cap);
+  }
+  free(buf);
+  return k;
+}
 
 int cpu_qos_pin_current_thread(void) {
   GetSystemCpuSetInformationFn info =
@@ -105,4 +163,9 @@ int cpu_qos_pin_current_thread(void) {
 #else
 int cpu_qos_process_opt_out(void) { return 0; }
 int cpu_qos_pin_current_thread(void) { return 0; }
+int cpu_qos_query_performance_cpus(uint8_t *out, int cap) {
+  (void)out;
+  (void)cap;
+  return 0;
+}
 #endif

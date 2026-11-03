@@ -24,6 +24,22 @@ typedef struct CpuQosSet {
  * input, or when they do not all fit in cap. */
 int cpu_qos_pick_performance_sets(const CpuQosSet *sets, int n, uint32_t *out, int cap);
 
+typedef struct CpuQosCpu {
+  uint8_t logical;           /* LogicalProcessorIndex within its group */
+  uint16_t group;            /* processor group */
+  uint8_t efficiency_class;  /* higher = faster core */
+} CpuQosCpu;
+
+/* Group-0 logical CPU numbers of the highest efficiency class, in input
+ * order, for the per-core load the CPU decode gate watches. 0 when every CPU
+ * has the same class (not hybrid), on empty input, or when they do not all
+ * fit in cap. */
+int cpu_qos_performance_cpus(const CpuQosCpu *cpus, int n, uint8_t *out, int cap);
+
+/* This machine's group-0 performance CPUs (cpu_qos_performance_cpus over
+ * GetSystemCpuSetInformation). 0 when not hybrid or unavailable. */
+int cpu_qos_query_performance_cpus(uint8_t *out, int cap);
+
 /* Once per process: ask Windows never to power-throttle this process (execution
  * speed and timer resolution). 1 applied, 0 not (unsupported). */
 int cpu_qos_process_opt_out(void);

@@ -356,6 +356,7 @@ add_executable(test_cpu_gate tests/test_cpu_gate.c
     core/player/src/decode/decode_scheduler.c
     core/player/src/decode/cpu_sampler.c
     core/player/src/decode/cpu_probe.c
+    core/player/src/platform/cpu_qos.c
     core/player/src/platform/player_compat.c)
 target_include_directories(test_cpu_gate PRIVATE
     core/player/src/decode core/player/src/platform tests)
