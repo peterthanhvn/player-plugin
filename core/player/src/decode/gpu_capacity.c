@@ -28,7 +28,15 @@ typedef struct { unsigned vendor, dev_lo, dev_hi; double hevc, h264, other, rend
 static const TableRow table[] = {
     {0x8086, 0x7D67, 0x7D67, 6700, 4500, 4500, 8300}, /* Intel Xe (Arrow Lake), measured */
     {0x10DE, 0x1F82, 0x1F82, 3400, 1750, 1750, 0},    /* NVIDIA GTX 1650, measured */
-    {0x10DE, 0x2882, 0x2882, 4200, 2050, 2050, 0},    /* RTX 4060 (AD107), estimated */
+    /* Quadro P400 (GP107, Pascal, subsys 11BE1028): gpu_calibrate on a VMS
+     * machine (2026-10-29, driver 32.0.15.5639): hevc 1246, h264 996 MPix/s
+     * (peak at N=2; about 5 HEVC / 4 H.264 4K30 streams). A second run gave
+     * h264 1076; the lower value is kept. */
+    {0x10DE, 0x1CB3, 0x1CB3, 1200, 950, 950, 0},      /* Quadro P400, measured */
+    /* RTX 4060 (AD107, subsys 51621028): gpu_calibrate on a VMS machine
+     * (2026-10-29, driver 32.0.15.9649): hevc 4657, h264 2064 MPix/s. The
+     * estimate (4200 / 2050) had H.264 right and HEVC ~10 % low. */
+    {0x10DE, 0x2882, 0x2882, 4650, 2050, 2050, 0},    /* RTX 4060 (AD107), measured */
     /* RTX 3050 desktop, GA106 (2507; 2508 OEM) and GA107 (2582 8 GB, 2583 4 GB,
      * 2584 6 GB): Ampere ratio with clocks near the 1665 MHz reference. */
     {0x10DE, 0x2507, 0x2508, 3600, 1700, 1700, 0},    /* RTX 3050 (GA106), estimated */
@@ -38,19 +46,26 @@ static const TableRow table[] = {
     {0x10DE, 0x25B0, 0x25B0, 3200, 1500, 1500, 0},    /* RTX A1000, estimated */
     {0x10DE, 0x25B2, 0x25B2, 3400, 1700, 1700, 0},    /* RTX A400, estimated */
     /* T1000 4 GB (1FB0, subsys 12DB10DE): gpu_calibrate on a VMS machine
-     * (2026-10-26, driver 32.0.15.9716): hevc 3215, h264 1599 MPix/s. The
-     * 8 GB board (1FF0) has the same TU117 and clocks: same row. */
+     * (2026-10-26, driver 32.0.15.9716): hevc 3215, h264 1599 MPix/s.
+     * T1000 8 GB (1FF0, subsys 16121028): gpu_calibrate on another VMS
+     * machine (2026-10-29, driver 32.0.15.5639): hevc 2720, h264 1415 MPix/s,
+     * ~15 % below the 4 GB board on the same TU117 (older driver, different
+     * board). Each row keeps its own measurement. */
     {0x10DE, 0x1FB0, 0x1FB0, 3200, 1600, 1600, 0},    /* T1000 4 GB, measured */
-    {0x10DE, 0x1FF0, 0x1FF0, 3200, 1600, 1600, 0},    /* T1000 8 GB, as the 4 GB */
+    {0x10DE, 0x1FF0, 0x1FF0, 2700, 1400, 1400, 0},    /* T1000 8 GB, measured */
     /* Intel UHD 770 (Alder Lake-S 4680, subsys D0001458): gpu_calibrate on the
      * same machine (driver 32.0.101.7092): hevc 7330, h264 3351, render 20769
      * MPix/s (Nv12Shader alone, offscreen). Render taken at ~half the shader
      * peak, as the Arrow Lake row (16703 measured, 8300 in the table), since
-     * Qt's UI and other tiles share the 3D engine in VMS. 4690 (ADL-S) and
-     * A780 (Raptor Lake-S) are the same GT1 media block: same row. */
+     * Qt's UI and other tiles share the 3D engine in VMS. 4690 (ADL-S) is
+     * the same GT1 media block: same row.
+     * UHD 770 (Raptor Lake-S A780, subsys 0C6D1028): gpu_calibrate on a VMS
+     * machine with an RTX 4060 (2026-10-29, driver 32.0.101.6881): hevc 6680,
+     * h264 3286, render 20976 MPix/s. Render matches the 4680 peak, so the
+     * same 10000 applies. */
     {0x8086, 0x4680, 0x4680, 7300, 3350, 3350, 10000}, /* UHD 770 (ADL-S), measured */
     {0x8086, 0x4690, 0x4690, 7300, 3350, 3350, 10000}, /* UHD 770 (ADL-S), as 4680 */
-    {0x8086, 0xA780, 0xA780, 7300, 3350, 3350, 10000}, /* UHD 770 (RPL-S), as 4680 */
+    {0x8086, 0xA780, 0xA780, 6650, 3250, 3250, 10000}, /* UHD 770 (RPL-S), measured */
 };
 
 typedef GcFileEntry FileEntry; /* name/driver/date kept for gpu_calibrate's merge */

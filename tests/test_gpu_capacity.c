@@ -48,9 +48,13 @@ int main(void) {
     /* table_gtx1650 */
     CHECK(look(0x10DE, 0x1F82, 0, &a) == GC_SOURCE_TABLE);
     CHECK(a.decode_cap[GA_CODEC_HEVC] == 3400 && a.decode_cap[GA_CODEC_H264] == 1750 && a.render_cap == 0);
+    /* Quadro P400 (GP107): measured */
+    CHECK(look(0x10DE, 0x1CB3, 0, &a) == GC_SOURCE_TABLE);
+    CHECK(a.decode_cap[GA_CODEC_HEVC] == 1200 && a.decode_cap[GA_CODEC_H264] == 950 && a.render_cap == 0);
+    /* RTX 4060 (AD107): measured */
+    CHECK(look(0x10DE, 0x2882, 0, &a) == GC_SOURCE_TABLE);
+    CHECK(a.decode_cap[GA_CODEC_HEVC] == 4650 && a.decode_cap[GA_CODEC_H264] == 2050 && a.render_cap == 0);
     /* estimated rows (NVDEC app note scaling from the measured GTX 1650) */
-    CHECK(look(0x10DE, 0x2882, 0, &a) == GC_SOURCE_TABLE); /* RTX 4060 */
-    CHECK(a.decode_cap[GA_CODEC_HEVC] == 4200 && a.decode_cap[GA_CODEC_H264] == 2050 && a.render_cap == 0);
     CHECK(look(0x10DE, 0x25B0, 0, &a) == GC_SOURCE_TABLE); /* RTX A1000 */
     CHECK(a.decode_cap[GA_CODEC_HEVC] == 3200 && a.decode_cap[GA_CODEC_H264] == 1500 && a.render_cap == 0);
     CHECK(look(0x10DE, 0x25B2, 0, &a) == GC_SOURCE_TABLE); /* RTX A400 */
@@ -68,16 +72,19 @@ int main(void) {
     /* NVIDIA T1000 4GB (1FB0) / 8GB (1FF0): TU117, Turing, 1 NVDEC, GTX 1650's chip */
     CHECK(look(0x10DE, 0x1FB0, 0, &a) == GC_SOURCE_TABLE);
     CHECK(a.decode_cap[GA_CODEC_HEVC] == 3200 && a.decode_cap[GA_CODEC_H264] == 1600 && a.render_cap == 0);
-    CHECK(look(0x10DE, 0x1FF0, 0, &a) == GC_SOURCE_TABLE);
-    CHECK(a.decode_cap[GA_CODEC_HEVC] == 3200 && a.decode_cap[GA_CODEC_H264] == 1600 && a.render_cap == 0);
+    CHECK(look(0x10DE, 0x1FF0, 0, &a) == GC_SOURCE_TABLE); /* 8 GB measured on its own */
+    CHECK(a.decode_cap[GA_CODEC_HEVC] == 2700 && a.decode_cap[GA_CODEC_H264] == 1400 && a.render_cap == 0);
     /* Intel UHD 770: Alder Lake-S GT1 (4680, 4690) and Raptor Lake-S GT1 (A780) */
     {
-        static const unsigned uhd770[] = {0x4680, 0x4690, 0xA780};
-        for (int i = 0; i < 3; ++i) {
+        static const unsigned uhd770[] = {0x4680, 0x4690};
+        for (int i = 0; i < 2; ++i) {
             CHECK(look(0x8086, uhd770[i], 0, &a) == GC_SOURCE_TABLE);
             CHECK(a.decode_cap[GA_CODEC_HEVC] == 7300 && a.decode_cap[GA_CODEC_H264] == 3350 &&
                   a.render_cap == 10000);
         }
+        CHECK(look(0x8086, 0xA780, 0, &a) == GC_SOURCE_TABLE); /* RPL-S measured on its own */
+        CHECK(a.decode_cap[GA_CODEC_HEVC] == 6650 && a.decode_cap[GA_CODEC_H264] == 3250 &&
+              a.render_cap == 10000);
     }
     /* unknown_gpu */
     CHECK(look(0x1002, 0x73FF, 0, &a) == GC_SOURCE_UNCALIBRATED);
