@@ -17,14 +17,17 @@
  */
 #define NOMINMAX
 #include <windows.h>
+#include <shellapi.h>
 #include <d3d11_1.h>
 #include <dxgi1_2.h>
 
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdarg>
 #include <cstdio>
 #include <cstring>
+#include <exception>
 #include <ctime>
 #include <memory>
 #include <string>
@@ -44,6 +47,13 @@ extern "C" {
 
 #include "render/nv12shader.h"
 
+#include "install.h"
+#include "report.h"
+
+#ifndef GPU_CALIBRATE_VERSION
+#define GPU_CALIBRATE_VERSION "unknown"
+#endif
+
 namespace {
 
 using Clock = std::chrono::steady_clock;
@@ -59,7 +69,52 @@ struct Options {
   int maxSessions = 32;
   bool hevcOnly = false;
   bool noRender = false, keepTableRender = false;
+  bool report = false;
+  std::string installDir;
 };
+
+/* Prints like printf; when `lines` is set, also keeps each non-empty line of
+ * the output (for the --report file). */
+void vsay(std::vector<std::string> *lines, const char *fmt, va_list ap) {
+  va_list cp;
+  va_copy(cp, ap);
+  std::vprintf(fmt, ap);
+  if (lines) {
+    va_list sz;
+    va_copy(sz, cp);
+    const int n = std::vsnprintf(nullptr, 0, fmt, sz);
+    va_end(sz);
+    if (n > 0) {
+      std::string text(size_t(n) + 1, '\0');
+      std::vsnprintf(&text[0], text.size(), fmt, cp);
+      text.resize(size_t(n));
+      size_t b = 0;
+      while (b <= text.size()) {
+        size_t e = text.find('\n', b);
+        if (e == std::string::npos)
+          e = text.size();
+        if (e > b)
+          lines->push_back(text.substr(b, e - b));
+        b = e + 1;
+      }
+    }
+  }
+  va_end(cp);
+}
+
+void say(gcr::AdapterReport *a, const char *fmt, ...) {
+  va_list ap;
+  va_start(ap, fmt);
+  vsay(a ? &a->lines : nullptr, fmt, ap);
+  va_end(ap);
+}
+
+void sayLines(std::vector<std::string> *lines, const char *fmt, ...) {
+  va_list ap;
+  va_start(ap, fmt);
+  vsay(lines, fmt, ap);
+  va_end(ap);
+}
 
 std::string errText(int err) {
   char b[AV_ERROR_MAX_STRING_SIZE] = {};
@@ -67,15 +122,39 @@ std::string errText(int err) {
   return b;
 }
 
+std::wstring widen(const std::string &u) {
+  if (u.empty())
+    return std::wstring();
+  int n = MultiByteToWideChar(CP_UTF8, 0, u.data(), (int)u.size(), nullptr, 0);
+  if (n <= 0)  // invalid UTF-8: empty path, so the caller's open fails loudly
+    return std::wstring();
+  std::wstring w((size_t)n, L'\0');
+  MultiByteToWideChar(CP_UTF8, 0, u.data(), (int)u.size(), &w[0], n);
+  return w;
+}
+
+std::string narrow(const wchar_t *w) {
+  int n = w && *w ? WideCharToMultiByte(CP_UTF8, 0, w, -1, nullptr, 0, nullptr, nullptr) : 0;
+  if (n <= 1)
+    return std::string();
+  std::string s((size_t)n, '\0');
+  WideCharToMultiByte(CP_UTF8, 0, w, -1, &s[0], n, nullptr, nullptr);
+  s.resize((size_t)n - 1);
+  return s;
+}
+
 bool fileExists(const std::string &p) {
-  DWORD a = GetFileAttributesA(p.c_str());
+  DWORD a = GetFileAttributesW(widen(p).c_str());
   return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
 }
 
 std::string exeDir() {
-  char p[MAX_PATH] = {};
-  DWORD n = GetModuleFileNameA(nullptr, p, MAX_PATH);
-  std::string s(p, n);
+  wchar_t p[32768] = {};
+  DWORD n = GetModuleFileNameW(nullptr, p, 32768);
+  int m = n ? WideCharToMultiByte(CP_UTF8, 0, p, (int)n, nullptr, 0, nullptr, nullptr) : 0;
+  std::string s((size_t)m, '\0');
+  if (m)
+    WideCharToMultiByte(CP_UTF8, 0, p, (int)n, &s[0], m, nullptr, nullptr);
   size_t k = s.find_last_of("\\/");
   return k == std::string::npos ? std::string(".") : s.substr(0, k);
 }
@@ -336,7 +415,7 @@ double sessionsMiB(const ClipInfo &ci, int n) {
 /* Peak MPix/s over the ramp, 0 when even N = 1 fails. */
 double measureDecode(int adapter, const GpuAdapterInfo &info, const char *label,
                      const std::string &clip, const ClipInfo &ci, const Options &o,
-                     std::string &why) {
+                     std::string &why, gcr::AdapterReport *cur) {
   AVBufferRef *dev = nullptr;
   int r = gpu_device_pool_acquire(adapter, &dev);
   if (r < 0) {
@@ -358,7 +437,7 @@ double measureDecode(int adapter, const GpuAdapterInfo &info, const char *label,
       std::snprintf(reason, sizeof reason, "free RAM %.0f MiB < %.0f MiB", freeRamMiB(),
                     need + 2048.0);
     if (reason[0]) {
-      std::printf("  %-5s N=%-3d skipped: %s\n", label, n, reason);
+      say(cur, "  %-5s N=%-3d skipped: %s\n", label, n, reason);
       if (peak <= 0)
         why = std::string("N=1 skipped: ") + reason;
       break;
@@ -367,14 +446,14 @@ double measureDecode(int adapter, const GpuAdapterInfo &info, const char *label,
     if (!s.ok) {
       if (s.error.empty())
         s.error = "no frames measured";
-      std::printf("  %-5s N=%-3d failed: %s\n", label, n, s.error.c_str());
+      say(cur, "  %-5s N=%-3d failed: %s\n", label, n, s.error.c_str());
       if (peak <= 0)
         why = s.error;
       break;
     }
-    std::printf("  %-5s N=%-3d %8.0f MPix/s  (%.1f x %dx%d@%.0f streams)\n", label, n, s.mpix,
-                s.mpix * 1e6 / (double(ci.width) * ci.height * (ci.fps > 0 ? ci.fps : 30)),
-                ci.width, ci.height, ci.fps > 0 ? ci.fps : 30.0);
+    say(cur, "  %-5s N=%-3d %8.0f MPix/s  (%.1f x %dx%d@%.0f streams)\n", label, n, s.mpix,
+        s.mpix * 1e6 / (double(ci.width) * ci.height * (ci.fps > 0 ? ci.fps : 30)), ci.width,
+        ci.height, ci.fps > 0 ? ci.fps : 30.0);
     std::fflush(stdout);
     if (s.mpix > peak) {
       peak = s.mpix;
@@ -386,7 +465,7 @@ double measureDecode(int adapter, const GpuAdapterInfo &info, const char *label,
   }
   av_buffer_unref(&dev);
   if (peak > 0)
-    std::printf("  %-5s capacity %.0f MPix/s (peak at N=%d)\n", label, peak, peakN);
+    say(cur, "  %-5s capacity %.0f MPix/s (peak at N=%d)\n", label, peak, peakN);
   else if (why.empty())
     why = "no step measured";
   return peak;
@@ -618,7 +697,8 @@ double measureVideoProcessor(RenderGpu &g, double seconds, std::string &why) {
 
 /* MPix/s of 4K NV12 source read; 0 and `why` when it could not be measured
  * (the caller decides with gpu_capacity_choose_render: never silently "off"). */
-double measureRender(int adapter, const GpuAdapterInfo &info, double seconds, std::string &why) {
+double measureRender(int adapter, const GpuAdapterInfo &info, double seconds, std::string &why,
+                     gcr::AdapterReport *cur) {
   RenderGpu g;
   bool srv = false;
   why.clear();
@@ -634,9 +714,8 @@ double measureRender(int adapter, const GpuAdapterInfo &info, double seconds, st
     return 0;
   }
   const double mpix = rate * kSrcW * kSrcH / 1e6;
-  std::printf("  render %s %dx%d NV12 -> %dx%d BGRA: %.0f draws/s = %.0f MPix/s\n",
-              shader ? "Nv12Shader" : "VideoProcessorBlt", kSrcW, kSrcH, kTileW, kTileH, rate,
-              mpix);
+  say(cur, "  render %s %dx%d NV12 -> %dx%d BGRA: %.0f draws/s = %.0f MPix/s\n",
+      shader ? "Nv12Shader" : "VideoProcessorBlt", kSrcW, kSrcH, kTileW, kTileH, rate, mpix);
   return mpix;
 }
 
@@ -667,11 +746,49 @@ std::string defaultOut() {
   return gpu_capacity_default_path();
 }
 
+/* ---- report header -------------------------------------------------------- */
+std::string computerName() {
+  wchar_t b[256] = {};
+  DWORD n = 256;
+  return GetComputerNameExW(ComputerNameDnsHostname, b, &n) ? narrow(b) : std::string();
+}
+
+std::string windowsVersion() {
+  typedef LONG(WINAPI * RtlGetVersionFn)(PRTL_OSVERSIONINFOW);
+  HMODULE nt = GetModuleHandleW(L"ntdll.dll");
+  auto fn = nt ? reinterpret_cast<RtlGetVersionFn>(GetProcAddress(nt, "RtlGetVersion")) : nullptr;
+  RTL_OSVERSIONINFOW v = {};
+  v.dwOSVersionInfoSize = sizeof v;
+  if (!fn || fn(&v) != 0)
+    return "unknown";
+  char b[96];
+  std::snprintf(b, sizeof b, "Windows %lu.%lu build %lu", (unsigned long)v.dwMajorVersion,
+                (unsigned long)v.dwMinorVersion, (unsigned long)v.dwBuildNumber);
+  return b;
+}
+
+std::string cpuName() {
+  wchar_t b[256] = {};
+  DWORD size = sizeof b;
+  if (RegGetValueW(HKEY_LOCAL_MACHINE, L"HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0",
+                   L"ProcessorNameString", RRF_RT_REG_SZ, nullptr, b, &size) != ERROR_SUCCESS)
+    return "unknown";
+  std::string s = narrow(b);
+  while (!s.empty() && s.back() == ' ')
+    s.pop_back();
+  return s;
+}
+
+std::string dirOf(const std::string &path) {
+  size_t k = path.find_last_of("\\/");
+  return k == std::string::npos ? std::string(".") : path.substr(0, k);
+}
+
 void usage() {
   std::printf(
       "usage: gpu_calibrate [--clip-hevc FILE] [--clip-h264 FILE] [--out FILE]\n"
       "                     [--seconds S] [--max-sessions N] [--hevc-only]\n"
-      "                     [--no-render | --keep-table-render]\n"
+      "                     [--no-render | --keep-table-render] [--report] [--install DIR]\n"
       "  --clip-hevc FILE   HEVC 8-bit 4:2:0 clip, 4K30 (default clips\\hevc_4k30.mp4)\n"
       "  --clip-h264 FILE   H.264 8-bit 4:2:0 clip, 4K30 (default clips\\h264_4k30.mp4)\n"
       "  --out FILE         default: gpu_capacity.json next to the plugin's player.dll\n"
@@ -685,12 +802,44 @@ void usage() {
       "                     (render admission term off for those GPUs)\n"
       "  --keep-table-render  do not measure render; render = built-in table value;\n"
       "                     GPUs without a table render value are refused (exit 2)\n"
+      "  --report           write result\\gpu_capacity.json and result\\report_<PC>_<time>.txt next to the tool\n"
+      "  --install DIR      also merge the result into the VMS (or SDK) folder DIR, next to every player.dll found\n"
       "exit: 0 ok, 1 failure, 2 clip missing/unsuitable or entry refused, 3 free RAM < 4 GiB\n");
 }
 
 } // namespace
 
-int main(int argc, char **argv) {
+static int run(int argc, char **argv);
+
+int main(int, char **) {
+  SetConsoleOutputCP(CP_UTF8);
+  try {
+    // The CRT argv is ANSI; all paths downstream are UTF-8.
+    int wargc = 0;
+    LPWSTR *wargv = CommandLineToArgvW(GetCommandLineW(), &wargc);
+    if (!wargv) {
+      std::fprintf(stderr, "gpu_calibrate: cannot read the command line\n");
+      return 1;
+    }
+    std::vector<std::string> store;
+    for (int i = 0; i < wargc; ++i)
+      store.push_back(narrow(wargv[i]));
+    LocalFree(wargv);
+    std::vector<char *> av;
+    for (auto &x : store)
+      av.push_back(&x[0]);
+    av.push_back(nullptr);
+    return run(wargc, av.data());
+  } catch (const std::exception &e) {
+    std::fprintf(stderr, "gpu_calibrate: fatal: %s\n", e.what());
+    return 1;
+  } catch (...) {
+    std::fprintf(stderr, "gpu_calibrate: fatal: unknown error\n");
+    return 1;
+  }
+}
+
+static int run(int argc, char **argv) {
   Options o;
   for (int i = 1; i < argc; ++i) {
     std::string a = argv[i];
@@ -714,6 +863,10 @@ int main(int argc, char **argv) {
       o.noRender = true;
     } else if (a == "--keep-table-render") {
       o.keepTableRender = true;
+    } else if (a == "--report") {
+      o.report = true;
+    } else if (a == "--install" && val(o.installDir) &&
+               !(o.installDir = gci::trimInstallDir(o.installDir)).empty()) {
     } else {
       if (a != "-h" && a != "--help")
         std::fprintf(stderr, "bad argument: %s\n", a.c_str());
@@ -736,6 +889,13 @@ int main(int argc, char **argv) {
                  "decode sessions; close applications and retry.\n",
                  ram, kMinFreeRamMiB);
     return 3;
+  }
+
+  /* --report: result\ next to the tool, before the clip checks (an explicit --out wins). */
+  if (o.report && o.out.empty()) {
+    const std::string dir = exeDir() + "\\result";
+    CreateDirectoryW(widen(dir).c_str(), nullptr);
+    o.out = dir + "\\gpu_capacity.json";
   }
 
   /* Clips: both are required unless --hevc-only (no invented H.264 numbers). */
@@ -793,22 +953,70 @@ int main(int argc, char **argv) {
   }
 
   char date[16] = {};
+  std::tm start = {};
   {
     std::time_t t = std::time(nullptr);
-    std::tm tm = {};
-    localtime_s(&tm, &t);
-    std::strftime(date, sizeof date, "%Y-%m-%d", &tm);
+    localtime_s(&start, &t);
+    std::strftime(date, sizeof date, "%Y-%m-%d", &start);
+  }
+
+  /* Measuring starts: from here on, --report always writes its file. */
+  gcr::Report rep;
+  if (o.report) {
+    char b[64];
+    std::strftime(b, sizeof b, "%Y-%m-%d %H:%M:%S", &start);
+    rep.version = GPU_CALIBRATE_VERSION;
+    rep.startedAt = b;
+    rep.computer = computerName();
+    rep.windows = windowsVersion();
+    rep.cpu = cpuName();
+    MEMORYSTATUSEX m = {};
+    m.dwLength = sizeof m;
+    if (GlobalMemoryStatusEx(&m)) {
+      rep.totalRamMiB = double(m.ullTotalPhys) / (1024.0 * 1024.0);
+      rep.freeRamMiB = double(m.ullAvailPhys) / (1024.0 * 1024.0);
+    }
+    rep.options.push_back("clip-hevc " + o.hevc);
+    rep.options.push_back("clip-h264 " +
+                          (o.hevcOnly ? std::string("none (--hevc-only: built-in table value)")
+                                      : o.h264));
+    std::snprintf(b, sizeof b, "seconds %g", o.seconds);
+    rep.options.push_back(b);
+    rep.options.push_back("max-sessions " + std::to_string(o.maxSessions));
+    rep.options.push_back(std::string("render ") +
+                          (o.noRender          ? "not measured (--no-render)"
+                           : o.keepTableRender ? "built-in table (--keep-table-render)"
+                                               : "measured"));
+    rep.options.push_back("out " + o.out);
+    if (!o.installDir.empty())
+      rep.options.push_back("install " + o.installDir);
+    rep.installRequested = !o.installDir.empty();
   }
 
   std::vector<GcFileEntry> entries;
+  std::vector<int> entryAdapter; /* rep.adapters index of each entry; -1 without --report */
   int rc = 0;
   for (int i = 0; i < count; ++i) {
     GpuAdapterInfo info = {};
     if (!gpu_probe_adapter_info(i, &info))
       continue;
-    std::printf("\nadapter %d: %s  0x%04X:0x%04X subsys 0x%X  %s  decode engines %d\n", i,
-                info.name, info.vendor_id, info.device_id, info.subsys_id,
-                info.integrated ? "integrated" : "discrete", info.decode_engines);
+    gcr::AdapterReport *cur = nullptr; /* null without --report: say() only prints */
+    if (o.report) {
+      rep.adapters.emplace_back();
+      cur = &rep.adapters.back(); /* stable: no adapter is added while it is in use */
+      cur->index = i;
+      cur->name = info.name;
+      cur->vendor = info.vendor_id;
+      cur->device = info.device_id;
+      cur->subsys = info.subsys_id;
+      cur->integrated = info.integrated != 0;
+      cur->decodeEngines = info.decode_engines;
+      cur->dedicatedMiB = info.dedicated_mib;
+      cur->sharedMiB = info.shared_mib;
+    }
+    say(cur, "\nadapter %d: %s  0x%04X:0x%04X subsys 0x%X  %s  decode engines %d\n", i,
+        info.name, info.vendor_id, info.device_id, info.subsys_id,
+        info.integrated ? "integrated" : "discrete", info.decode_engines);
     GcFileEntry e = {};
     e.vendor = info.vendor_id;
     e.device = info.device_id;
@@ -816,41 +1024,44 @@ int main(int argc, char **argv) {
     std::snprintf(e.name, sizeof e.name, "%s", info.name);
     std::snprintf(e.driver, sizeof e.driver, "%s", driverVersion(i).c_str());
     std::snprintf(e.date, sizeof e.date, "%s", date);
+    if (cur)
+      cur->driver = e.driver;
 
     if (!(gpu_device_pool_codec_mask(AV_CODEC_ID_HEVC, hevcInfo.profile, 8, hevcInfo.width,
                                      hevcInfo.height) & (1u << i))) {
-      std::printf("  no DXVA HEVC decoder for this clip: entry not written\n");
+      say(cur, "  no DXVA HEVC decoder for this clip: entry not written\n");
       rc = rc ? rc : 1;
       continue;
     }
-    e.hevc = measureDecode(i, info, "hevc", o.hevc, hevcInfo, o, why);
+    e.hevc = measureDecode(i, info, "hevc", o.hevc, hevcInfo, o, why, cur);
     if (e.hevc <= 0) {
-      std::printf("  HEVC measurement failed (%s): entry not written\n", why.c_str());
+      say(cur, "  HEVC measurement failed (%s): entry not written\n", why.c_str());
       rc = 1;
       continue;
     }
     if (o.hevcOnly) {
       double h, h264, other, render;
       if (!gpu_capacity_table_lookup(e.vendor, e.device, &h, &h264, &other, &render)) {
-        std::printf("  refused: no built-in table row for 0x%04X:0x%04X, so no H.264 value "
-                    "without an H.264 clip; pass --clip-h264 FILE\n",
-                    e.vendor, e.device);
+        say(cur,
+            "  refused: no built-in table row for 0x%04X:0x%04X, so no H.264 value "
+            "without an H.264 clip; pass --clip-h264 FILE\n",
+            e.vendor, e.device);
         rc = rc ? rc : 2;
         continue;
       }
       e.h264 = h264;
       e.other = other;
-      std::printf("  h264  %.0f MPix/s (built-in table, not measured)\n", e.h264);
+      say(cur, "  h264  %.0f MPix/s (built-in table, not measured)\n", e.h264);
     } else {
       if (!(gpu_device_pool_codec_mask(AV_CODEC_ID_H264, h264Info.profile, 8, h264Info.width,
                                        h264Info.height) & (1u << i))) {
-        std::printf("  no DXVA H.264 decoder for this clip: entry not written\n");
+        say(cur, "  no DXVA H.264 decoder for this clip: entry not written\n");
         rc = rc ? rc : 1;
         continue;
       }
-      e.h264 = measureDecode(i, info, "h264", o.h264, h264Info, o, why);
+      e.h264 = measureDecode(i, info, "h264", o.h264, h264Info, o, why, cur);
       if (e.h264 <= 0) {
-        std::printf("  H.264 measurement failed (%s): entry not written\n", why.c_str());
+        say(cur, "  H.264 measurement failed (%s): entry not written\n", why.c_str());
         rc = 1;
         continue;
       }
@@ -861,26 +1072,28 @@ int main(int argc, char **argv) {
       if (!gpu_capacity_table_lookup(e.vendor, e.device, &th, &t264, &tother, &trender))
         trender = 0;
       if (!o.noRender && !o.keepTableRender)
-        measured = measureRender(i, info, o.seconds, why);
+        measured = measureRender(i, info, o.seconds, why, cur);
       switch (gpu_capacity_choose_render(measured, o.noRender, o.keepTableRender, trender,
                                          &e.render)) {
       case GC_RENDER_OK:
         if (o.noRender)
-          std::printf("  render not measured (--no-render): entry written without render\n");
+          say(cur, "  render not measured (--no-render): entry written without render\n");
         else if (o.keepTableRender)
-          std::printf("  render %.0f MPix/s (built-in table, --keep-table-render)\n", e.render);
+          say(cur, "  render %.0f MPix/s (built-in table, --keep-table-render)\n", e.render);
         break;
       case GC_RENDER_MEASURE_FAILED:
-        std::printf("  render measurement failed (%s): entry not written. A file entry "
-                    "overrides the table, so writing it would switch the render term off; "
-                    "pass --no-render or --keep-table-render to choose that explicitly.\n",
-                    why.empty() ? "no value" : why.c_str());
+        say(cur,
+            "  render measurement failed (%s): entry not written. A file entry "
+            "overrides the table, so writing it would switch the render term off; "
+            "pass --no-render or --keep-table-render to choose that explicitly.\n",
+            why.empty() ? "no value" : why.c_str());
         rc = 1;
         continue;
       case GC_RENDER_NO_TABLE_VALUE:
-        std::printf("  refused: --keep-table-render, but the built-in table has no render "
-                    "value for 0x%04X:0x%04X: entry not written\n",
-                    e.vendor, e.device);
+        say(cur,
+            "  refused: --keep-table-render, but the built-in table has no render "
+            "value for 0x%04X:0x%04X: entry not written\n",
+            e.vendor, e.device);
         rc = rc ? rc : 2;
         continue;
       default:
@@ -890,59 +1103,116 @@ int main(int argc, char **argv) {
     }
     char probe[1024];
     if (gpu_capacity_write_entry(&e, probe, sizeof probe) < 0) {
-      std::printf("  values out of range: entry not written\n");
+      say(cur, "  values out of range: entry not written\n");
       rc = 1;
       continue;
     }
     entries.push_back(e);
+    entryAdapter.push_back(cur ? int(rep.adapters.size()) - 1 : -1);
   }
   gpu_device_pool_shutdown();
 
-  if (entries.empty()) {
-    std::fprintf(stderr, "\nno entry measured: %s not written\n", o.out.c_str());
-    gpu_probe_shutdown();
-    return rc ? rc : 1;
-  }
-  /* Merge with the existing file: entries of adapters not measured this run
-   * (absent, or their measurement failed) are kept; measured ones replace
-   * the entry of the same vendor/device/subsys. */
-  const int maxEntries = 64;
-  std::vector<GcFileEntry> old(maxEntries), merged(maxEntries);
-  int nold = gpu_capacity_read_entries(o.out.c_str(), old.data(), maxEntries);
-  if (nold == GC_READ_MALFORMED) {
-    std::fprintf(stderr, "\n%s exists but is malformed: not overwritten (its entries would "
-                 "be lost); fix or delete it first\n", o.out.c_str());
-    gpu_probe_shutdown();
-    return 1;
-  }
-  if (nold < 0) nold = 0; /* no file yet */
-  std::vector<unsigned char> replaced(size_t(nold) + 1, 0);
-  const int nmerged = gpu_capacity_merge_entries(old.data(), nold, entries.data(),
-                                                 int(entries.size()), merged.data(),
-                                                 maxEntries, replaced.data());
-  if (nmerged < 0) {
-    std::fprintf(stderr, "\ntoo many entries for %s (max %d)\n", o.out.c_str(), maxEntries);
-    gpu_probe_shutdown();
-    return 1;
-  }
-  for (int k = 0; k < nold; ++k)
-    std::printf("  %s entry 0x%04X:0x%04X subsys 0x%X (%s)\n",
-                replaced[size_t(k)] ? "replaced" : "kept", old[size_t(k)].vendor,
-                old[size_t(k)].device, old[size_t(k)].subsys, old[size_t(k)].name);
-  if (gpu_capacity_write_file(o.out.c_str(), merged.data(), nmerged) < 0 ||
-      gpu_capacity_load_file(o.out.c_str()) < 0) {
-    std::fprintf(stderr, "\ncannot write %s\n", o.out.c_str());
-    gpu_probe_shutdown();
-    return 1;
-  }
-  std::printf("\nwrote %s (%d adapter%s, %zu measured this run)\n", o.out.c_str(), nmerged,
-              nmerged == 1 ? "" : "s", entries.size());
-  std::printf("built-in table rows (core/player/src/decode/gpu_capacity.c):\n");
-  for (const auto &e : entries) {
-    char row[512];
-    if (gpu_capacity_format_table_row(&e, row, sizeof row) > 0)
-      std::printf("    %s\n", row);
-  }
+  /* Writes o.out. false (rc set) when nothing was written; --install and the
+   * report still run after it. */
+  const bool wrote = [&]() -> bool {
+    if (entries.empty()) {
+      std::fprintf(stderr, "\nno entry measured: %s not written\n", o.out.c_str());
+      rc = rc ? rc : 1;
+      return false;
+    }
+    /* Merge with the existing file: entries of adapters not measured this run
+     * (absent, or their measurement failed) are kept; measured ones replace
+     * the entry of the same vendor/device/subsys. */
+    const int maxEntries = 64;
+    std::vector<GcFileEntry> old(maxEntries), merged(maxEntries);
+    int nold = gpu_capacity_read_entries(o.out.c_str(), old.data(), maxEntries);
+    if (nold == GC_READ_MALFORMED) {
+      std::fprintf(stderr, "\n%s exists but is malformed: not overwritten (its entries would "
+                   "be lost); fix or delete it first\n", o.out.c_str());
+      rc = 1;
+      return false;
+    }
+    if (nold < 0) nold = 0; /* no file yet */
+    std::vector<unsigned char> replaced(size_t(nold) + 1, 0);
+    const int nmerged = gpu_capacity_merge_entries(old.data(), nold, entries.data(),
+                                                   int(entries.size()), merged.data(),
+                                                   maxEntries, replaced.data());
+    if (nmerged < 0) {
+      std::fprintf(stderr, "\ntoo many entries for %s (max %d)\n", o.out.c_str(), maxEntries);
+      rc = 1;
+      return false;
+    }
+    for (int k = 0; k < nold; ++k)
+      std::printf("  %s entry 0x%04X:0x%04X subsys 0x%X (%s)\n",
+                  replaced[size_t(k)] ? "replaced" : "kept", old[size_t(k)].vendor,
+                  old[size_t(k)].device, old[size_t(k)].subsys, old[size_t(k)].name);
+    if (gpu_capacity_write_file(o.out.c_str(), merged.data(), nmerged) < 0 ||
+        gpu_capacity_load_file(o.out.c_str()) < 0) {
+      std::fprintf(stderr, "\ncannot write %s\n", o.out.c_str());
+      rc = 1;
+      return false;
+    }
+    std::printf("\nwrote %s (%d adapter%s, %zu measured this run)\n", o.out.c_str(), nmerged,
+                nmerged == 1 ? "" : "s", entries.size());
+    std::printf("built-in table rows (core/player/src/decode/gpu_capacity.c):\n");
+    for (size_t k = 0; k < entries.size(); ++k) {
+      char row[512];
+      const bool hasRow = gpu_capacity_format_table_row(&entries[k], row, sizeof row) > 0;
+      if (hasRow)
+        std::printf("    %s\n", row);
+      if (entryAdapter[k] >= 0) {
+        gcr::AdapterReport &a = rep.adapters[size_t(entryAdapter[k])];
+        a.entryWritten = true;
+        if (hasRow)
+          a.tableRow = row;
+      }
+    }
+    return true;
+  }();
   gpu_probe_shutdown();
+
+  /* --install: merge only this run's entries into every folder holding a
+   * player.dll (never creates one); skipped when nothing was written. */
+  if (!o.installDir.empty()) {
+    std::vector<std::string> *il = o.report ? &rep.installLines : nullptr;
+    std::printf("\n");
+    if (!wrote) {
+      sayLines(il, "install skipped: no entry was written\n");
+    } else {
+      const std::vector<std::string> dirs = gci::targetDirs(o.installDir);
+      if (dirs.empty()) {
+        sayLines(il, "not installed: no player.dll in any of these folders\n");
+        for (const auto &d : gci::candidateDirs(o.installDir))
+          sayLines(il, "tried: %s\n", d.c_str());
+        rc = 1;
+      }
+      for (const auto &d : dirs) {
+        std::string why2;
+        if (gci::mergeInto(d, entries.data(), int(entries.size()), why2) == 0) {
+          sayLines(il, "installed: %s\\gpu_capacity.json\n", d.c_str());
+        } else {
+          sayLines(il, "failed: %s\n", why2.c_str());
+          rc = 1;
+        }
+      }
+    }
+  }
+
+  /* --report: written last, so its exit code is the process's. */
+  if (o.report) {
+    rep.exitCode = rc;
+    const std::string path = dirOf(o.out) + "\\" + gcr::fileName(rep.computer, start);
+    const std::string text = gcr::format(rep);
+    FILE *f = _wfopen(widen(path).c_str(), L"wb");
+    bool ok = f && std::fwrite(text.data(), 1, text.size(), f) == text.size();
+    if (f && std::fclose(f) != 0)
+      ok = false;
+    if (ok) {
+      std::printf("report: %s\n", path.c_str());
+    } else {
+      std::fprintf(stderr, "cannot write report %s\n", path.c_str());
+      rc = rc ? rc : 1;
+    }
+  }
   return rc;
 }

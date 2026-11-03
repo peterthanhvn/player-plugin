@@ -1,0 +1,9 @@
+@echo off
+cd /d "%~dp0"
+@GPU_CALIBRATE_DLL_CHECKS@
+"%~dp0gpu_calibrate.exe" --report %*
+set rc=%ERRORLEVEL%
+echo exit=%rc%
+if "%rc%"=="-1073741515" echo gpu_calibrate: a required DLL is missing; copy the whole folder, not just gpu_calibrate.exe
+pause
+exit /b %rc%

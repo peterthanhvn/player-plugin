@@ -482,6 +482,24 @@ target_include_directories(test_gpu_calibrate_render PRIVATE
 target_link_libraries(test_gpu_calibrate_render PRIVATE ${PLAYER_TEST_PLATFORM_LIBS})
 add_test(NAME test_gpu_calibrate_render COMMAND test_gpu_calibrate_render)
 set_tests_properties(test_gpu_calibrate_render PROPERTIES TIMEOUT 15)
+add_executable(test_gpu_calibrate_report tests/test_gpu_calibrate_report.cpp
+    tools/gpu_calibrate/report.cpp core/player/src/decode/gpu_capacity.c)
+target_include_directories(test_gpu_calibrate_report PRIVATE
+    tools/gpu_calibrate core/player/src/decode core/player/src/platform)
+target_compile_options(test_gpu_calibrate_report PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
+target_link_libraries(test_gpu_calibrate_report PRIVATE ${PLAYER_TEST_PLATFORM_LIBS})
+add_test(NAME test_gpu_calibrate_report COMMAND test_gpu_calibrate_report)
+set_tests_properties(test_gpu_calibrate_report PROPERTIES TIMEOUT 15)
+add_executable(test_gpu_calibrate_install tests/test_gpu_calibrate_install.cpp
+    tools/gpu_calibrate/install.cpp core/player/src/decode/gpu_capacity.c)
+target_include_directories(test_gpu_calibrate_install PRIVATE
+    tools/gpu_calibrate core/player/src/decode core/player/src/platform)
+target_compile_options(test_gpu_calibrate_install PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
+target_compile_definitions(test_gpu_calibrate_install PRIVATE
+    GPU_CAPACITY_TEST_TMP="${CMAKE_CURRENT_BINARY_DIR}")
+target_link_libraries(test_gpu_calibrate_install PRIVATE ${PLAYER_TEST_PLATFORM_LIBS})
+add_test(NAME test_gpu_calibrate_install COMMAND test_gpu_calibrate_install)
+set_tests_properties(test_gpu_calibrate_install PROPERTIES TIMEOUT 15)
 
 # gpu_calibrate (tools/gpu_calibrate/README.md): measures decode and render
 # capacity per GPU and writes gpu_capacity.json. Whole engine compiled in
@@ -491,16 +509,89 @@ option(PLAYER_BUILD_GPU_CALIBRATE "Build the gpu_calibrate tool (Windows, needs 
 if(WIN32 AND PLAYER_BUILD_GPU_CALIBRATE)
     if(PLAYER_FXC)
         add_executable(gpu_calibrate tools/gpu_calibrate/main.cpp
+            tools/gpu_calibrate/report.cpp tools/gpu_calibrate/install.cpp
             plugin/render/nv12shader.cpp ${PLAYER_CORE_SOURCES})
         player_nv12_shader_headers(gpu_calibrate)
         target_compile_definitions(gpu_calibrate PRIVATE PLAYER_STATIC _CRT_SECURE_NO_WARNINGS
             PLAYER_ENABLE_DIAGNOSTIC_LOG=$<BOOL:${PLAYER_ENABLE_DIAGNOSTIC_LOG}>
-            GPU_CALIBRATE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tools/gpu_calibrate")
+            GPU_CALIBRATE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tools/gpu_calibrate"
+            GPU_CALIBRATE_VERSION="${PROJECT_VERSION}")
         target_include_directories(gpu_calibrate PRIVATE
             plugin core/player/include ${PLAYER_CORE_PRIVATE_INCLUDE_DIRS})
-        target_link_libraries(gpu_calibrate PRIVATE ffmpeg ws2_32 bcrypt
+        target_link_libraries(gpu_calibrate PRIVATE ffmpeg ws2_32 bcrypt shell32
             ${PLAYER_TEST_HW_LIBS} ${PLAYER_TEST_PLATFORM_LIBS})
+        # Portable: static CRT, no VC++ redistributable needed.
+        set_property(TARGET gpu_calibrate PROPERTY
+            MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+        # consumed by package_gpu_calibrate: calibrate.cmd checks these before launching
+        # (MinGW import libs cannot be delay-loaded, LNK4199)
+        set(GPU_CALIBRATE_FFMPEG_DLLS "")
+        foreach(_lib avcodec avformat avfilter avutil swscale swresample)
+            file(GLOB _d "${FFMPEG_ROOT}/bin/${_lib}-*.dll")
+            list(LENGTH _d _n)
+            if(NOT _n EQUAL 1)
+                message(FATAL_ERROR "gpu_calibrate: expected exactly one ${_lib}-*.dll in ${FFMPEG_ROOT}/bin, found ${_n}")
+            endif()
+            get_filename_component(_name "${_d}" NAME)
+            list(APPEND GPU_CALIBRATE_FFMPEG_DLLS "${_name}")
+        endforeach()
         player_copy_runtime(gpu_calibrate)
+
+        # calibrate.cmd: checks that every FFmpeg DLL sits next to the exe
+        set(GPU_CALIBRATE_DLL_CHECKS "")
+        foreach(_dll ${GPU_CALIBRATE_FFMPEG_DLLS})
+            string(APPEND GPU_CALIBRATE_DLL_CHECKS
+                "if not exist \"%~dp0${_dll}\" (echo gpu_calibrate: fatal: ${_dll} not found next to gpu_calibrate.exe; copy the whole folder& pause& exit /b 1)\n")
+        endforeach()
+        string(REGEX REPLACE "\n$" "" GPU_CALIBRATE_DLL_CHECKS "${GPU_CALIBRATE_DLL_CHECKS}")
+        configure_file(tools/gpu_calibrate/calibrate.cmd.in
+            ${CMAKE_BINARY_DIR}/gpu_calibrate_pkg/calibrate.cmd @ONLY NEWLINE_STYLE CRLF)
+
+        # Test clips + zip (target package_gpu_calibrate, not in ALL). ffmpeg is
+        # external: the bundled 3rdparty/FFmpeg has no libx264/libx265.
+        set(PLAYER_CLIP_FFMPEG "" CACHE FILEPATH
+            "ffmpeg with libx264/libx265, used only to generate gpu_calibrate clips")
+        set(_clip_ffmpeg "${PLAYER_CLIP_FFMPEG}")
+        if(NOT _clip_ffmpeg)
+            find_program(_clip_ffmpeg_found NAMES ffmpeg)
+            if(_clip_ffmpeg_found)
+                set(_clip_ffmpeg "${_clip_ffmpeg_found}")
+            elseif(EXISTS "C:/ffmpeg/bin/ffmpeg.exe")
+                set(_clip_ffmpeg "C:/ffmpeg/bin/ffmpeg.exe")
+            else()
+                message(STATUS "gpu_calibrate: no ffmpeg for clips; package_gpu_calibrate will fail (set PLAYER_CLIP_FFMPEG)")
+            endif()
+        endif()
+        set(_clip_dir ${CMAKE_BINARY_DIR}/gpu_calibrate_clips)
+        # stamp holding the ffmpeg path: rewritten only when the path changes, so the clips
+        # regenerate exactly then (a DEPENDS on the exe itself would break on a bad path)
+        file(GENERATE OUTPUT ${CMAKE_BINARY_DIR}/gpu_calibrate_pkg/clip_ffmpeg.stamp
+            CONTENT "${_clip_ffmpeg}
+")
+        add_custom_command(
+            OUTPUT ${_clip_dir}/hevc_4k30.mp4 ${_clip_dir}/h264_4k30.mp4
+            COMMAND ${CMAKE_COMMAND} "-DFFMPEG=${_clip_ffmpeg}" "-DOUT=${_clip_dir}"
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tools/gpu_calibrate/make_clips.cmake
+            DEPENDS tools/gpu_calibrate/make_clips.cmake ${CMAKE_BINARY_DIR}/gpu_calibrate_pkg/clip_ffmpeg.stamp
+            COMMENT "gpu_calibrate: generating test clips")
+        get_filename_component(_linker_dir "${CMAKE_LINKER}" DIRECTORY)
+        find_program(GPU_CALIBRATE_DUMPBIN dumpbin HINTS "${_linker_dir}")
+        string(REPLACE ";" "," _runtime_pipe "${PLAYER_RUNTIME_FILES}")
+        set(_stage ${CMAKE_BINARY_DIR}/gpu_calibrate_pkg/gpu_calibrate_${PROJECT_VERSION})
+        add_custom_target(package_gpu_calibrate
+            COMMAND ${CMAKE_COMMAND}
+                "-DEXE=$<TARGET_FILE:gpu_calibrate>"
+                "-DRUNTIME=${_runtime_pipe}"
+                "-DCLIPS=${_clip_dir}"
+                "-DSRC=${CMAKE_CURRENT_SOURCE_DIR}/tools/gpu_calibrate"
+                "-DGENERATED=${CMAKE_BINARY_DIR}/gpu_calibrate_pkg"
+                "-DSTAGE=${_stage}"
+                "-DZIP=${CMAKE_BINARY_DIR}/dist/gpu_calibrate_${PROJECT_VERSION}.zip"
+                "-DDUMPBIN=${GPU_CALIBRATE_DUMPBIN}"
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tools/gpu_calibrate/package.cmake
+            DEPENDS gpu_calibrate ${_clip_dir}/hevc_4k30.mp4 ${_clip_dir}/h264_4k30.mp4
+                tools/gpu_calibrate/package.cmake tools/gpu_calibrate/README.txt
+            COMMENT "gpu_calibrate: packaging zip")
         # SDK package: tools/ holds the tool, its FFmpeg runtime and README;
         # by default it writes ../qml/Player/gpu_capacity.json (next to player.dll).
         install(TARGETS gpu_calibrate RUNTIME DESTINATION tools)

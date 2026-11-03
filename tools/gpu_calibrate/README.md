@@ -8,11 +8,53 @@ rows of the built-in table in `core/player/src/decode/gpu_capacity.c`.
 ```
 gpu_calibrate [--clip-hevc FILE] [--clip-h264 FILE] [--out FILE]
               [--seconds 4] [--max-sessions 32] [--hevc-only]
-              [--no-render | --keep-table-render]
+              [--no-render | --keep-table-render] [--report] [--install DIR]
 ```
 
 It runs in about 1-2 minutes. Close VMS and other GPU-heavy applications first,
 because they lower the measured numbers.
+
+## Portable package
+
+`cmake --build build/windows --config Release --target package_gpu_calibrate`
+makes `build/windows/dist/gpu_calibrate_<version>.zip`: `gpu_calibrate.exe`, the
+FFmpeg runtime DLLs, `calibrate.cmd`, a short `README.txt` and the two 4K clips
+in `clips/`. The package target generates the clips (needs `PLAYER_CLIP_FFMPEG`
+or ffmpeg on PATH). Nothing else is needed on the target machine.
+
+On the target machine:
+
+1. Extract the whole zip (not from inside the zip; the path may contain
+   spaces or non-ASCII characters).
+2. Run `calibrate.cmd` (double-click). Do not run the exe directly: the script
+   checks the FFmpeg DLLs first and reports a missing one, where the exe alone
+   would just fail to start.
+3. Send back `result\report_<PC>_<time>.txt`. `result\gpu_capacity.json` is the
+   file the plugin reads.
+
+`calibrate.cmd` passes `--report` and any extra arguments (for example
+`calibrate.cmd --no-render`) to the tool, prints `exit=<code>` and pauses.
+
+### `--report`
+
+Writes `result\gpu_capacity.json` and `result\report_<PC>_<time>.txt` next to
+the tool (a `--out` given explicitly decides the folder instead). The report
+holds the same text as the console, the table rows and `== exit code N`.
+
+### `--install DIR`
+
+After the measurement, merges the result into every one of these folders under `DIR` that
+contains a `player.dll` (in this order):
+
+1. `DIR\_internal\lib_3rdparty\player-plugin\windows\qml\Player`
+2. `DIR\_internal`
+3. `DIR\qml\Player`
+4. `DIR`
+
+It prints `installed: <path>` for each file written. When none has a
+`player.dll` it prints `not installed: no player.dll in any of these folders`,
+one `tried:` line per folder, and exits 1. Writing under `Program Files` needs
+an administrator prompt.
 
 ## What it measures
 
@@ -59,8 +101,9 @@ seconds or longer (they loop). Clips are looked up in this order:
 There is no other default: without these files, pass the clips on the command
 line.
 
-The clips are not in the repository. Generate them on a machine with an
-ffmpeg build that has libx265/libx264:
+The clips are not in the repository. `package_gpu_calibrate` generates them
+(needs `PLAYER_CLIP_FFMPEG` or ffmpeg on PATH). To generate them by hand, on a
+machine with an ffmpeg build that has libx265/libx264:
 
 ```
 ffmpeg -f lavfi -i testsrc2=size=3840x2160:rate=30 -t 10 -pix_fmt yuv420p -c:v libx265 -preset fast -b:v 20M clips/hevc_4k30.mp4
