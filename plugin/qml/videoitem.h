@@ -216,6 +216,9 @@ private:
   void openCurrentSource();
   void consumePendingPosition();
   void publishFramePosition(const PlayerFrameInfo &info, Player *player);
+  void consumePendingContentBounds();
+  void publishContentBounds(const QRectF &rect);
+  void applyContentBounds(int x, int y, int width, int height);
 
   qreal  targetAspect() const;
   QRectF contentRect() const;
@@ -242,6 +245,10 @@ private:
    * mới thì vẫn đặt lại rect được. */
   QSize  m_lastFrameSize;
   QRectF m_lastDrawRect;
+  bool   m_lastKeepAspect = false;
+  bool   m_renderContentBoundsValid = false;
+  int    m_renderContentX = 0, m_renderContentY = 0;
+  int    m_renderContentW = 0, m_renderContentH = 0;
   /* GUI thread ghi, render thread đọc: giữ hay xoá node khi mất lease. */
   std::atomic<bool> m_keepLastFrame{false};
   QSize m_pendingOutputSize;
@@ -293,6 +300,13 @@ private:
   std::atomic<double>  m_pendingPosition{0.0};
   std::atomic<double>  m_pendingDuration{-1.0};
   std::atomic<bool>    m_pendingSeekable{false};
+  std::atomic<quint64> m_pendingContentVersion{0};
+  std::atomic<int>     m_pendingContentX{0};
+  std::atomic<int>     m_pendingContentY{0};
+  std::atomic<int>     m_pendingContentW{0};
+  std::atomic<int>     m_pendingContentH{0};
+  std::atomic<bool>    m_contentUpdateQueued{false};
+  quint64              m_consumedContentVersion = 0;
   std::atomic<void *>  m_d3d11Device{nullptr};
   std::atomic<bool>    m_deviceProbeStarted{false};
   /* GUI thread writes, render thread reads (like m_d3d11Device). */
