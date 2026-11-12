@@ -9,6 +9,7 @@ rows of the built-in table in `core/player/src/decode/gpu_capacity.c`.
 gpu_calibrate [--clip-hevc FILE] [--clip-h264 FILE] [--out FILE]
               [--seconds 4] [--max-sessions 32] [--hevc-only]
               [--no-render | --keep-table-render] [--report] [--install DIR]
+              [--no-video-budget | --video-budget-only] [--video-budget-max 96]
 ```
 
 It runs in about 1-2 minutes. Close VMS and other GPU-heavy applications first,
@@ -72,6 +73,33 @@ an administrator prompt.
   draws closed by a `D3D11_QUERY_EVENT`, for `--seconds`. Render capacity is
   measured on **every** adapter, because Qt's GPU at calibration time is not
   necessarily Qt's GPU later.
+
+- **Video budget (report only).** How many video objects one D3D11 device that
+  presents to a window holds before the driver removes it, measured twice per
+  GPU: with the window on that GPU's **own monitor**, and on a monitor scanned
+  out by **another GPU** (cross-adapter present: Windows copies every frame to
+  the other GPU). On Intel Arrow Lake (0x7D67, driver 32.0.101.8860) with a GTX
+  1650 driving the primary monitor, the cross-adapter case removes the device
+  (`DXGI_ERROR_DRIVER_INTERNAL_ERROR`) at the 30th object, while the own-monitor
+  case holds 128: every `ID3D11VideoProcessor` and every FFmpeg D3D11VA decoder
+  counts one, whatever the codec or resolution, and every `Create` succeeds; the
+  removal comes at the next `Present`. A device that never presents has no such
+  limit. The GTX 1650 shows none in either case (video processor creation is
+  refused at 65, out of memory, without a removal). This is why VMS with Qt on
+  the Intel GPU and its window on the NVIDIA monitor crashes at the 31st
+  `d3d11va-qt` stream, and runs 53 with the window on the Intel monitor. No
+  D3D11/DXGI cap reports the number, so the probe creates video processors one
+  at a time on its own device with a hidden window and a flip swap chain,
+  presenting after each, until removal or `--video-budget-max`. A hidden window
+  counts as the monitor it is placed on (measured), so each pass places it
+  inside the chosen monitor (DXGI outputs give each monitor's GPU). On a machine
+  with one GPU, or a GPU with no monitor, the missing case reads "none on this
+  machine". It runs first on each adapter, before any pooled decode device
+  exists, and takes about a second. The result is printed and written to the
+  report's `== video budget` section; it is not written to `gpu_capacity.json`
+  (the core does not read it yet). `--video-budget-only` measures only this (no
+  clips, no decode or render, no `gpu_capacity.json`); `--no-video-budget`
+  skips it.
 
 ### Render value: three explicit choices
 

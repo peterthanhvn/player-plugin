@@ -49,6 +49,7 @@ extern "C" {
 
 #include "install.h"
 #include "report.h"
+#include "video_budget.h"
 
 #ifndef GPU_CALIBRATE_VERSION
 #define GPU_CALIBRATE_VERSION "unknown"
@@ -71,6 +72,8 @@ struct Options {
   bool noRender = false, keepTableRender = false;
   bool report = false;
   std::string installDir;
+  bool noVideoBudget = false, videoBudgetOnly = false;
+  int videoBudgetMax = 96;
 };
 
 /* Prints like printf; when `lines` is set, also keeps each non-empty line of
@@ -789,6 +792,7 @@ void usage() {
       "usage: gpu_calibrate [--clip-hevc FILE] [--clip-h264 FILE] [--out FILE]\n"
       "                     [--seconds S] [--max-sessions N] [--hevc-only]\n"
       "                     [--no-render | --keep-table-render] [--report] [--install DIR]\n"
+      "                     [--no-video-budget | --video-budget-only] [--video-budget-max N]\n"
       "  --clip-hevc FILE   HEVC 8-bit 4:2:0 clip, 4K30 (default clips\\hevc_4k30.mp4)\n"
       "  --clip-h264 FILE   H.264 8-bit 4:2:0 clip, 4K30 (default clips\\h264_4k30.mp4)\n"
       "  --out FILE         default: gpu_capacity.json next to the plugin's player.dll\n"
@@ -804,7 +808,130 @@ void usage() {
       "                     GPUs without a table render value are refused (exit 2)\n"
       "  --report           write result\\gpu_capacity.json and result\\report_<PC>_<time>.txt next to the tool\n"
       "  --install DIR      also merge the result into the VMS (or SDK) folder DIR, next to every player.dll found\n"
+      "  video budget: per GPU, how many video processors a device that presents to a\n"
+      "          window holds before the driver removes it (some Intel drivers: ~30).\n"
+      "          Measured by default, reported only (not written to gpu_capacity.json).\n"
+      "  --no-video-budget  skip it\n"
+      "  --video-budget-only  measure only that (no clips, no decode/render, nothing written\n"
+      "                     but the report); takes seconds\n"
+      "  --video-budget-max N  stop the probe at N video processors (default 96)\n"
       "exit: 0 ok, 1 failure, 2 clip missing/unsuitable or entry refused, 3 free RAM < 4 GiB\n");
+}
+
+/* Prints (and keeps in the report) the video-object budget of adapter `i`
+ * when presenting, twice: window on its own monitor, then on a monitor of
+ * another GPU (cross-adapter present). Report only: nothing reaches
+ * gpu_capacity.json. */
+void reportVideoBudget(int i, int maxObjects, gcr::AdapterReport *cur) {
+  IDXGIAdapter1 *a = nullptr;
+  if (!gpu_probe_adapter_dxgi(i, reinterpret_cast<void **>(&a)) || !a) {
+    say(cur, "  video budget: not measured (adapter not available)\n");
+    return;
+  }
+  const std::vector<gvb::Monitor> mons = gvb::monitors();
+  struct Pass { gvb::Placement placement; const char *label; gcr::BudgetProbe *dst; };
+  const Pass passes[] = {
+      {gvb::Placement::Own, "own monitor", cur ? &cur->budgetOwn : nullptr},
+      {gvb::Placement::Other, "other GPU's monitor", cur ? &cur->budgetOther : nullptr}};
+  for (const Pass &p : passes) {
+    const gvb::Result r = gvb::measure(a, p.placement, mons, maxObjects);
+    if (p.dst) {
+      p.dst->measured = r.ran;
+      p.dst->noMonitor = r.noMonitor;
+      p.dst->removedAt = r.removedAt;
+      p.dst->tested = r.tested;
+    }
+    if (r.noMonitor)
+      say(cur, "  video budget, window on %s: no such monitor on this machine\n", p.label);
+    else if (!r.ran)
+      say(cur, "  video budget, window on %s: not measured (%s)\n", p.label, r.error.c_str());
+    else if (r.removedAt > 0)
+      say(cur,
+          "  video budget, window on %s: device removed at %d video processors (hr=0x%08lx): "
+          "holds at most %d video objects (decoders + video processors)\n",
+          p.label, r.removedAt, r.hr, r.removedAt - 1);
+    else if (!r.stop.empty())
+      say(cur, "  video budget, window on %s: no removal; %d video processors held, then %s\n",
+          p.label, r.tested, r.stop.c_str());
+    else
+      say(cur, "  video budget, window on %s: no limit found up to %d video processors\n",
+          p.label, r.tested);
+  }
+  a->Release();
+}
+
+/* --video-budget-only: every adapter, seconds, no clips, nothing written but
+ * the report (with --report). */
+int runVideoBudgetOnly(const Options &o) {
+  const int count = gpu_probe_enumerate();
+  if (count <= 0) {
+    std::fprintf(stderr, "no hardware GPU adapter found\n");
+    return 1;
+  }
+  std::tm start = {};
+  {
+    std::time_t t = std::time(nullptr);
+    localtime_s(&start, &t);
+  }
+  gcr::Report rep;
+  if (o.report) {
+    char b[64];
+    std::strftime(b, sizeof b, "%Y-%m-%d %H:%M:%S", &start);
+    rep.version = GPU_CALIBRATE_VERSION;
+    rep.startedAt = b;
+    rep.computer = computerName();
+    rep.windows = windowsVersion();
+    rep.cpu = cpuName();
+    MEMORYSTATUSEX m = {};
+    m.dwLength = sizeof m;
+    if (GlobalMemoryStatusEx(&m)) {
+      rep.totalRamMiB = double(m.ullTotalPhys) / (1024.0 * 1024.0);
+      rep.freeRamMiB = double(m.ullAvailPhys) / (1024.0 * 1024.0);
+    }
+    rep.options.push_back("video-budget-only (no decode/render measurement, no gpu_capacity.json)");
+    rep.options.push_back("video-budget-max " + std::to_string(o.videoBudgetMax));
+  }
+  for (int i = 0; i < count; ++i) {
+    GpuAdapterInfo info = {};
+    if (!gpu_probe_adapter_info(i, &info))
+      continue;
+    gcr::AdapterReport *cur = nullptr;
+    if (o.report) {
+      rep.adapters.emplace_back();
+      cur = &rep.adapters.back();
+      cur->index = i;
+      cur->name = info.name;
+      cur->vendor = info.vendor_id;
+      cur->device = info.device_id;
+      cur->subsys = info.subsys_id;
+      cur->integrated = info.integrated != 0;
+      cur->decodeEngines = info.decode_engines;
+      cur->dedicatedMiB = info.dedicated_mib;
+      cur->sharedMiB = info.shared_mib;
+      cur->driver = driverVersion(i);
+    }
+    say(cur, "\nadapter %d: %s  0x%04X:0x%04X  %s  driver %s\n", i, info.name, info.vendor_id,
+        info.device_id, info.integrated ? "integrated" : "discrete", driverVersion(i).c_str());
+    reportVideoBudget(i, o.videoBudgetMax, cur);
+  }
+  gpu_probe_shutdown();
+  if (!o.report)
+    return 0;
+  rep.exitCode = 0;
+  const std::string dir = exeDir() + "\\result";
+  CreateDirectoryW(widen(dir).c_str(), nullptr);
+  const std::string path = dir + "\\" + gcr::fileName(rep.computer, start);
+  const std::string text = gcr::format(rep);
+  FILE *f = _wfopen(widen(path).c_str(), L"wb");
+  bool ok = f && std::fwrite(text.data(), 1, text.size(), f) == text.size();
+  if (f && std::fclose(f) != 0)
+    ok = false;
+  if (!ok) {
+    std::fprintf(stderr, "cannot write report %s\n", path.c_str());
+    return 1;
+  }
+  std::printf("report: %s\n", path.c_str());
+  return 0;
 }
 
 } // namespace
@@ -867,6 +994,12 @@ static int run(int argc, char **argv) {
       o.report = true;
     } else if (a == "--install" && val(o.installDir) &&
                !(o.installDir = gci::trimInstallDir(o.installDir)).empty()) {
+    } else if (a == "--no-video-budget") {
+      o.noVideoBudget = true;
+    } else if (a == "--video-budget-only") {
+      o.videoBudgetOnly = true;
+    } else if (a == "--video-budget-max" && val(v) &&
+               (o.videoBudgetMax = std::atoi(v.c_str())) >= 1 && o.videoBudgetMax <= 512) {
     } else {
       if (a != "-h" && a != "--help")
         std::fprintf(stderr, "bad argument: %s\n", a.c_str());
@@ -879,7 +1012,19 @@ static int run(int argc, char **argv) {
     usage();
     return 1;
   }
+  if (o.noVideoBudget && o.videoBudgetOnly) {
+    std::fprintf(stderr, "--no-video-budget and --video-budget-only are exclusive\n");
+    usage();
+    return 1;
+  }
+  if (o.videoBudgetOnly && !o.installDir.empty()) {
+    std::fprintf(stderr, "--video-budget-only writes no gpu_capacity.json: --install has nothing to install\n");
+    usage();
+    return 1;
+  }
   setvbuf(stdout, nullptr, _IONBF, 0);
+  if (o.videoBudgetOnly)
+    return runVideoBudgetOnly(o);
 
   const double ram = freeRamMiB();
   std::printf("free RAM: %.0f MiB\n", ram);
@@ -987,6 +1132,8 @@ static int run(int argc, char **argv) {
                           (o.noRender          ? "not measured (--no-render)"
                            : o.keepTableRender ? "built-in table (--keep-table-render)"
                                                : "measured"));
+    rep.options.push_back(o.noVideoBudget ? std::string("video budget not measured (--no-video-budget)")
+                                          : "video-budget-max " + std::to_string(o.videoBudgetMax));
     rep.options.push_back("out " + o.out);
     if (!o.installDir.empty())
       rep.options.push_back("install " + o.installDir);
@@ -1026,6 +1173,10 @@ static int run(int argc, char **argv) {
     std::snprintf(e.date, sizeof e.date, "%s", date);
     if (cur)
       cur->driver = e.driver;
+    /* First, before any pooled decode device exists: a removal stays on the
+     * probe's own device and its own swap chain. */
+    if (!o.noVideoBudget)
+      reportVideoBudget(i, o.videoBudgetMax, cur);
 
     if (!(gpu_device_pool_codec_mask(AV_CODEC_ID_HEVC, hevcInfo.profile, 8, hevcInfo.width,
                                      hevcInfo.height) & (1u << i))) {

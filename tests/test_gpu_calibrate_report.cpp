@@ -91,5 +91,38 @@ int main() {
     CHECK(pos(t, row, tr) != std::string::npos);
     CHECK(pos(t, "SHOULD_NOT_APPEAR") == std::string::npos);
 
+    /* video_budget_section: absent unless measured; per measured adapter one
+     * line with both placements: own monitor, other GPU's monitor (cross-
+     * adapter); "max N" from a removal, "no limit up to N", "no monitor" */
+    CHECK(pos(t, "== video budget") == std::string::npos);
+    {
+        gcr::Report b;
+        b.adapters.push_back(adapter(0, false, ""));
+        b.adapters[0].vendor = 0x8086; b.adapters[0].device = 0x7D67;
+        b.adapters[0].name = "Intel(R) Graphics"; b.adapters[0].driver = "32.0.101.8860";
+        b.adapters[0].budgetOwn = {true, false, 0, 96};
+        b.adapters[0].budgetOther = {true, false, 30, 29};
+        b.adapters.push_back(adapter(1, false, ""));
+        b.adapters[1].budgetOwn = {true, false, 0, 64};
+        b.adapters[1].budgetOther = {true, false, 0, 64};
+        b.adapters.push_back(adapter(2, false, ""));  /* one monitor only: no other-GPU monitor */
+        b.adapters[2].name = "Single GPU";
+        b.adapters[2].budgetOwn = {true, false, 0, 96};
+        b.adapters[2].budgetOther = {false, true, 0, 0};
+        b.adapters.push_back(adapter(3, false, ""));  /* not measured: no line */
+        b.adapters[3].name = "NOT_MEASURED_GPU";
+        std::string u = gcr::format(b);
+        size_t vb = pos(u, "== video budget");
+        CHECK(vb != std::string::npos);
+        CHECK(vb > pos(u, "== table rows") && vb < pos(u, "== exit code"));
+        CHECK(pos(u, "0x8086:0x7D67 Intel(R) Graphics driver 32.0.101.8860: own monitor no limit up "
+                     "to 96; other GPU's monitor max 29 (removed at 30)", vb) != std::string::npos);
+        CHECK(pos(u, "Second GPU driver 32.0.15.9716: own monitor no limit up to 64; other GPU's "
+                     "monitor no limit up to 64", vb) != std::string::npos);
+        CHECK(pos(u, "Single GPU driver 32.0.15.9716: own monitor no limit up to 96; other GPU's "
+                     "monitor none on this machine", vb) != std::string::npos);
+        CHECK(pos(u, "NOT_MEASURED_GPU driver", vb) == std::string::npos);
+    }
+
     return failures ? 1 : 0;
 }

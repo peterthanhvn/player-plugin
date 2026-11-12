@@ -501,6 +501,11 @@ target_compile_definitions(test_gpu_calibrate_install PRIVATE
 target_link_libraries(test_gpu_calibrate_install PRIVATE ${PLAYER_TEST_PLATFORM_LIBS})
 add_test(NAME test_gpu_calibrate_install COMMAND test_gpu_calibrate_install)
 set_tests_properties(test_gpu_calibrate_install PROPERTIES TIMEOUT 15)
+add_executable(test_gpu_calibrate_budget_plan tests/test_gpu_calibrate_budget_plan.cpp
+    tools/gpu_calibrate/budget_plan.cpp)
+target_include_directories(test_gpu_calibrate_budget_plan PRIVATE tools/gpu_calibrate)
+add_test(NAME test_gpu_calibrate_budget_plan COMMAND test_gpu_calibrate_budget_plan)
+set_tests_properties(test_gpu_calibrate_budget_plan PROPERTIES TIMEOUT 15)
 
 # gpu_calibrate (tools/gpu_calibrate/README.md): measures decode and render
 # capacity per GPU and writes gpu_capacity.json. Whole engine compiled in
@@ -511,6 +516,7 @@ if(WIN32 AND PLAYER_BUILD_GPU_CALIBRATE)
     if(PLAYER_FXC)
         add_executable(gpu_calibrate tools/gpu_calibrate/main.cpp
             tools/gpu_calibrate/report.cpp tools/gpu_calibrate/install.cpp
+            tools/gpu_calibrate/video_budget.cpp tools/gpu_calibrate/budget_plan.cpp
             plugin/render/nv12shader.cpp ${PLAYER_CORE_SOURCES})
         player_nv12_shader_headers(gpu_calibrate)
         target_compile_definitions(gpu_calibrate PRIVATE PLAYER_STATIC _CRT_SECURE_NO_WARNINGS

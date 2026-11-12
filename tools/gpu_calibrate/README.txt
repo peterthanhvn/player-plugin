@@ -17,6 +17,16 @@ To run:
 
 Send back:  result\report_*.txt
 
+Video budget only (a few seconds, no clips, writes only the report):
+  calibrate.cmd --video-budget-only
+  For each GPU it reports how many video objects (decoders + video
+  processors) one device that draws to a window holds before the driver
+  removes it, twice: with the window on that GPU's own monitor, and on a
+  monitor connected to another GPU. Some Intel drivers stop at about 30 in
+  the second case only; a machine with one GPU shows "none on this machine"
+  for it. Nothing appears on screen. It is also measured in a full run; it is
+  never written to gpu_capacity.json.
+
 Optional, from an administrator prompt (updates the installed VMS; an
 administrator prompt starts in System32, so go to the extracted folder first):
   cd /d "<extracted folder>"

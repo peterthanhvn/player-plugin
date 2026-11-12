@@ -6,6 +6,14 @@
 
 namespace gcr {
 
+// One video-budget probe (video_budget.h): the window on one placement.
+struct BudgetProbe {
+    bool measured = false;
+    bool noMonitor = false;  // that placement does not exist on this machine
+    int removedAt = 0;       // 0: no removal
+    int tested = 0;
+};
+
 struct AdapterReport {
     int index = 0;
     std::string name;
@@ -17,6 +25,9 @@ struct AdapterReport {
     std::vector<std::string> lines;  // printed lines verbatim, no trailing '\n'
     bool entryWritten = false;
     std::string tableRow;            // "" when not written
+    // video-object budget when presenting (video_budget.h); report only
+    BudgetProbe budgetOwn;    // window on this GPU's own monitor
+    BudgetProbe budgetOther;  // window on a monitor of another GPU (cross-adapter)
 };
 
 struct Report {

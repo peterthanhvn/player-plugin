@@ -51,6 +51,30 @@ std::string format(const Report &r) {
         if (a.entryWritten && !a.tableRow.empty()) o += a.tableRow + "\n";
     o += "\n";
 
+    auto probeText = [&](const BudgetProbe &p) -> std::string {
+        if (p.noMonitor) return "none on this machine";
+        if (!p.measured) return "not measured";
+        char b[64];
+        if (p.removedAt > 0)
+            std::snprintf(b, sizeof b, "max %d (removed at %d)", p.removedAt - 1, p.removedAt);
+        else
+            std::snprintf(b, sizeof b, "no limit up to %d", p.tested);
+        return b;
+    };
+    bool anyBudget = false;
+    for (const auto &a : r.adapters)
+        anyBudget = anyBudget || a.budgetOwn.measured || a.budgetOther.measured;
+    if (anyBudget) {
+        o += "== video budget (video objects a presenting device holds; report only)\n";
+        for (const auto &a : r.adapters) {
+            if (!a.budgetOwn.measured && !a.budgetOther.measured) continue;
+            std::snprintf(buf, sizeof buf, "0x%04X:0x%04X ", a.vendor, a.device);
+            o += buf + a.name + " driver " + a.driver + ": own monitor " + probeText(a.budgetOwn) +
+                 "; other GPU's monitor " + probeText(a.budgetOther) + "\n";
+        }
+        o += "\n";
+    }
+
     if (r.installRequested) {
         o += "== install\n";
         for (const auto &s : r.installLines) o += s + "\n";
