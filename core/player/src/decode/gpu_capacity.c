@@ -66,6 +66,13 @@ static const TableRow table[] = {
     {0x8086, 0x4680, 0x4680, 7300, 3350, 3350, 10000}, /* UHD 770 (ADL-S), measured */
     {0x8086, 0x4690, 0x4690, 7300, 3350, 3350, 10000}, /* UHD 770 (ADL-S), as 4680 */
     {0x8086, 0xA780, 0xA780, 6650, 3250, 3250, 10000}, /* UHD 770 (RPL-S), measured */
+    /* Intel UHD 730 (Raptor Lake-S A782, subsys 86941043, i5-13400): gpu_calibrate
+     * (2026-11-10, driver 32.0.101.7088): hevc 3351, h264 1645 MPix/s, one decode
+     * engine (N=2 adds nothing), about half the two-engine UHD 770. Render
+     * measured 23779, above the UHD 770 peak on a smaller GPU: not trusted yet,
+     * so the UHD 770's 10000 is used. No video-object limit up to 96 on this
+     * driver (the Arrow Lake device above is removed at 30). */
+    {0x8086, 0xA782, 0xA782, 3350, 1600, 1600, 10000}, /* UHD 730 (RPL-S), measured */
 };
 
 typedef GcFileEntry FileEntry; /* name/driver/date kept for gpu_calibrate's merge */

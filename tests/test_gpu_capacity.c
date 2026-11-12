@@ -86,6 +86,11 @@ int main(void) {
         CHECK(a.decode_cap[GA_CODEC_HEVC] == 6650 && a.decode_cap[GA_CODEC_H264] == 3250 &&
               a.render_cap == 10000);
     }
+    /* Intel UHD 730 (Raptor Lake-S A782, 1 decode engine): measured */
+    CHECK(look(0x8086, 0xA782, 0, &a) == GC_SOURCE_TABLE);
+    CHECK(a.decode_cap[GA_CODEC_HEVC] == 3350 && a.decode_cap[GA_CODEC_H264] == 1600 &&
+          a.render_cap == 10000);
+    CHECK(look(0x8086, 0xA781, 0, &a) == GC_SOURCE_UNCALIBRATED); /* neighbours not covered */
     /* unknown_gpu */
     CHECK(look(0x1002, 0x73FF, 0, &a) == GC_SOURCE_UNCALIBRATED);
     CHECK(a.decode_cap[0] == 1750 && a.decode_cap[1] == 1750 && a.decode_cap[2] == 1750 && a.render_cap == 0);
