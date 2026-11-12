@@ -655,6 +655,12 @@ void VideoItem::publishFramePosition(
 }
 
 void VideoItem::updateContentBounds() {
+  /* Once a frame has supplied its actual render rectangle, that rectangle is
+   * authoritative. Aspect/geometry changes call update(), and the render
+   * thread will publish the replacement rectangle when it applies the node. */
+  if (m_pendingContentVersion.load(std::memory_order_acquire) != 0)
+    return;
+
   const QRectF r = contentRect();
   if (r.isEmpty())
     return;
@@ -666,11 +672,85 @@ void VideoItem::updateContentBounds() {
   const int w = int(qCeil(r.width()));
   const int h = int(qCeil(r.height()));
 
-  if (x == m_contentX && y == m_contentY && w == m_contentW && h == m_contentH)
+  applyContentBounds(x, y, w, h);
+}
+
+void VideoItem::applyContentBounds(int x, int y, int width, int height) {
+  if (width <= 0 || height <= 0)
     return;
 
-  m_contentX = x; m_contentY = y; m_contentW = w; m_contentH = h;
-  emit contentBoundsChanged(x, y, w, h);
+  if (x == m_contentX && y == m_contentY &&
+      width == m_contentW && height == m_contentH)
+    return;
+
+  m_contentX = x;
+  m_contentY = y;
+  m_contentW = width;
+  m_contentH = height;
+  emit contentBoundsChanged(x, y, width, height);
+}
+
+void VideoItem::publishContentBounds(const QRectF &rect) {
+  if (rect.isEmpty())
+    return;
+
+  const int x = int(qFloor(rect.x()));
+  const int y = int(qFloor(rect.y()));
+  const int w = int(qCeil(rect.width()));
+  const int h = int(qCeil(rect.height()));
+  if (m_renderContentBoundsValid && x == m_renderContentX &&
+      y == m_renderContentY && w == m_renderContentW &&
+      h == m_renderContentH)
+    return;
+
+  m_renderContentBoundsValid = true;
+  m_renderContentX = x;
+  m_renderContentY = y;
+  m_renderContentW = w;
+  m_renderContentH = h;
+
+  /* Seqlock: render thread is the single writer, GUI thread consumes a
+   * coherent rectangle without posting one queued event per video frame. */
+  m_pendingContentVersion.fetch_add(1, std::memory_order_acq_rel);
+  m_pendingContentX.store(x, std::memory_order_relaxed);
+  m_pendingContentY.store(y, std::memory_order_relaxed);
+  m_pendingContentW.store(w, std::memory_order_relaxed);
+  m_pendingContentH.store(h, std::memory_order_relaxed);
+  m_pendingContentVersion.fetch_add(1, std::memory_order_release);
+
+  /* Geometry changes are rare. Queue at most one GUI delivery and let it
+   * consume the newest rectangle if several render updates arrive together. */
+  if (!m_contentUpdateQueued.exchange(true, std::memory_order_acq_rel)) {
+    QMetaObject::invokeMethod(
+        this,
+        [this] {
+          m_contentUpdateQueued.store(false, std::memory_order_release);
+          consumePendingContentBounds();
+        },
+        Qt::QueuedConnection);
+  }
+}
+
+void VideoItem::consumePendingContentBounds() {
+  quint64 before;
+  quint64 after;
+  int x, y, w, h;
+  do {
+    before = m_pendingContentVersion.load(std::memory_order_acquire);
+    if (!before || (before & 1U))
+      return;
+    x = m_pendingContentX.load(std::memory_order_relaxed);
+    y = m_pendingContentY.load(std::memory_order_relaxed);
+    w = m_pendingContentW.load(std::memory_order_relaxed);
+    h = m_pendingContentH.load(std::memory_order_relaxed);
+    after = m_pendingContentVersion.load(std::memory_order_acquire);
+  } while (before != after || (after & 1U));
+
+  if (after == m_consumedContentVersion)
+    return;
+
+  m_consumedContentVersion = after;
+  applyContentBounds(x, y, w, h);
 }
 
 QSize VideoItem::calculatedOutputSize() const {
@@ -788,6 +868,7 @@ QSGNode *VideoItem::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
      * m_keepLastFrame do GUI thread đặt, render thread đọc -> atomic. */
     if (m_keepLastFrame.load())
       return old;
+    publishContentBounds(contentRect());
     delete old;
     return nullptr;
   }
@@ -818,11 +899,15 @@ QSGNode *VideoItem::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
      * với vùng nguồn mới. Frame software được core crop và phát lại. */
     if (auto *hardware = dynamic_cast<VideoNode *>(old))
       hardware->setView(m_view);
-    if (old && !m_lastFrameSize.isEmpty() && drawRect != m_lastDrawRect) {
+    if (old && !m_lastFrameSize.isEmpty() &&
+        (drawRect != m_lastDrawRect || keepAspect != m_lastKeepAspect)) {
       m_lastDrawRect = drawRect;
+      m_lastKeepAspect = keepAspect;
+      const QRectF target =
+          videoTargetRect(drawRect, m_lastFrameSize, keepAspect);
+      publishContentBounds(target);
       if (auto *software = dynamic_cast<SoftwareVideoNode *>(old)) {
-        software->setRect(
-            videoTargetRect(drawRect, m_lastFrameSize, keepAspect));
+        software->setRect(target);
       } else if (auto *hardware = dynamic_cast<VideoNode *>(old)) {
         const qreal dpr =
             window() ? window()->effectiveDevicePixelRatio() : 1.0;
@@ -860,8 +945,11 @@ QSGNode *VideoItem::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
       return node;
     }
 
+    publishContentBounds(
+        videoTargetRect(drawRect, QSize(info.width, info.height), keepAspect));
     m_lastFrameSize = QSize(info.width, info.height);
     m_lastDrawRect  = drawRect;
+    m_lastKeepAspect = keepAspect;
     m_shownSeq.store(info.seq);
     return node;
   }
@@ -900,8 +988,11 @@ QSGNode *VideoItem::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
   node->setView(m_view);
   node->setFrame(frame, info);
 
+  publishContentBounds(
+      videoTargetRect(drawRect, QSize(info.width, info.height), keepAspect));
   m_lastFrameSize = QSize(info.width, info.height);
   m_lastDrawRect  = drawRect;
+  m_lastKeepAspect = keepAspect;
   m_shownSeq.store(info.seq);
 
   return node;
