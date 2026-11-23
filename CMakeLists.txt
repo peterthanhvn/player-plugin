@@ -84,10 +84,9 @@ if(WIN32)
     set(PLAYER_SUPPORT_DLL_NAMES
         libcrypto-3-x64.dll
         libssl-3-x64.dll
-        libxml2-2.dll
+        libxml2-16.dll
         libwinpthread-1.dll
         libiconv-2.dll
-        liblzma-5.dll
         zlib1.dll)
     set(PLAYER_SUPPORT_DLLS)
     foreach(_name IN LISTS PLAYER_SUPPORT_DLL_NAMES)
