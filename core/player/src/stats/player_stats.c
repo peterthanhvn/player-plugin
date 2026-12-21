@@ -32,6 +32,10 @@ void player_configure_stats(Player *player, int interval_ms,
   PlayerStatsCore *sc = &player->stats;
   atomic_store(&sc->interval_ms, interval_ms > 0 ? interval_ms : 1000);
   atomic_store(&sc->enabled, (int)enable_mask);
+  if (!enable_mask) {
+    player->stats_video_width = 0;
+    player->stats_video_height = 0;
+  }
   atomic_fetch_add(&sc->config_version, 1);
 }
 
@@ -78,8 +82,12 @@ void stats_tick(Player *is) {
   r.apkt_queue = is->audioq.nb_packets;
   r.vframe_queue = frame_queue_nb_remaining(&is->pictq);
   r.aframe_queue = frame_queue_nb_remaining(&is->sampq);
-  r.width  = is->video_st ? is->video_st->codecpar->width  : 0;
-  r.height = is->video_st ? is->video_st->codecpar->height : 0;
+  r.width = is->stats_video_width;
+  r.height = is->stats_video_height;
+  if (r.width <= 0 || r.height <= 0) {
+    r.width = is->video_st ? is->video_st->codecpar->width : 0;
+    r.height = is->video_st ? is->video_st->codecpar->height : 0;
+  }
   r.decode_backend = player_get_decode_backend(is);
   r.total_bytes = bytes;
   r.frames_decoded = dec;

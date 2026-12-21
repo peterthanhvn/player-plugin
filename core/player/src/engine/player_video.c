@@ -962,6 +962,11 @@ int video_thread(void *arg) {
       goto the_end;
     if (!ret)
       continue;
+    if (atomic_load(&is->stats.enabled) && frame->width > 0 &&
+        frame->height > 0) {
+      is->stats_video_width = frame->width;
+      is->stats_video_height = frame->height;
+    }
     /* Capture per-frame metadata from the RAW decoded frame. opaque_ref does
      * NOT survive the filter graph (buffersrc->buffersink), so read the
      * live-edge marker and pkt_pos here, before av_buffersrc_add_frame. */

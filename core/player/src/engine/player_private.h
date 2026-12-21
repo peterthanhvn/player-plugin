@@ -416,6 +416,9 @@ struct Player {
   /* Lifecycle diagnostics: report a render/decode stall once, then report
    * recovery when frames start being displayed again. */
   int video_stall_reported;
+  /* Last decoded dimensions retained for stats. Updated only while stats are enabled. */
+  int stats_video_width;
+  int stats_video_height;
 
   /* Clocks */
   Clock audclk;

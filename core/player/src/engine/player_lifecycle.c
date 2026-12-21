@@ -63,6 +63,8 @@ static void stream_close(Player *is) {
 /* Reset per-stream state while preserving Player-wide configuration and the
  * persistent output slot. Both full open and reconnect use this function. */
 static void player_reset_stream_state(Player *p) {
+  p->stats_video_width = 0;
+  p->stats_video_height = 0;
   p->abort_request           = 0;
   p->read_abort_request      = 0;
   p->eof                     = 0;
